@@ -1,0 +1,405 @@
+# Plan: Orbital in Rust, then orbital-go
+
+Written on 2026-12-20, revised on 2026-12-21. Nothing here is implemented yet.
+
+The goal is to port [orbital](https://github.com/platform-engineering-labs/orbital) from Go to Rust
+and to finish it on the way: many ideas in the Go code base are started and not completed. The
+library side of the Rust result is then ported to Go as
+[orbital-go](https://github.com/platform-engineering-labs/orbital-go), with no CLI. A shared library,
+`pelz` in Rust and `pelz-go` in Go, comes first and holds what is repeated across the projects.
+
+The plan is based on a reading of the Go orbital at commit `27f9766` (branch `orbital-v2`), of opki,
+osat, their Go ports, pelx and pel-manager, and a shallow grep of the other PEL projects.
+[Solver.md](Solver.md) covers dependency resolution and is not repeated here.
+
+## Design changes
+
+These are decided. Each is placed in a layer below.
+
+1. **opki and osat replace the home-grown parts.** opki takes over signing, verification, trust and
+   DNS lookups. osat takes over the SAT solver.
+2. **The signature action carries two signatures:** one for the header and one for the manifest.
+   A header can then be verified on its own, wherever it is stored, so repository metadata is not
+   signed.
+   - **Why this is enough:** a package's dependencies are listed in its header, so everything the
+     solver acts on is signed. Nothing a repository says about a package is trusted beyond what
+     the header carries.
+   - **What it allows:** a repository can be a server that answers queries, and not
+     only a blob store holding a fixed file. A server cannot sign an answer it builds per request.
+   - **What a repository still controls:** which packages it lists and in which channels. It can
+     list an old version and leave out a new one. That is accepted as the repository's role; it
+     cannot make a client install anything the publisher did not sign.
+3. **Packages are named with their publisher:** `install whatever.com/packagename`. There is no
+   global namespace to fight over. A short name, `install packagename`, is resolved first: the
+   publisher is looked up through the trust list, whose entries are shorthand or fully qualified
+   repositories, and the resolved name is confirmed with the user.
+4. **opki gains two DNS records for orbital to use:**
+   - **Trust discovery record:** resolves a shorthand repository, `publisher/reponame`, to a fully
+     qualified repository URI that includes the repository type.
+   - **Bootstrap record:** describes the signature action for a named thing in DNS. It carries a
+     type, for example `type=opkg`.
+5. **Tree handling is refined** so that the metadata stored for installed packages works in more
+   situations. The design input for this is still to come.
+6. **Orbital bootstraps its own trees, and pel-manager is shut down.** This includes a Treefile
+   that lists the packages to install, among other things.
+   - **A tree's repositories become database records,** managed with CLI commands, and no longer a
+     list in `tree.pkl`. These records are the trust list. An entry is a repository, given in
+     shorthand or in full, its priority, its channels, a publish URI, a prune count and an enabled
+     flag.
+   - **Keys are fetched automatically through opki.** Nobody imports certificates by hand.
+   - **The default repositories are added when a tree is initialised.**
+7. **Channels are layered again.** A repository is used with a list of channels, not a single one.
+   A tree following `dev` and `stable` sees the packages of both, so the dependencies of a
+   development build do not have to be published to the `dev` channel as well.
+8. **KSUIDs are the millisecond variant,** in Rust and in Go, wherever a KSUID is used. The Go
+   orbital uses the standard one, which has one-second resolution, for transaction ids.
+
+## How the work is layered
+
+The work goes bottom-up in layers. A layer is finished before the next one starts, and only the
+current layer is planned in detail. Each layer goes through the same steps, which are the steps opki
+and osat already followed:
+
+1. Write the rules for the layer: formats and behaviour, as crate documentation or a section of a
+   design document.
+2. Implement it in Rust with tests.
+3. Freeze its test vectors under `testdata/vectors/`.
+4. Port it to Go against the same vectors, with an interop job that fails when the two differ.
+5. Release both.
+
+| Layer | What it is | Rust | Go |
+|---|---|---|---|
+| 0 | Shared library | `pelz` | `pelz-go` |
+| 1 | Model: names, versions, requirements, platforms, headers, manifests, actions | `orbital` | `orbital-go` |
+| 2 | opki additions: the discovery and bootstrap records | `opki` | `opki-go` |
+| 3 | Archive: the `.opkg` format, build, read, validate, sign | `orbital` | `orbital-go` |
+| 4 | Solve: pool and the osat encoding | `orbital` | `orbital-go` |
+| 5 | Repository: metadata, layered channels, discovery, fetch and publish | `orbital` | `orbital-go` |
+| 6 | Tree: state, trust, cache, lock, providers, transactions | `orbital` | `orbital-go` |
+| 7 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` |
+| 8 | CLI, bootstrap, retiring pel-manager, migration from v2 | `ops` binary | none |
+
+Layers 1 and 4 do no I/O. Layer 2 comes after layer 1 because the bootstrap record describes the
+signature action, which layer 1 defines.
+
+## Decisions on approach
+
+These are decided.
+
+- **A clean break in formats.** v3 does not read v2 archives, repositories or trees. Packages are
+  rebuilt and republished. The last v2 release of `ops` gets an export command that writes a tree's
+  state as JSON, which v3 imports, so that no Rust code has to read bbolt.
+- **SQLite replaces storm and bbolt everywhere:** tree state, the tree registry, the trust store and
+  repository metadata. One schema file is shared by Rust and Go, and vectors include databases
+  written by one side and read by the other.
+  - **In Rust: [Turso](https://github.com/tursodatabase/turso),** the rewrite of SQLite in Rust,
+    provided the files it writes are SQLite files. Its project states file-format compatibility as
+    a goal, but I could not confirm from its documentation how complete that is, and reports on its
+    maturity differ. So a check comes first, before layer 5, which is the first layer to use a
+    database: write files with Turso and read them with SQLite, and the reverse, using the schema
+    and the journal mode orbital will use. If the check fails, the fallback is `rusqlite` with
+    bundled SQLite.
+  - **In Go:** `modernc.org/sqlite`, which needs no cgo.
+- **Pkl is evaluated in-process, with no `pkl` binary shipped.**
+  - **In Rust:** `pklr`, as opki uses. It has to handle what orbital's Pkl files use: the embedded
+    `orbital:/` modules, `read("env:…")`, `read("prop:…")` and `pkl:semver`. Whether it does today
+    is unchecked. The check comes before layer 3, where Opkgfiles are the first Pkl files orbital
+    reads, and any gap found is closed in `pklr` or worked around there.
+  - **In Go:** orbital-go reads `tree.pkl`. It uses `pkl-go` built against the new libpkl, in
+    place of running the `pkl` binary as `pkl-go` does today.
+- **The Go port follows each layer,** not the whole Rust rewrite. This finds format rules that are
+  hard to implement in Go while they are still cheap to change.
+- **One crate with features,** as opki does: library `orbital`, binary `ops` behind a `cli` feature,
+  and features for S3, HTTPS and DNS so that an embedder compiles only what it uses. In Go, features
+  become subpackages.
+- **Names.** The crate is `orbital` and the binary is `ops`. This repository is renamed from
+  `orbitalv3` to `orbital` when everything is done.
+
+## Layer 0: pelz and pelz-go
+
+### What the survey found
+
+- **Little shipped library code is repeated between opki and osat.** The only thing both ship is the
+  convention of an error with a stable string code.
+- **The repetition is elsewhere:**
+  - Test-vector harnesses: three copies in Rust and three in Go.
+  - CLI scaffolding: clap styles, tracing setup and Pkl loading are copied from one Rust
+    binary to the next. Five Go binaries share the same five lines of fang setup.
+  - AWS configuration loading: at least six copies with three different behaviours. `us-west-2` is
+    hard-coded as the default region in four places.
+  - Go path helpers: `pelx/filepath` and `orbital/x/filepath` are the same file, and formae has a
+    third version.
+  - CI and release workflows: four repositories, about nine tenths identical.
+- **[pelx](https://github.com/platform-engineering-labs/pelx) already exists.** Five Go binaries
+  import its `theme` package and one imports `filepath`.
+
+### Rules for what goes in
+
+- **osat and osat-go do not depend on pelz at run time.** Both advertise having no dependencies.
+  They may use the vector harness as a test-only dependency.
+- **opki's types stay in opki:** `Domain`, `KeyId`, `Digest`, `Algorithm`, `Envelope` and the PEM
+  handling. They are opki's published formats and have vectors. Orbital imports them from opki.
+- **No shared error type.** Each crate keeps its own error enum and its own codes.
+- **pelz with no features pulls no heavy dependency.** Anything that needs clap, tokio, the AWS SDK
+  or serde sits behind a feature. In pelz-go the same split is by subpackage, and the root package
+  uses only the standard library.
+- **Something moves into pelz when a second user appears,** not in anticipation. Each later layer
+  starts by listing what it needs from pelz.
+
+### Contents
+
+The first release holds what has two or more copies today. The rest is added when the layer that
+needs it starts.
+
+| Area | Contents | Comes from | When |
+|---|---|---|---|
+| Error codes | A `Code` trait in Rust; an interface and `CodeOf(err)` in Go | opki, osat and both ports | First release |
+| Vector harness (feature `testing`) | Load `testdata/vectors/<topic>.json`; check that the file is current; regenerate it; unique case names; `"ok"` or code outcome; minimum-count guard in Go | `opki/tests/*.rs`, `osat/tests/solve.rs`, both ports | First release |
+| Hex and ids | Strict lower-case hex; the fixed-size value with a canonical text form and serde as a string | `opki/src/digest.rs`, `key_id.rs`, `opki-go/keyid.go` | First release |
+| Files and paths | Create-new with mode 0600; atomic replace with a unique temporary name and fsync; home expansion that leaves `~user` alone; I/O errors that name the path | `opki/src/cli/pki.rs`, pelx, `orbital/x/filepath`, formae | First release |
+| CLI (feature `cli`) | clap styles; tracing to stderr; text or `--json` output; confirm prompt; `-` for stdin; Pkl file to a typed value; duration parser; a sandbox for testing a binary | `opki/src/main.rs`, `opki/src/cli/`, `opki/tests/cli.rs` | First release |
+| Theme | The pelx palette for clap, in Rust only | pelx | First release |
+| AWS (feature `aws`) | Default credential chain; default region; anonymous fallback; bucket region lookup | opki, opki-go, `orbital/x/aws` | First release for config and region; the S3 parts with layer 5 |
+| Workflows and conventions | The same CI, release and interop workflows as osat and osat-go; `Conventions.md` | osat, osat-go | First release |
+| Timestamps and JSON files | Strict whole-second UTC timestamps; pretty JSON with a trailing newline | `opki/src/envelope.rs`, `trust.rs` | Layer 1, if orbital uses the same forms |
+| File copy and lock files | Streaming copy; a lock file that is not deleted on unlock | Five copies and three copies inside the Go orbital | Layer 5 |
+| Privilege | Is the user root; is a sudo session active; re-run under sudo | `orbital/sys/sys.go` | Layer 6 |
+
+Left out on purpose:
+
+- **Most of pelx.** Its `theme` package styles Go command lines, and there is no Go CLI in this
+  work: orbital-go is a library, and the Go `ops` and pel-manager go away. Only the path helpers
+  move to pelz-go. pelx stays as it is for the programs that still import it, and is archived when
+  the migration to v3 is complete.
+
+- **Collection helpers** (`Map`, `Unique`, `FilterMap`). The standard libraries cover them.
+- **Platform names** (`linux`, `darwin`, `x8664`, `arm64`, `all`). They are part of orbital's file
+  names and repository layout, so they belong to layer 1. Other programs get them from orbital-go.
+- **A SQLite helper.** Only orbital would use it.
+
+### Status
+
+Built and released on 2026-12-21.
+
+- **pelz:** the first-release contents above, with features `serde`, `testing`, `cli` and `aws`.
+  Tests, clippy on every feature set and `cargo fmt` pass. With no features it has no dependencies.
+- **pelz-go:** error codes, hex, durations, `fsx`, `vectortest` and `awsx`. Tests with the race
+  detector, `go vet`, `gofmt` and `go mod tidy -diff` pass. It has no counterpart for `cli`.
+- **Shared vectors:** hex, home expansion and durations, identical in both repositories.
+- **The harness was tried on a copy of osat:** its tests pass on `pelz::vectors`, and regenerating
+  `solve.json` through it gives the same bytes.
+
+Both are public on GitHub and released as v0.1.0, with CI, the release workflows and the interop
+workflow passing.
+
+### Adoption
+
+Done on 2026-12-21 in the working trees of the four repositories. Not committed.
+
+- **opki:** the command line takes its help colours, logging, output, prompts, file writes, duration
+  parsing and Pkl loading from pelz, behind the `cli` feature. The vector tests and the CLI tests'
+  sandbox use pelz as a dev-dependency. The library itself is untouched.
+- **osat:** the vector test uses the harness, as a dev-dependency.
+- **opki-go:** `(*Error).ErrorCode()` added; the vector tests use `vectortest`. This puts pelz-go in
+  its `go.mod`, and raises the AWS SDK versions there to the ones pelz-go needs.
+- **osat-go:** `(*Error).ErrorCode()` added and nothing else. Go has no test-only dependencies, so
+  using `vectortest` would put pelz-go in a `go.mod` that is meant to stay empty.
+
+Left as it is:
+
+- **opki's library** does not use pelz: its hex checks, its serde-as-text code and its Route 53
+  configuration loading stay its own, so that it gains no dependency.
+- **osat-go's names:** `ErrorCode` and unprefixed constants, where the convention is `Code` and
+  `CodeXxx`. Renaming them changes the API and belongs in a release of its own.
+
+### Done when
+
+All four hold in the working trees:
+
+- opki's and osat's test suites pass on the shared harness, and their vector files are unchanged.
+- `cargo tree` for osat shows no pelz outside dev-dependencies, and `osat-go/go.mod` still requires
+  nothing.
+- opki built with `--no-default-features` has the same dependencies as before.
+- opki-go's and osat-go's tests pass, and their vector files are unchanged.
+
+One test fails on this machine and did before the change: opki's OpenSSL cross-check, because the
+system `openssl` is LibreSSL 3.3 and cannot load an Ed25519 key.
+
+## Later layers in outline
+
+These are scopes, not designs. Each is planned in detail when it starts. "Finishes" lists ideas the
+Go code starts and does not complete.
+
+### Layer 1: model
+
+- **Scope:** package names, `Version`, `Requirement`, `Id`, `Platform`, `Header`, `Manifest` and the
+  action types, with their text and JSON forms. No I/O.
+- **Design changes:**
+  - **Publisher-qualified names** (change 3). A package is `publisher/name`, and its id is
+    `publisher/name@version`. The header already has a `publisher` field; it becomes part of the
+    identity. Requirements, file names and repository paths follow.
+  - **The signature action** (change 2) holds a header signature and a manifest signature, each an
+    opki signature.
+- **Finishes:**
+  - **Version comparison.** The timestamp component and the `EQ` against `EXQ` distinction are
+    there, but `Compare` returns one of four values and `LTE` and `NEQ` come out wrong for equal
+    versions (`ops/version.go:104`). It becomes a total order with "same build" as a separate
+    question.
+  - **The stored header.** The solver's `Priority` and `Location` fields are written into every
+    manifest. They leave the format.
+- **What is signed:** JSON, as the Go orbital does today. The manifest signature covers the JSON of
+  the whole manifest, and the header signature covers the JSON of the header part alone.
+  - As today, the signature actions themselves are left out of the manifest JSON that is signed.
+  - Verifying means producing that JSON again, so Rust and Go must write the same bytes. Their
+    JSON libraries differ by default: Go escapes `<`, `>` and `&` and orders fields by the struct;
+    serde does neither the same way. The layer's rules therefore fix the form exactly: field
+    order, escaping, `null` against empty, and number and string forms. Vectors pin it.
+- **Vectors:** name and id parsing, version parsing and ordering, requirement satisfaction, manifest
+  round trips, signed headers and manifests.
+
+### Layer 2: opki additions
+
+Work in opki and opki-go, not in orbital (change 4).
+
+- **Trust discovery record.** Resolves `publisher/reponame` to a repository URI and type. The Go
+  orbital's `docs/PKI.md` lists an `_ops_disc` record that no code queries; this finishes it, in
+  opki.
+- **Bootstrap record.** Publishes the signature action for a named thing, with a type such as
+  `opkg`. Its purpose: a first package can be verified from DNS alone, before any tree or repository
+  metadata exists.
+- **Both need:** record names and formats written into opki's `Design.md`, parsing and publishing
+  through the existing `TxtBackend`, CLI commands, and vectors shared with opki-go.
+
+### Layer 3: archive
+
+- **Scope:** a new `.opkg` format version, the builder, reader, validator and extraction.
+- **Design changes:** signing and verification go through opki (change 1), using the signature
+  action from layer 1.
+- **Finishes:**
+  - **Format version and compression** are written in the header and never checked on read.
+  - **Explicit actions in an Opkgfile.** The schema allows them, but they do not appear to decode,
+    and no Opkgfile uses them. Unverified by running.
+  - **Owner and group options** on the builder exist and are never set.
+  - **Extraction** has no path checks and `opkg extract` verifies nothing.
+- **Before this layer:** the check that `pklr` evaluates orbital's Pkl files. Opkgfiles stay in Pkl.
+- **Vectors:** golden archives that both sides read, and archives that must be rejected.
+
+### Layer 4: solve
+
+- **Scope:** the pool and the osat encoding (change 1), as described in [Solver.md](Solver.md).
+  Variables are per `publisher/name@version`.
+- **Finishes:** `update` and `upgrade` jobs, the "prefer installed" policy and choosing a policy,
+  and the rules for frozen packages. All are defined in the Go code and not implemented.
+- **Vectors:** the cases Solver.md lists. The Go solver has no tests to port.
+
+### Layer 5: repository
+
+- **Scope:** metadata in SQLite, channels, prune, yank, and fetch and publish over fs, HTTPS, S3
+  and `ops://`, with locking.
+- **Design changes:**
+  - **Metadata is not signed** (change 2). Each header in it is verified by its own signature, and a
+    fetched package must carry the header the metadata listed.
+  - **Repositories are found through the discovery record** (changes 3 and 4). A trust list entry is
+    a shorthand `publisher/reponame` or a full URI.
+  - **Layered channels** (change 7). A repository entry names one or more channels. Today the
+    channel is the URI fragment and there is exactly one, or none, which means every package.
+    The channels are a union: the tree sees every package in any of them, and their order means
+    nothing. A tree on `dev` and `stable` therefore gets the newer build of anything published to
+    both. The list is a field of the trust list entry, not part of the URI.
+  - **Two kinds of repository, by who holds the metadata:**
+    - **Blob stores** (fs, HTTPS, S3, and others later): the metadata is a SQLite file published
+      beside the packages. The publisher generates it locally and uploads it; the fetcher downloads
+      it. Because it is unsigned, the client opens it read-only and treats its contents as
+      untrusted until each header's signature has been checked.
+    - **Repository servers** (`ops://`): no metadata is generated locally. The server keeps it. The publisher
+      uploads packages and the fetcher asks the server's query interface.
+- **Finishes:**
+  - **The `ops://` repository type.** The fetcher and publisher are stubs today.
+  - **Refresh** reports every failure as "no metadata" and returns success.
+- **Vectors:** metadata files written by each side and read by the other; publish, prune and yank
+  sequences; what a given list of channels makes visible.
+
+### Layer 6: tree
+
+- **Scope:** tree state and the tree registry in SQLite, the trust store as opki snapshots, the
+  cache, the lock, the providers and the transaction.
+- **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
+  needed before this layer is planned.
+- **Finishes:**
+  - **Transactions.** There is a transaction log and a set of phases, but no journal and no
+    rollback, and the `configure` phase and templates are placeholders.
+  - **Root mode.** The configuration accepts it and nothing builds a tree for it.
+  - **The `offline` security mode.** The schema accepts it and the decoder rejects it. opki's
+    offline verifier with a saved trust snapshot provides it.
+  - **Revocation.** A placeholder today; opki has it.
+- **Transaction ids** are millisecond KSUIDs (change 8). Two transactions in the same second then
+  still sort in the order they ran.
+  - **To settle here:** which layout. The millisecond variant is not part of the original KSUID
+    definition, and libraries that offer one need not agree on the bytes. The layout is written
+    into the rules and pinned by vectors, and each side uses a library only if it matches.
+- **The trust list** (change 6) is stored here, as records in the tree's database: repository,
+  priority, channels, publish URI, prune count, enabled flag. Trust snapshots fetched through opki are stored beside it, filled in
+  automatically when a repository is added or refreshed. The Go orbital's `trust.db` and its
+  manual import commands have no successor.
+  - **Provider switching.** Marked as needed in the provider factory.
+  - **Installing files:** written in place, checked afterwards, and symlinks are chowned through.
+
+### Layer 7: engine
+
+- **Scope:** the public embedding API, which replaces `orbital.go`, `options.go` and `mgr`.
+- **Design changes:**
+  - **Short-name resolution** (change 3). The library returns the candidates it found through the
+    trust list. Confirming with the user is a hook the caller supplies, because a library cannot
+    prompt.
+  - **Treefile** (change 6): a description of a tree that lists the packages to install. Applying
+    one creates or updates a tree. It is in the library so that programs embedding orbital-go can
+    use it too.
+- **Acceptance for orbital-go:** the programs that embed the Go orbital, formae among them, can
+  move to it. Today they import `mgr`, `ops`, `opkg`, `opkg/payload`, `platform`, `opm/tree`,
+  `opm/records` and `opm/security` from it.
+  - **Managing the trust list:** add, remove, list and change entries, and initialise a tree with
+    the default repositories. A program embedding the library supplies its own defaults, as
+    pel-manager and formae do today by passing a configuration.
+  - **A Treefile lists repositories, packages, and the os and arch.** Applying one to an empty
+    path is enough to build the tree.
+  - **`tree.pkl` stays** as the tree's configuration file, holding the platform and the security
+    mode. This is configuration and does not go in the database. Its list of repositories is what
+    moves out.
+
+### Layer 8: CLI, bootstrap and migration
+
+- **Scope:** the `ops` binary in Rust, packaging it with itself, the release pipeline, and moving
+  existing trees and repositories from v2. No Go counterpart.
+- **Design changes:** `ops` replaces pel-manager (change 6). What pel-manager does today, and `ops`
+  must then do:
+  - It is fetched by a shell script as a single binary and runs with no tree and no `pkl` installed.
+  - It creates the tree at `/opt/pel` with two repositories built in, and takes a `--channel`,
+    an `--install-path` and a `--yes` flag.
+  - It installs, updates, removes and lists, with an interactive picker limited to `formae`,
+    `orbital` and `pkl`.
+  - `formae.sh` runs `pelmgr install formae standard`. A Treefile replaces this.
+  - Commands for the trust list replace editing `tree.pkl` and replace the `pki trust` commands.
+- **Finishes:** `tree init --os` and `--arch`, which are declared and never take effect; a `--json`
+  output mode.
+- **Last step:** archive pelx and pel-manager once the migration is complete.
+
+## Still to decide
+
+- **How orbital-go links libpkl.** libpkl is a native library, so using it from Go most likely
+  means cgo, which the choice of `modernc.org/sqlite` otherwise avoids. Unchecked. If so, the Pkl
+  reading goes in a subpackage, so that a program which passes its configuration as values builds
+  without cgo. To settle in layer 6, where `tree.pkl` is first read.
+- **The open questions in Solver.md,** which belong to layer 4.
+
+## Risks
+
+- **Coupled releases.** Nothing is published to crates.io; consumers use git dependencies. Once
+  opki depends on pelz, a pelz tag has to exist before opki can pin it, and each Go port's changelog
+  has to say which pelz-go it follows.
+- **opki is on the critical path twice:** once to adopt pelz and once for the two new records.
+- **Consumers of the Go orbital.** formae and others import it today, and nineteen formae plugins
+  carry it as an indirect dependency. They stay on v2 until layer 7 is done in Go.
+- **Two SQLite implementations.** Turso in Rust and a SQLite driver in Go must agree on every file.
+  Cross-read vectors are the check. Turso is the younger of the two and is not SQLite's own code.
+- **The existing behaviour is untested.** The Go orbital has four unit tests and runs none in CI.
+  The vectors for every layer are written from scratch.
