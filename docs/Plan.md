@@ -194,7 +194,7 @@ workflow passing.
 
 ### Adoption
 
-Done on 2026-12-21 in the working trees of the four repositories. Not committed.
+Done on 2026-12-21 and pushed, with CI passing in all four repositories.
 
 - **opki:** the command line takes its help colours, logging, output, prompts, file writes, duration
   parsing and Pkl loading from pelz, behind the `cli` feature. The vector tests and the CLI tests'
@@ -202,19 +202,19 @@ Done on 2026-12-21 in the working trees of the four repositories. Not committed.
 - **osat:** the vector test uses the harness, as a dev-dependency.
 - **opki-go:** `(*Error).ErrorCode()` added; the vector tests use `vectortest`. This puts pelz-go in
   its `go.mod`, and raises the AWS SDK versions there to the ones pelz-go needs.
-- **osat-go:** `(*Error).ErrorCode()` added and nothing else. Go has no test-only dependencies, so
-  using `vectortest` would put pelz-go in a `go.mod` that is meant to stay empty.
+- **osat-go:** `(*Error).ErrorCode()` added, and the error codes renamed to the convention: `Code`
+  and `CodeXxx`. That changes its API, so its next release is v0.2.0. It does not use `vectortest`:
+  Go has no test-only dependencies, so that would put pelz-go in a `go.mod` that is meant to stay
+  empty.
 
 Left as it is:
 
 - **opki's library** does not use pelz: its hex checks, its serde-as-text code and its Route 53
   configuration loading stay its own, so that it gains no dependency.
-- **osat-go's names:** `ErrorCode` and unprefixed constants, where the convention is `Code` and
-  `CodeXxx`. Renaming them changes the API and belongs in a release of its own.
 
 ### Done when
 
-All four hold in the working trees:
+All four hold:
 
 - opki's and osat's test suites pass on the shared harness, and their vector files are unchanged.
 - `cargo tree` for osat shows no pelz outside dev-dependencies, and `osat-go/go.mod` still requires
