@@ -51,8 +51,7 @@ fn link(path: &str) -> String {
     )
 }
 
-/// An envelope that is well formed and signs nothing. Reading a manifest
-/// checks only the form.
+/// An opki envelope that is well formed and signs nothing.
 fn envelope(key: char) -> String {
     format!(
         r#"{{"v":1,"alg":"ed25519","key_id":"{}","signed_at":"2026-12-21T09:30:00Z","digest":"{DIGEST_A}","sig":"AAAA"}}"#,
@@ -60,11 +59,18 @@ fn envelope(key: char) -> String {
     )
 }
 
+/// The digest and signature of one part of a signature.
+fn part() -> String {
+    format!(r#"{{"digest":"{DIGEST_A}","sig":"AAAA"}}"#)
+}
+
+/// A signature action that is well formed and signs nothing.
 fn signature(key: char) -> String {
     format!(
-        r#"{{"type":"Signature","header":{},"manifest":{}}}"#,
-        envelope(key),
-        envelope(key)
+        r#"{{"type":"Signature","v":1,"alg":"ed25519","key_id":"{}","signed_at":"2026-12-21T09:30:00Z","header":{},"manifest":{}}}"#,
+        key.to_string().repeat(64),
+        part(),
+        part()
     )
 }
 
@@ -717,14 +723,11 @@ mod json {
         );
         case(
             "manifest",
-            "envelope-fields-any-order",
-            manifest_with(&signature('a').replacen(
-                &envelope('a'),
-                &format!(
-                    r#"{{ "sig":"AAAA", "digest":"{DIGEST_A}", "signed_at":"2026-12-21T09:30:00Z", "key_id":"{}", "alg":"ed25519", "v":1 }}"#,
-                    "a".repeat(64)
-                ),
-                1,
+            "signature-fields-any-order",
+            manifest_with(&format!(
+                r#"{{ "manifest":{{ "sig":"AAAA", "digest":"{DIGEST_A}" }}, "header":{}, "signed_at":"2026-12-21T09:30:00Z", "key_id":"{}", "alg":"ed25519", "v":1, "type":"Signature" }}"#,
+                part(),
+                "a".repeat(64)
             )),
             ok(&manifest_with(&signature('a'))),
         );
@@ -976,14 +979,43 @@ mod json {
                 "invalid-manifest",
             ),
             (
-                "signature-with-different-keys",
-                manifest_with(&signature('a').replacen(&envelope('a'), &envelope('b'), 1)),
-                "invalid-action",
+                "signature-part-with-a-key-id",
+                manifest_with(&signature('a').replacen(
+                    r#"{"digest""#,
+                    &format!(r#"{{"key_id":"{}","digest""#, "b".repeat(64)),
+                    1,
+                )),
+                "invalid-json",
             ),
             (
-                "signature-without-a-manifest-envelope",
+                "signature-without-a-manifest-part",
+                manifest_with(&signature('a').replace(&format!(r#","manifest":{}"#, part()), "")),
+                "invalid-json",
+            ),
+            (
+                "signature-without-a-header-part",
+                manifest_with(&signature('a').replace(&format!(r#""header":{},"#, part()), "")),
+                "invalid-json",
+            ),
+            (
+                "signature-part-without-a-digest",
+                manifest_with(&signature('a').replacen(
+                    &format!(r#""digest":"{DIGEST_A}","#),
+                    "",
+                    1,
+                )),
+                "invalid-json",
+            ),
+            (
+                "signature-part-without-a-signature",
+                manifest_with(&signature('a').replacen(r#","sig":"AAAA""#, "", 1)),
+                "invalid-json",
+            ),
+            (
+                "signature-of-two-whole-envelopes",
                 manifest_with(&format!(
-                    r#"{{"type":"Signature","header":{}}}"#,
+                    r#"{{"type":"Signature","header":{},"manifest":{}}}"#,
+                    envelope('a'),
                     envelope('a')
                 )),
                 "invalid-json",
@@ -997,56 +1029,61 @@ mod json {
                 "invalid-json",
             ),
             (
-                "envelope-is-a-string",
-                manifest_with(&signature('a').replacen(&envelope('a'), r#""sig""#, 1)),
+                "signature-part-is-a-string",
+                manifest_with(&signature('a').replacen(&part(), r#""sig""#, 1)),
                 "invalid-json",
             ),
             (
-                "envelope-with-an-unknown-field",
+                "signature-part-with-an-unknown-field",
                 manifest_with(
                     &signature('a').replace(r#""sig":"AAAA""#, r#""sig":"AAAA","cert":"x""#),
                 ),
                 "invalid-json",
             ),
             (
-                "envelope-without-a-version",
+                "signature-with-an-unknown-field",
+                manifest_with(&signature('a').replace(r#""v":1,"#, r#""v":1,"cert":"x","#)),
+                "invalid-json",
+            ),
+            (
+                "signature-without-a-version",
                 manifest_with(&signature('a').replace(r#""v":1,"#, "")),
                 "invalid-json",
             ),
             (
-                "envelope-version-is-a-string",
+                "signature-version-is-a-string",
                 manifest_with(&signature('a').replace(r#""v":1,"#, r#""v":"1","#)),
                 "invalid-json",
             ),
             (
-                "envelope-of-another-version",
+                "signature-of-another-version",
                 manifest_with(&signature('a').replace(r#""v":1,"#, r#""v":2,"#)),
                 "unsupported-version",
             ),
             (
-                "envelope-unknown-algorithm",
+                "signature-unknown-algorithm",
                 manifest_with(&signature('a').replace("ed25519", "dsa")),
                 "unknown-algorithm",
             ),
             (
-                "envelope-key-id-too-short",
+                "signature-key-id-too-short",
                 manifest_with(&signature('a').replace(&"a".repeat(64), "aaaa")),
                 "invalid-key-id",
             ),
             (
-                "envelope-digest-not-a-digest",
+                "signature-digest-not-a-digest",
                 manifest_with(&signature('a').replace(DIGEST_A, "sha512:00")),
                 "invalid-digest",
             ),
             (
-                "envelope-date-not-utc",
+                "signature-date-not-utc",
                 manifest_with(
                     &signature('a').replace("2026-12-21T09:30:00Z", "2026-12-21T09:30:00+01:00"),
                 ),
                 "envelope",
             ),
             (
-                "envelope-signature-not-base64",
+                "signature-not-base64",
                 manifest_with(&signature('a').replace("AAAA", "!!!!")),
                 "envelope",
             ),
@@ -1624,12 +1661,17 @@ mod signing {
     }
 
     #[test]
-    fn a_signature_needs_one_key() {
+    fn a_signature_has_one_key_and_one_time() {
         let key = |c: char| -> orbital::opki::Envelope {
             orbital::opki::Envelope::from_json(&envelope(c)).unwrap()
         };
         assert!(orbital::Signature::new(key('a'), key('a')).is_ok());
         let err = orbital::Signature::new(key('a'), key('b')).unwrap_err();
+        assert!(matches!(err, Error::InvalidAction(_)), "{err}");
+        // nor can its two parts be dated differently: the time is stated once
+        let mut later = key('a');
+        later.signed_at += time::Duration::seconds(1);
+        let err = orbital::Signature::new(key('a'), later).unwrap_err();
         assert!(matches!(err, Error::InvalidAction(_)), "{err}");
     }
 }

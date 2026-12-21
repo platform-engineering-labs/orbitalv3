@@ -118,14 +118,14 @@ An action is one thing a package contains.
 | `Dir` | `path`, `owner`, `group`, `mode` |
 | `File` | `path`, `owner`, `group`, `mode`, `digest`, `offset`, `csize`, `size` |
 | `SymLink` | `path`, `owner`, `group`, `target` |
-| `Signature` | `header`, `manifest` |
+| `Signature` | `v`, `alg`, `key_id`, `signed_at`, `header`, `manifest` |
 
 - **`digest`** is the digest of the file's contents, in opki's form: `sha512:` and 128 lowercase hex
   characters. An empty file has the digest of no bytes.
 - **`offset`, `csize` and `size`** are where the file's contents sit in the package's payload, how
   many bytes they take there, and how many bytes the file has. Each is a whole number that fits in
   64 bits unsigned.
-- **`header` and `manifest`** are opki envelopes, described under Signatures.
+- **The fields of a `Signature`** are described under Signatures.
 
 ### Headers
 
@@ -204,12 +204,28 @@ What is read and written again is therefore always the one form, whatever form i
 A package is signed by its publisher with opki. A `Signature` action holds two opki envelopes made
 with the same key at the same time:
 
-- **`header`** signs the header: the digest of the header written as JSON.
-- **`manifest`** signs the whole package description: the digest of the manifest written as JSON
-  without its `Signature` actions.
+- **The header envelope** signs the header: the digest of the header written as JSON.
+- **The manifest envelope** signs the whole package description: the digest of the manifest written
+  as JSON without its `Signature` actions.
 
-An envelope is written as an object with the fields `v`, `alg`, `key_id`, `signed_at`, `digest` and
-`sig`, in that order, as opki defines them. The two envelopes of one action have the same `key_id`.
+The action states what the two envelopes share once, and what differs under `header` and
+`manifest`:
+
+| Field | Is |
+|---|---|
+| `v` | the envelope version, a number |
+| `alg` | the algorithm of the key |
+| `key_id` | the key that signed |
+| `signed_at` | when it signed |
+| `header` | an object with `digest` and `sig`, in that order: the header envelope's |
+| `manifest` | an object with `digest` and `sig`, in that order: the manifest envelope's |
+
+Each field is written as opki writes it in an envelope. An envelope is the four shared fields with
+the `digest` and `sig` of one part, so either can be put back together and checked with opki alone.
+
+The digests are kept, though a verifier works them out again. They say what was signed to someone
+who does not have the package yet, they name an exact header or manifest, and they let a changed
+package be told from a bad signature.
 
 The header has its own signature so that it can be trusted on its own, wherever it is found: in a
 repository's listing, before the package is fetched. The manifest's signature covers the header
@@ -219,8 +235,8 @@ too, and every file through its digest.
 `Signature` action in order:
 
 1. The action's envelope is verified with opki against the digest and the header's `publisher`.
-   For a manifest this is the `manifest` envelope; for a header alone, the `header` envelope.
-2. For a manifest, the `header` envelope is verified the same way.
+   For a manifest this is the manifest envelope; for a header alone, the header envelope.
+2. For a manifest, the header envelope is verified the same way.
 
 The first action that passes makes the package verified. A package with no `Signature` action is
 `no-signature`. When every action fails it is `no-valid-signature`, and the reason each failed is

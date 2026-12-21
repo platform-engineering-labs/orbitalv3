@@ -237,7 +237,7 @@ Built on 2026-12-21 in Rust and in Go. The rules are in [Design.md](../Design.md
 - **Rust:** the `orbital` crate. Tests, clippy and `cargo fmt` pass.
 - **Go:** `../orbital-go`. Tests with the race detector, `go vet`, `gofmt` and `go mod tidy -diff`
   pass.
-- **Shared vectors:** ten files with 502 cases, identical in both repositories. The expected result
+- **Shared vectors:** ten files with 507 cases, identical in both repositories. The expected result
   of every case was written by hand, and the Go implementation passed all of them on its first run.
 
 What was decided while writing the rules, beyond the design changes above:
@@ -258,8 +258,13 @@ What was decided while writing the rules, beyond the design changes above:
 - **Modes are four octal digits.** The first holds the set-user-id, set-group-id and sticky bits.
 - **Paths are checked in the model.** A path is relative and has no `.` or `..` component, and
   nothing can be listed beneath a file or a symlink of the same package.
-- **The signature action holds two opki envelopes,** `header` and `manifest`, with the same key.
-  A manifest may have several signature actions, one per key; any one that verifies is enough.
+- **The signature action holds two opki envelopes,** made with the same key at the same time. It
+  states what they share once (`v`, `alg`, `key_id`, `signed_at`) and has the `digest` and `sig`
+  of each under `header` and `manifest`. A manifest may have several signature actions, one per
+  key; any one that verifies is enough.
+- **The digests stay in the signature,** though a verifier works them out again: the bootstrap
+  record can then say what was signed before anything is fetched. The DNS form of that record is
+  layer 2's to choose and need not be this JSON.
 - **The written form of JSON is fixed** in Design.md, and both implementations read and write it
   with a small reader and writer of their own. Go's `encoding/json` matches field names without
   regard to case, keeps the last of a repeated field and repairs invalid UTF-8, so it could not

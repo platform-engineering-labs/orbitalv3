@@ -208,7 +208,10 @@ pub struct SymLink {
 }
 
 /// A publisher's signature over a package: one opki envelope over the header
-/// and one over the whole manifest, made with the same key.
+/// and one over the whole manifest, made with the same key at the same time.
+///
+/// It is written with what the two share stated once, and the digest and
+/// signature of each under `header` and `manifest`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signature {
     header: Envelope,
@@ -218,11 +221,16 @@ pub struct Signature {
 impl Signature {
     /// # Errors
     ///
-    /// If the two envelopes were not made with the same key.
+    /// If the two envelopes were not made with the same key at the same
+    /// time: a signature states its key and its time once, for both.
     pub fn new(header: Envelope, manifest: Envelope) -> Result<Signature> {
-        if header.key_id != manifest.key_id {
+        if header.key_id != manifest.key_id
+            || header.alg != manifest.alg
+            || header.signed_at != manifest.signed_at
+        {
             return Err(Error::InvalidAction(
-                "the two envelopes of a signature have different key ids".to_string(),
+                "the two envelopes of a signature must be made with the same key at the same time"
+                    .to_string(),
             ));
         }
         Ok(Signature { header, manifest })
@@ -319,16 +327,21 @@ impl Action {
                 target: fields.string("target")?.parse()?,
             }),
             "Signature" => {
-                let header = fields.take("header");
-                let manifest = fields.take("manifest");
-                let (Some(header), Some(manifest)) = (header, manifest) else {
-                    return Err(Error::InvalidJson(
-                        "a signature must have \"header\" and \"manifest\"".to_string(),
-                    ));
-                };
+                let version = fields.u64("v")?;
+                let mut shared = [const { String::new() }; 3];
+                for (value, name) in shared.iter_mut().zip(SHARED) {
+                    *value = fields.string(name)?;
+                }
+                let header = fields.object("header")?;
+                let manifest = fields.object("manifest")?;
                 Action::Signature(Signature::new(
-                    envelope_from_value(header)?,
-                    envelope_from_value(manifest)?,
+                    envelope(version, &shared, header, "the header part of a signature")?,
+                    envelope(
+                        version,
+                        &shared,
+                        manifest,
+                        "the manifest part of a signature",
+                    )?,
                 )?)
             }
             other => {
@@ -368,25 +381,48 @@ impl Action {
                 object.string("target", link.target.as_str());
             }
             Action::Signature(signature) => {
-                write_envelope(object.field("header"), &signature.header);
-                write_envelope(object.field("manifest"), &signature.manifest);
+                // both envelopes have the same key and time, so either gives the shared fields
+                let (version, shared, manifest) = envelope_fields(&signature.manifest);
+                let (_, _, header) = envelope_fields(&signature.header);
+                object.number("v", version);
+                for (name, value) in SHARED.iter().zip(&shared) {
+                    object.string(name, value);
+                }
+                for (name, part) in [("header", header), ("manifest", manifest)] {
+                    let mut inner = ObjectWriter::new(object.field(name));
+                    for (name, value) in PART.iter().zip(&part) {
+                        inner.string(name, value);
+                    }
+                    inner.end();
+                }
             }
         }
         object.end();
     }
 }
 
-/// The fields of an envelope, in the order they are written.
-const ENVELOPE_STRINGS: [&str; 5] = ["alg", "key_id", "signed_at", "digest", "sig"];
+/// The fields of an envelope that a signature states once, for both of its
+/// envelopes, in the order they are written after the version.
+const SHARED: [&str; 3] = ["alg", "key_id", "signed_at"];
+/// The fields of an envelope that each part of a signature has.
+const PART: [&str; 2] = ["digest", "sig"];
 
-/// Read an envelope: the shape is checked here, and what the fields mean by
-/// opki.
-fn envelope_from_value(value: Value) -> Result<Envelope> {
-    let mut fields = Fields::new(value, "an envelope")?;
+/// Put an envelope together from the fields a signature shares and one of its
+/// parts. The shape is checked here, and what the fields mean by opki.
+fn envelope(
+    version: u64,
+    shared: &[String; 3],
+    part: Vec<(String, Value)>,
+    what: &'static str,
+) -> Result<Envelope> {
+    let mut fields = Fields::new(Value::Object(part), what)?;
     let mut text = String::new();
     let mut object = ObjectWriter::new(&mut text);
-    object.number("v", fields.u64("v")?);
-    for name in ENVELOPE_STRINGS {
+    object.number("v", version);
+    for (name, value) in SHARED.iter().zip(shared) {
+        object.string(name, value);
+    }
+    for name in PART {
         object.string(name, &fields.string(name)?);
     }
     object.end();
@@ -394,14 +430,17 @@ fn envelope_from_value(value: Value) -> Result<Envelope> {
     Ok(Envelope::from_json(&text)?)
 }
 
-/// Write an envelope with its fields as opki names them, in one order.
-fn write_envelope(out: &mut String, envelope: &Envelope) {
+/// An envelope's fields as opki writes them: the version, the shared fields
+/// and the part.
+fn envelope_fields(envelope: &Envelope) -> (u64, [String; 3], [String; 2]) {
     let value = json::parse(envelope.to_json().as_bytes()).expect("opki writes JSON");
     let mut fields = Fields::new(value, "an envelope").expect("opki writes an object");
-    let mut object = ObjectWriter::new(out);
-    object.number("v", fields.u64("v").expect("opki writes a version"));
-    for name in ENVELOPE_STRINGS {
-        object.string(name, &fields.string(name).expect("opki writes the field"));
-    }
-    object.end();
+    let mut field = |name| fields.string(name).expect("opki writes the field");
+    let shared = SHARED.map(&mut field);
+    let part = PART.map(&mut field);
+    (
+        fields.u64("v").expect("opki writes a version"),
+        shared,
+        part,
+    )
 }
