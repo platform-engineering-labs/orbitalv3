@@ -37,6 +37,10 @@ pub enum Error {
     /// The text is not JSON of the expected shape.
     #[error("invalid JSON: {0}")]
     InvalidJson(String),
+    /// A header or manifest is of a format version this implementation does
+    /// not know.
+    #[error("unsupported format version {0}: this implementation reads version 1")]
+    UnsupportedVersion(u64),
     /// There is no signature to verify.
     #[error("there is no signature")]
     NoSignature,
@@ -64,6 +68,7 @@ impl Code for Error {
             Error::InvalidAction(_) => "invalid-action",
             Error::InvalidManifest(_) => "invalid-manifest",
             Error::InvalidJson(_) => "invalid-json",
+            Error::UnsupportedVersion(_) => "unsupported-version",
             Error::NoSignature => "no-signature",
             Error::NoValidSignature(_) => "no-valid-signature",
             Error::Opki(err) => err.code(),

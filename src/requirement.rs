@@ -13,7 +13,8 @@ pub enum Method {
     Depends,
     /// The named package must not be installed.
     Conflicts,
-    /// This package stands in for the named one.
+    /// This package stands in for the named one, which is another name of
+    /// the same publisher.
     Provides,
 }
 
@@ -143,10 +144,27 @@ impl Requirement {
         Ok(requirement)
     }
 
-    /// Check that the operator and the version go together: `ANY` has no
-    /// version, the others have one, and `EXQ` has one with a build time.
+    /// Check that the method, the operator and the version go together:
+    ///
+    /// - `ANY` has no version, the others have one, and `EXQ` has one with a
+    ///   build time.
+    /// - `provides` takes `ANY`, or `EQ` with a version that has no build time.
     pub fn validate(&self) -> Result<()> {
         let bad = |why: &str| Err(Error::InvalidRequirement(format!("{}: {why}", self.name)));
+        if self.method == Method::Provides {
+            // a package stands in for a name, or for one release of it
+            match (self.operator, &self.version) {
+                (Operator::Any | Operator::Eq, _) => {}
+                _ => return bad("provides takes ANY, or EQ and a version"),
+            }
+            if self
+                .version
+                .as_ref()
+                .is_some_and(|v| v.build_time.is_some())
+            {
+                return bad("provides takes a version without a build time");
+            }
+        }
         match (self.operator, &self.version) {
             (Operator::Any, Some(_)) => bad("ANY takes no version"),
             (Operator::Any, None) => Ok(()),
@@ -162,7 +180,7 @@ impl Requirement {
     /// method and the name are the caller's to look at.
     ///
     /// A requirement version without a build time stands for every build of
-    /// that release. Build metadata never takes part.
+    /// that release.
     pub fn is_met_by(&self, version: &Version) -> bool {
         let Some(required) = &self.version else {
             return self.operator == Operator::Any;
@@ -171,7 +189,7 @@ impl Requirement {
         // requirement names a release, by build when it names a build
         let order = match required.build_time {
             None => version.cmp_release(required),
-            Some(_) => version.cmp_build(required),
+            Some(_) => version.cmp(required),
         };
         match self.operator {
             Operator::Any => true,

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 /// The header every case starts from, in the one form it is written in.
 const HEADER: &str = concat!(
-    r#"{"name":"formae","version":"1.2.3_20261221T093000Z","publisher":"platform.engineering","#,
+    r#"{"v":1,"name":"formae","version":"1.2.3_20261221T093000Z","publisher":"platform.engineering","#,
     r#""arch":"arm64","os":"darwin","summary":"Infrastructure as code","description":"","#,
     r#""requirements":[],"metadata":{}}"#
 );
@@ -137,7 +137,8 @@ mod json {
                 "arch" : "arm64",
                 "publisher" : "platform.engineering",
                 "version" : "1.2.3_20261221T093000Z",
-                "name" : "formae"
+                "name" : "formae",
+                "v" : 1
             }
             "#
             .replace("\n            ", "\n\t"),
@@ -175,18 +176,17 @@ mod json {
                 r#""description":"café / 😀 <A>""#,
             )),
         );
-        let escaped = header_with(
-            r#""description":"""#,
-            r#""description":"a\"b\\c\b\f\n\r\t\u0000\u001f\u007f<>&é""#,
-        );
         case(
             "header",
             "escapes-written",
             header_with(
                 r#""description":"""#,
-                r#""description":"a\u0022b\u005cc\u0008\u000C\u000a\u000D\u0009\u0000\u001F\u007f\u003c\u003e\u0026\u00E9""#,
+                r#""description":"a\u0022b\u005cc\u000a\u0009\u003c\u003e\u0026\u00E9""#,
             ),
-            ok(&escaped.replace("\\u007f", "\u{7f}")),
+            ok(&header_with(
+                r#""description":"""#,
+                r#""description":"a\"b\\c\n\t<>&é""#,
+            )),
         );
         case(
             "header",
@@ -229,13 +229,23 @@ mod json {
                 "conflicts",
                 r#","operator":"LTE","version":"0.9.0""#,
             ),
-            dep("a.example/lib", "provides", any),
             dep("a.example/zlib", "depends", any),
             // by publisher before name: as a publisher `a.example` is before
             // `a.example-b`, though as text `a.example-b/x` is before `a.example/lib`
             dep("a.example-b/x", "depends", any),
             dep("platform.engineering/formae", "provides", any),
             dep("platform.engineering/pkl", "depends", any),
+            dep(
+                "platform.engineering/pkl",
+                "conflicts",
+                r#","operator":"LTE","version":"0.9.0""#,
+            ),
+            dep("platform.engineering/pkl", "provides", any),
+            dep(
+                "platform.engineering/pkl",
+                "provides",
+                r#","operator":"EQ","version":"2.0.0""#,
+            ),
         ];
         let mut shuffled = sorted.to_vec();
         shuffled.reverse();
@@ -258,11 +268,11 @@ mod json {
             "metadata-put-in-order",
             header_with(
                 r#""metadata":{}"#,
-                r#""metadata":{"b":{"z":"1","a":"2","é":"3","B":"4","":"5"},"a":{},"":{"k":"v"},"ab":{"x":"\n"}}"#,
+                r#""metadata":{"b":{"z":"1","a":"2","é":"3","B":"4"," ":"5"},"a":{}," ":{"k":"v"},"ab":{"x":""}}"#,
             ),
             ok(&header_with(
                 r#""metadata":{}"#,
-                r#""metadata":{"":{"k":"v"},"a":{},"ab":{"x":"\n"},"b":{"":"5","B":"4","a":"2","z":"1","é":"3"}}"#,
+                r#""metadata":{" ":{"k":"v"},"a":{},"ab":{"x":""},"b":{" ":"5","B":"4","a":"2","z":"1","é":"3"}}"#,
             )),
         );
         case(
@@ -308,6 +318,19 @@ mod json {
             ("byte-order-mark", format!("\u{feff}{HEADER}")),
             ("comment", format!("{HEADER} // the header")),
             ("single-quotes", HEADER.replace('"', "'")),
+            ("missing-version-field", header_with(r#""v":1,"#, "")),
+            (
+                "version-field-is-a-string",
+                header_with(r#""v":1,"#, r#""v":"1","#),
+            ),
+            (
+                "version-field-has-a-fraction",
+                header_with(r#""v":1,"#, r#""v":1.0,"#),
+            ),
+            (
+                "version-field-is-null",
+                header_with(r#""v":1,"#, r#""v":null,"#),
+            ),
             ("missing-name", header_with(r#""name":"formae","#, "")),
             (
                 "missing-summary",
@@ -437,6 +460,139 @@ mod json {
 
         for (name, json, code) in [
             (
+                "format-version-2",
+                header_with(r#""v":1,"#, r#""v":2,"#),
+                "unsupported-version",
+            ),
+            (
+                "format-version-0",
+                header_with(r#""v":1,"#, r#""v":0,"#),
+                "unsupported-version",
+            ),
+            (
+                "format-version-2-with-fields-of-its-own",
+                header_with(r#""v":1,"name":"formae","#, r#""v":2,"title":"Formae","#),
+                "unsupported-version",
+            ),
+            (
+                "description-with-an-escape-character",
+                header_with(r#""description":"""#, r#""description":"a\u001b[2Jb""#),
+                "invalid-header",
+            ),
+            (
+                "description-with-a-carriage-return",
+                header_with(r#""description":"""#, r#""description":"a\rb""#),
+                "invalid-header",
+            ),
+            (
+                "description-with-a-nul",
+                header_with(r#""description":"""#, r#""description":"a\u0000b""#),
+                "invalid-header",
+            ),
+            (
+                "description-with-delete",
+                header_with(r#""description":"""#, r#""description":"a\u007fb""#),
+                "invalid-header",
+            ),
+            (
+                "description-with-a-c1-control",
+                header_with(r#""description":"""#, r#""description":"a\u009b2Jb""#),
+                "invalid-header",
+            ),
+            (
+                "summary-with-a-c1-control",
+                header_with("Infrastructure as code", r"a\u0085b"),
+                "invalid-header",
+            ),
+            (
+                "originator-with-a-newline",
+                header_with(r#""arch""#, r#""originator":"a\nb","arch""#),
+                "invalid-header",
+            ),
+            (
+                "license-with-a-tab",
+                header_with(r#""arch""#, r#""license":"a\tb","arch""#),
+                "invalid-header",
+            ),
+            (
+                "metadata-value-with-a-newline",
+                header_with(r#""metadata":{}"#, r#""metadata":{"a":{"k":"x\ny"}}"#),
+                "invalid-header",
+            ),
+            (
+                "metadata-key-with-an-escape-character",
+                header_with(r#""metadata":{}"#, r#""metadata":{"a":{"k\u001b":"v"}}"#),
+                "invalid-header",
+            ),
+            (
+                "metadata-empty-namespace",
+                header_with(r#""metadata":{}"#, r#""metadata":{"":{"k":"v"}}"#),
+                "invalid-header",
+            ),
+            (
+                "metadata-empty-key",
+                header_with(r#""metadata":{}"#, r#""metadata":{"a":{"":"v"}}"#),
+                "invalid-header",
+            ),
+            (
+                "metadata-key-too-long",
+                header_with(
+                    r#""metadata":{}"#,
+                    &format!(r#""metadata":{{"a":{{"{}":"v"}}}}"#, "k".repeat(256)),
+                ),
+                "invalid-header",
+            ),
+            (
+                "metadata-value-too-long",
+                header_with(
+                    r#""metadata":{}"#,
+                    &format!(r#""metadata":{{"a":{{"k":"{}"}}}}"#, "é".repeat(1025)),
+                ),
+                "invalid-header",
+            ),
+            (
+                "metadata-too-many-namespaces",
+                header_with(
+                    r#""metadata":{}"#,
+                    &format!(
+                        r#""metadata":{{{}}}"#,
+                        (0..65)
+                            .map(|n| format!(r#""n{n}":{{}}"#))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    ),
+                ),
+                "invalid-header",
+            ),
+            (
+                "metadata-too-many-keys",
+                header_with(
+                    r#""metadata":{}"#,
+                    &format!(
+                        r#""metadata":{{"a":{{{}}}}}"#,
+                        (0..65)
+                            .map(|n| format!(r#""k{n}":"""#))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    ),
+                ),
+                "invalid-header",
+            ),
+            (
+                "too-many-requirements",
+                header_with(
+                    r#""requirements":[]"#,
+                    &format!(
+                        r#""requirements":[{}]"#,
+                        (0..257)
+                            .map(|n| dep(&format!("a.example/lib{n}"), "depends", any))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    ),
+                ),
+                "invalid-header",
+            ),
+            (
                 "name-not-a-name",
                 header_with(r#""name":"formae""#, r#""name":"Formae""#),
                 "invalid-name",
@@ -531,6 +687,32 @@ mod json {
                 "invalid-header",
             ),
             (
+                "provides-another-publishers-name",
+                header_with(
+                    r#""requirements":[]"#,
+                    &format!(
+                        r#""requirements":[{}]"#,
+                        dep("a.example/lib", "provides", any)
+                    ),
+                ),
+                "invalid-header",
+            ),
+            (
+                "provides-with-gte",
+                header_with(
+                    r#""requirements":[]"#,
+                    &format!(
+                        r#""requirements":[{}]"#,
+                        dep(
+                            "platform.engineering/pkl",
+                            "provides",
+                            r#","operator":"GTE","version":"1.0.0""#
+                        )
+                    ),
+                ),
+                "invalid-requirement",
+            ),
+            (
                 "requirement-given-twice",
                 header_with(
                     r#""requirements":[]"#,
@@ -604,6 +786,35 @@ mod json {
         ] {
             case("header", name, json, bad(code));
         }
+        let full_metadata = format!(
+            r#""metadata":{{{}}}"#,
+            (10..74)
+                .map(|n| format!(
+                    r#""n{n}":{{"k":"{}"}}"#,
+                    if n == 10 {
+                        "é".repeat(1024)
+                    } else {
+                        String::new()
+                    }
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        case(
+            "header",
+            "metadata-at-its-limits",
+            header_with(r#""metadata":{}"#, &full_metadata),
+            ok(&header_with(r#""metadata":{}"#, &full_metadata)),
+        );
+        case(
+            "header",
+            "description-with-lines-and-tabs",
+            header_with(r#""description":"""#, r#""description":"one\n\ttwo\n""#),
+            ok(&header_with(
+                r#""description":"""#,
+                r#""description":"one\n\ttwo\n""#,
+            )),
+        );
         let longest_description = "a".repeat(65_535);
         case(
             "header",

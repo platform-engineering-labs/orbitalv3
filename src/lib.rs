@@ -24,7 +24,7 @@
 //!
 //! // a manifest is read strictly and written one way, which is what is signed
 //! let manifest = Manifest::from_json(br#"{
-//!     "name": "formae", "version": "1.2.3_20261221T093000Z",
+//!     "v": 1, "name": "formae", "version": "1.2.3_20261221T093000Z",
 //!     "publisher": "platform.engineering", "arch": "arm64", "os": "darwin",
 //!     "summary": "", "description": "", "requirements": [], "metadata": {},
 //!     "actions": [{"type": "Dir", "path": "bin", "owner": "root", "group": "admin", "mode": "0755"}]
@@ -51,6 +51,17 @@ pub use name::{Id, Name, PackageName, Reference};
 pub use platform::{Arch, Os, Platform};
 pub use requirement::{Method, Operator, Request, Requirement};
 pub use version::{BuildTime, Version};
+
+/// The format version of headers and manifests that this implementation reads
+/// and writes: their `v` field.
+pub const FORMAT_VERSION: u64 = 1;
+
+/// Whether text has a control character: one below U+0020, or from U+007F to
+/// U+009F. Nothing that is shown to a person may have one, so that a package
+/// cannot write to the terminal of whoever lists it.
+pub(crate) fn has_control(text: &str) -> bool {
+    text.chars().any(char::is_control)
+}
 
 /// The types of opki that the model is written in: the publisher is a
 /// [`Domain`](opki::Domain), a file's digest a [`Digest`](opki::Digest), and a

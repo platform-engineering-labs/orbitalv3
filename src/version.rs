@@ -5,8 +5,11 @@ use std::{cmp::Ordering, fmt, str::FromStr};
 
 /// A version: `1.2.3`, `1.2.3-rc.1`, `1.2.3_20261221T093000Z`.
 ///
-/// The derived order is the one in `Design.md`: by release, then build time,
-/// then build metadata. Use [`Version::cmp_release`] to compare releases only.
+/// The order is the one in `Design.md`: by release, then build time. Use
+/// [`Version::cmp_release`] to compare releases only.
+///
+/// Semantic versioning's build metadata, `+build.42`, is not accepted: the
+/// build time says which build a version is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Version {
     pub major: u64,
@@ -14,21 +17,18 @@ pub struct Version {
     pub patch: u64,
     /// The pre-release identifiers, joined by dots. Empty for none.
     pre: String,
-    /// The build metadata identifiers, joined by dots. Empty for none.
-    build: String,
     /// When this build was made. A version without one stands for a release.
     pub build_time: Option<BuildTime>,
 }
 
 impl Version {
-    /// A release version with no pre-release, build metadata or build time.
+    /// A release version with no pre-release or build time.
     pub fn new(major: u64, minor: u64, patch: u64) -> Version {
         Version {
             major,
             minor,
             patch,
             pre: String::new(),
-            build: String::new(),
             build_time: None,
         }
     }
@@ -38,33 +38,24 @@ impl Version {
         &self.pre
     }
 
-    /// The build metadata, like `build.42`. Empty for none.
-    pub fn build_metadata(&self) -> &str {
-        &self.build
-    }
-
     /// This version as a build made at `time`.
     pub fn at(mut self, time: BuildTime) -> Version {
         self.build_time = Some(time);
         self
     }
 
-    /// The semantic version alone, without the build time: `1.2.3-rc.1+build.42`.
+    /// The semantic version alone, without the build time: `1.2.3-rc.1`.
     pub fn semver(&self) -> String {
         let mut out = format!("{}.{}.{}", self.major, self.minor, self.patch);
         if !self.pre.is_empty() {
             out.push('-');
             out.push_str(&self.pre);
         }
-        if !self.build.is_empty() {
-            out.push('+');
-            out.push_str(&self.build);
-        }
         out
     }
 
     /// Compare the releases of two versions: major, minor, patch and
-    /// pre-release, without regard to build time or build metadata.
+    /// pre-release, without regard to build time.
     pub fn cmp_release(&self, other: &Version) -> Ordering {
         (self.major, self.minor, self.patch)
             .cmp(&(other.major, other.minor, other.patch))
@@ -80,12 +71,6 @@ impl Version {
     /// same time. Two versions without a build time are not builds at all.
     pub fn same_build(&self, other: &Version) -> bool {
         self.same_release(other) && self.build_time.is_some() && self.build_time == other.build_time
-    }
-
-    /// Compare by release and then build time, without regard to build metadata.
-    pub(crate) fn cmp_build(&self, other: &Version) -> Ordering {
-        self.cmp_release(other)
-            .then_with(|| self.build_time.cmp(&other.build_time))
     }
 }
 
@@ -125,9 +110,8 @@ fn numeric(identifier: &str) -> bool {
 
 impl Ord for Version {
     fn cmp(&self, other: &Version) -> Ordering {
-        self.cmp_build(other)
-            // only to make the order total: build metadata says nothing about which is newer
-            .then_with(|| self.build.cmp(&other.build))
+        self.cmp_release(other)
+            .then_with(|| self.build_time.cmp(&other.build_time))
     }
 }
 
@@ -151,17 +135,18 @@ impl FromStr for Version {
             }
             None => (text, None),
         };
-        let (rest, build) = match semver.split_once('+') {
-            Some((rest, build)) => (rest, build),
+        if semver.contains('+') {
+            return Err(bad(
+                "build metadata is not accepted: the build time says which build it is",
+            ));
+        }
+        let (core, pre) = match semver.split_once('-') {
+            Some((core, pre)) => (core, pre),
             None => (semver, ""),
         };
-        let (core, pre) = match rest.split_once('-') {
-            Some((core, pre)) => (core, pre),
-            None => (rest, ""),
-        };
-        // an empty pre-release or build metadata after its sign is not "none"
-        if semver.contains('+') && build.is_empty() || rest.contains('-') && pre.is_empty() {
-            return Err(bad("an empty pre-release or build metadata"));
+        // an empty pre-release after its hyphen is not "none"
+        if semver.contains('-') && pre.is_empty() {
+            return Err(bad("an empty pre-release"));
         }
 
         let mut numbers = core.split('.');
@@ -182,23 +167,15 @@ impl FromStr for Version {
             return Err(bad("must be major.minor.patch"));
         }
 
-        let identifiers = |list: &str, leading_zeros: bool| {
-            list.split('.').all(|identifier| {
-                !identifier.is_empty()
-                    && identifier
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    && (leading_zeros
-                        || !(numeric(identifier)
-                            && identifier.len() > 1
-                            && identifier.starts_with('0')))
-            })
+        let identifier = |identifier: &str| {
+            !identifier.is_empty()
+                && identifier
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !(numeric(identifier) && identifier.len() > 1 && identifier.starts_with('0'))
         };
-        if !pre.is_empty() && !identifiers(pre, false) {
+        if !pre.is_empty() && !pre.split('.').all(identifier) {
             return Err(bad("a pre-release identifier is not valid"));
-        }
-        if !build.is_empty() && !identifiers(build, true) {
-            return Err(bad("a build metadata identifier is not valid"));
         }
 
         Ok(Version {
@@ -206,7 +183,6 @@ impl FromStr for Version {
             minor,
             patch,
             pre: pre.to_string(),
-            build: build.to_string(),
             build_time,
         })
     }

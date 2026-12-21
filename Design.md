@@ -10,13 +10,20 @@ lists the layers.
 What a package is: its name, version, platform, requirements and contents, and the signatures over
 them. Nothing here reads a file or a clock.
 
+Two terms are used throughout:
+
+- **A character** is a Unicode scalar value. Lengths given in characters count those.
+- **A control character** is one below U+0020, or from U+007F to U+009F. Nothing a package says
+  about itself may hold one, with one exception noted below, so that a package cannot write to the
+  terminal of whoever lists it.
+
 ### Names
 
 - **A package name** is `publisher/name`.
   - **The publisher** is a domain name in opki's normal form: lowercase, IDNA A-labels, no trailing
     dot. It is the domain whose keys sign the package.
   - **The name** is 1 to 64 characters from `a-z`, `0-9`, `-`, `_`, `.` and `+`. It starts with a
-    letter or a digit.
+    letter or a digit, and does not end with `-`, `_` or `.`.
 - **A short name** is the name without a publisher. It is only for what a person types. It never
   appears in a manifest.
 - **A reference** is what a person types to name a package: `name`, or `publisher/name`.
@@ -25,25 +32,25 @@ them. Nothing here reads a file or a clock.
 
 ### Versions
 
-A version is a [Semantic Versioning 2.0.0](https://semver.org) version, optionally followed by `_`
-and a build time: `1.2.3`, `1.2.3-rc.1`, `1.2.3_20261221T093000Z`.
+A version is a [Semantic Versioning 2.0.0](https://semver.org) version without build metadata,
+optionally followed by `_` and a build time: `1.2.3`, `1.2.3-rc.1`, `1.2.3_20261221T093000Z`.
 
-- **The semantic version** is `major.minor.patch`, then optionally `-` and a pre-release, then
-  optionally `+` and build metadata.
+- **The semantic version** is `major.minor.patch`, then optionally `-` and a pre-release.
   - Each of major, minor and patch is decimal digits without a leading zero, and fits in 64 bits
     unsigned.
   - A pre-release is one or more identifiers separated by `.`. An identifier is one or more of
     `0-9`, `A-Z`, `a-z` and `-`. An identifier of digits only has no leading zero.
-  - Build metadata is one or more identifiers separated by `.`, from the same characters. Leading
-    zeros are allowed.
+  - Semantic versioning's build metadata, `+` and more identifiers, is not accepted. The build
+    time says which build a version is, and anything else to say about a build goes in the
+    header's metadata.
 - **The build time** is `YYYYMMDDTHHMMSSZ`: a date and time in UTC, to the second. It must be a
   real date in the proleptic Gregorian calendar, with the hour below 24 and the minute and second
   below 60.
-- **A release** is a version without regard to its build time or build metadata. Two versions are
-  the same release when their major, minor, patch and pre-release are the same.
+- **A release** is a version without regard to its build time. Two versions are the same release
+  when their major, minor, patch and pre-release are the same.
 - **A build** is a version with a build time. A package always has one: building stamps it.
 
-**Order.** Versions are ordered by release, then by build time, then by build metadata:
+**Order.** Versions are ordered by release, then by build time:
 
 1. Major, minor and patch, compared as numbers.
 2. A version with a pre-release is before the same version without one.
@@ -52,8 +59,8 @@ and a build time: `1.2.3`, `1.2.3-rc.1`, `1.2.3_20261221T093000Z`.
    When all shared identifiers are equal, the pre-release with fewer identifiers is first.
 4. A version without a build time is before one with a build time. Build times are compared as
    times.
-5. A version without build metadata is before one with it. Build metadata is compared as ASCII
-   text. This step only makes the order total: build metadata says nothing about which is newer.
+
+Two versions that are equal in this order are the same version.
 
 **Text.** The text form writes the build time only when there is one. Parsing accepts exactly what
 is written.
@@ -90,8 +97,15 @@ Whether a version `v` meets a requirement with version `r`:
 | `GTE` | without a build time in `r`: the release of `v` is `r`'s or later. With one: `v` is `r` or later, by release and then build time | |
 | `LTE` | without a build time in `r`: the release of `v` is `r`'s or earlier. With one: `v` is `r` or earlier, by release and then build time | |
 
-A requirement version without a build time stands for every build of that release. Build metadata
-never takes part.
+A requirement version without a build time stands for every build of that release.
+
+**Provides.** A `provides` requirement says the package stands in for another name: a virtual name
+that several packages can each be, or a name the package used to have.
+
+- **It names a package of the same publisher.** A publisher speaks for its own names and nobody
+  else's, so a package cannot make itself a stand-in for another publisher's.
+- **Its operator is `ANY` or `EQ`.** With `ANY` the package stands in for the name and no version
+  of it. With `EQ` it stands in for one release of it, and the version has no build time.
 
 **A request** is what a person types: a reference, optionally followed by `@` and a version.
 Without a version it means any version; with a version without a build time, that release (`EQ`);
@@ -102,12 +116,13 @@ with a build time, that build (`EXQ`).
 - **A path** names a place inside a tree. It is relative, with components separated by `/`.
   - It is not empty and is at most 4096 bytes.
   - No component is empty, `.` or `..`. So it has no leading, trailing or doubled `/`.
-  - It has no NUL character.
-- **An owner or a group** is a user or group name: 1 to 255 bytes, with no NUL, `/` or `:`.
+  - It has no control character.
+- **An owner or a group** is a user or group name: 1 to 255 bytes, with no control character, `/`
+  or `:`.
 - **A mode** is four octal digits, like `0755`. The first digit holds the set-user-id, set-group-id
   and sticky bits.
-- **A symlink target** is 1 to 4096 bytes with no NUL. It is not checked further: it may be
-  absolute, and may lead out of the tree.
+- **A symlink target** is 1 to 4096 bytes with no control character. It is not checked further: it
+  may be absolute, and may lead out of the tree.
 
 ### Actions
 
@@ -133,21 +148,26 @@ A header describes a package without its contents.
 
 | Field | Is | Required |
 |---|---|---|
+| `v` | the format version: the number 1 | yes |
 | `name` | the name, without the publisher | yes |
 | `version` | a version with a build time | yes |
 | `publisher` | the publisher | yes |
-| `originator` | who wrote the software, if not the publisher: 1 to 255 characters | no |
-| `license` | 1 to 255 characters | no |
+| `originator` | who wrote the software, if not the publisher: 1 to 255 characters, none of them control characters | no |
+| `license` | 1 to 255 characters, none of them control characters | no |
 | `arch` | an architecture | yes |
 | `os` | an operating system | yes |
-| `summary` | one line: at most 255 characters, none of them below U+0020 or U+007F | yes; may be empty |
-| `description` | at most 65535 characters | yes; may be empty |
-| `requirements` | a list of requirements | yes; may be empty |
+| `summary` | one line: at most 255 characters, none of them control characters | yes; may be empty |
+| `description` | at most 65535 characters. Newlines (U+000A) and tabs (U+0009) are allowed; no other control character is | yes; may be empty |
+| `requirements` | a list of at most 256 requirements | yes; may be empty |
 | `metadata` | a map from a namespace to a map from a key to a value, all strings | yes; may be empty |
 
+- **The format version** says how the rest is to be read. It is `v` in a header and in a manifest,
+  and it is 1.
+- **Metadata** has at most 64 namespaces, and a namespace at most 64 keys. A namespace and a key
+  are each 1 to 255 characters, and a value at most 1024, none of them control characters.
 - No two requirements are the same in name, method, operator and version.
 - A package does not depend on or conflict with its own name. It may provide it.
-- Lengths are counted in Unicode scalar values.
+- A package provides only names of its own publisher.
 
 ### Manifests
 
@@ -192,6 +212,8 @@ way to write each.
 - Fields may be in any order and whitespace is allowed.
 - A field name is matched exactly. An unknown field, a missing required field, a field given
   twice, or a `null` is rejected.
+- `v` is looked at first. When it is a number other than 1 the text is `unsupported-version`,
+  whatever else it holds: a later version may have fields this one does not know.
 - A number is read only in the form it is written in.
 - A string escape for half of a surrogate pair is rejected.
 - Requirements and actions may be in any order. They are put in their one order on reading.
@@ -262,6 +284,7 @@ Every failure has a code, shared with the Go implementation.
 | `invalid-action` | an action breaks its rules, or its type is not known |
 | `invalid-manifest` | the actions together break the manifest's rules |
 | `invalid-json` | the text is not JSON of the expected shape |
+| `unsupported-version` | a header or manifest is of a format version other than 1 |
 | `no-signature` | there is no signature to verify |
 | `no-valid-signature` | no signature verified |
 

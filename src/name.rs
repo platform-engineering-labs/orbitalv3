@@ -10,7 +10,7 @@ const MAX_NAME: usize = 64;
 /// A package's name without its publisher: `formae`.
 ///
 /// One to 64 characters from `a-z`, `0-9`, `-`, `_`, `.` and `+`, starting with
-/// a letter or a digit.
+/// a letter or a digit and not ending with `-`, `_` or `.`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Name(String);
 
@@ -43,6 +43,9 @@ impl FromStr for Name {
             return Err(bad(
                 "may contain only lowercase letters, digits, '-', '_', '.' and '+'",
             ));
+        }
+        if let Some(b'-' | b'_' | b'.') = bytes.last() {
+            return Err(bad("must not end with '-', '_' or '.'"));
         }
         Ok(Name(text.to_string()))
     }

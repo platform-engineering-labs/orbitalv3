@@ -1,7 +1,7 @@
 //! What a package contains: directories, files, symlinks, and signatures.
 
 use crate::{
-    Error, Result,
+    Error, Result, has_control,
     json::{self, Fields, ObjectWriter, Value},
 };
 use opki::{Digest, Envelope, KeyId};
@@ -42,8 +42,8 @@ impl FromStr for TreePath {
         if text.len() > MAX_PATH {
             return Err(bad("longer than 4096 bytes"));
         }
-        if text.contains('\0') {
-            return Err(bad("contains a NUL character"));
+        if has_control(text) {
+            return Err(bad("contains a control character"));
         }
         for component in text.split('/') {
             match component {
@@ -88,8 +88,8 @@ impl FromStr for Target {
         if text.len() > MAX_PATH {
             return Err(bad("a symlink target is longer than 4096 bytes"));
         }
-        if text.contains('\0') {
-            return Err(bad("a symlink target contains a NUL character"));
+        if has_control(text) {
+            return Err(bad("a symlink target contains a control character"));
         }
         Ok(Target(text.to_string()))
     }
@@ -122,8 +122,8 @@ impl FromStr for Owner {
         if text.len() > MAX_OWNER {
             return Err(bad("longer than 255 bytes"));
         }
-        if text.contains(['\0', '/', ':']) {
-            return Err(bad("contains a NUL, '/' or ':'"));
+        if has_control(text) || text.contains(['/', ':']) {
+            return Err(bad("contains a control character, '/' or ':'"));
         }
         Ok(Owner(text.to_string()))
     }

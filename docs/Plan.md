@@ -237,16 +237,18 @@ Built on 2026-12-21 in Rust and in Go. The rules are in [Design.md](../Design.md
 - **Rust:** the `orbital` crate. Tests, clippy and `cargo fmt` pass.
 - **Go:** `../orbital-go`. Tests with the race detector, `go vet`, `gofmt` and `go mod tidy -diff`
   pass.
-- **Shared vectors:** ten files with 507 cases, identical in both repositories. The expected result
+- **Shared vectors:** ten files with 550 cases, identical in both repositories. The expected result
   of every case was written by hand, and the Go implementation passed all of them on its first run.
 
 What was decided while writing the rules, beyond the design changes above:
 
 - **Names.** A name is 1 to 64 characters from `a-z`, `0-9`, `-`, `_`, `.` and `+`, starting with a
-  letter or a digit. The publisher is an opki domain, so it is lower-cased and written as IDNA
+  letter or a digit and not ending with `-`, `_` or `.`. It may end with `+`, as in `g++`. The publisher is an opki domain, so it is lower-cased and written as IDNA
   A-labels.
 - **The header keeps `name` and `publisher` as two fields.** A requirement's `name` is the full
   `publisher/name`.
+- **No build metadata.** A version has no `+build.42` part. The build time says which build it is,
+  and with metadata two versions could be the same build and still have different ids.
 - **Versions.** The build time is optional in the text form and is written only when there is one.
   The Go orbital always wrote one, with year 1 standing for none. Versions have one total order.
   A requirement version without a build time stands for every build of that release, which is what
@@ -271,6 +273,23 @@ What was decided while writing the rules, beyond the design changes above:
   be made to agree with a strict reader.
 - **Reading is strict.** An unknown field, a field given twice, a `null`, or a number written any
   way but as plain digits is rejected.
+- **`provides` is for a publisher's own names.** A package provides only names of its own
+  publisher, so that a package from one publisher cannot stand in for another publisher's. It takes
+  `ANY`, for the name alone, or `EQ` with a version that has no build time, for one release of
+  it. It is meant for virtual names, renames and replacements within a publisher.
+- **No version ranges.** The operators stay `ANY`, `EQ`, `EXQ`, `GTE` and `LTE`; there is no `LT`
+  or `GT`. A range such as "at least 1.0 and below 2.0" lets a package be satisfied by versions
+  its author never saw, which is a weakness as much as a convenience.
+  - **TODO: revisit ranges.** If real packages turn out to need an upper bound that excludes a
+    version, look at `LT` and `GT` again. The point to settle then is pre-releases: by semantic
+    versioning `2.0.0-rc.1` is below `2.0.0`, so `LT 2.0.0` would admit it.
+- **Headers and manifests have a format version,** `v`, which is 1. It is looked at before
+  anything else, so that a client can tell a newer format from a broken file.
+- **No control characters** in anything a package says about itself: paths, symlink targets,
+  owners, the originator, license and summary, and metadata. A description may have newlines and
+  tabs. This keeps a package from writing to the terminal of whoever lists it.
+- **Limits:** at most 256 requirements; at most 64 metadata namespaces of at most 64 keys each;
+  namespaces and keys of 1 to 255 characters and values of at most 1024.
 - **Left for later layers:** the package file name, which depends on the repository layout
   (layer 5), and what `provides` means to the solver (layer 4).
 
@@ -310,6 +329,24 @@ Work in opki and opki-go, not in orbital (change 4).
   Variables are per `publisher/name@version`.
 - **Finishes:** `update` and `upgrade` jobs, the "prefer installed" policy and choosing a policy,
   and the rules for frozen packages. All are defined in the Go code and not implemented.
+- **Provides.** Layer 1 says what a `provides` requirement may be. This layer says what it does:
+  - A package that provides a name with `ANY` meets a requirement on that name only if the
+    requirement asks for no version.
+  - A package that provides a release with `EQ` meets any requirement that release would meet.
+  - A package may provide a name and conflict with it, which is how a rename keeps the old and
+    the new from being installed together. Its own provide is not what it conflicts with.
+- **Renames, for now:** the publisher releases a last, empty package under the old name that
+  depends on the new one. An update then brings the new package in. This needs nothing new.
+- **TODO: a `replaces` method.** A fourth method, beside `depends`, `conflicts` and `provides`,
+  by which a package says it takes the place of another of the same publisher. On an update the
+  solver removes the old package and installs the new one, without a transitional package.
+  To do:
+  - Add `replaces` to the requirement methods in Design.md, with the same own-publisher rule as
+    `provides`. Adding a method changes the format, so decide whether it goes into format
+    version 1 before the first release or becomes version 2 after it.
+  - Define what the solver does: when the replacement is chosen, whether it needs the user's
+    consent, and what happens to packages that depend on the old name without a `provides`.
+  - Vectors for both.
 - **Vectors:** the cases Solver.md lists. The Go solver has no tests to port.
 
 ### Layer 5: repository
@@ -377,6 +414,11 @@ Work in opki and opki-go, not in orbital (change 4).
 - **Acceptance for orbital-go:** the programs that embed the Go orbital, formae among them, can
   move to it. Today they import `mgr`, `ops`, `opkg`, `opkg/payload`, `platform`, `opm/tree`,
   `opm/records` and `opm/security` from it.
+  - **To consider: asking for a package by its metadata.** A request could name a metadata value
+    as well as a package, `publisher/packagename/namespace.field=whatever`, to pick out a build
+    by something like its commit. This would take the place of semantic versioning's build
+    metadata, which versions no longer carry. It needs a text form that cannot be confused with a
+    reference or a version, and a rule for what the solver does with it.
   - **Managing the trust list:** add, remove, list and change entries, and initialise a tree with
     the default repositories. A program embedding the library supplies its own defaults, as
     pel-manager and formae do today by passing a configuration.

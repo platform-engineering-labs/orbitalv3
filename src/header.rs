@@ -1,8 +1,8 @@
 //! A package without its contents.
 
 use crate::{
-    Arch, Error, Id, Method, Name, Os, PackageName, Platform, Requirement, Result, Signature,
-    Version,
+    Arch, Error, FORMAT_VERSION, Id, Method, Name, Os, PackageName, Platform, Requirement, Result,
+    Signature, Version, has_control,
     json::{self, Fields, ObjectWriter, Value, write_array},
 };
 use opki::{Digest, Domain, DomainTrust, Verified, VerifyPolicy};
@@ -12,6 +12,12 @@ use std::collections::BTreeMap;
 const MAX_LINE: usize = 255;
 /// The longest a description may be, in characters.
 const MAX_DESCRIPTION: usize = 65_535;
+/// The most requirements a header may have.
+const MAX_REQUIREMENTS: usize = 256;
+/// The most namespaces metadata may have, and the most keys a namespace may.
+const MAX_METADATA: usize = 64;
+/// The longest a metadata value may be, in characters.
+const MAX_VALUE: usize = 1024;
 
 /// Namespaces of keys and values that a package carries and Orbital does not
 /// interpret.
@@ -66,25 +72,80 @@ impl Header {
             return bad(format!("the version {} has no build time", self.version));
         }
         for (field, value) in [("originator", &self.originator), ("license", &self.license)] {
-            if let Some(value) = value
-                && !(1..=MAX_LINE).contains(&value.chars().count())
-            {
-                return bad(format!("{field} must be 1 to 255 characters"));
+            if let Some(value) = value {
+                if !(1..=MAX_LINE).contains(&value.chars().count()) {
+                    return bad(format!("{field} must be 1 to 255 characters"));
+                }
+                if has_control(value) {
+                    return bad(format!("{field} has a control character"));
+                }
             }
         }
         if self.summary.chars().count() > MAX_LINE {
             return bad("the summary is longer than 255 characters".to_string());
         }
-        if self.summary.chars().any(|ch| ch < ' ' || ch == '\u{7f}') {
+        if has_control(&self.summary) {
             return bad("the summary has a control character".to_string());
         }
         if self.description.chars().count() > MAX_DESCRIPTION {
             return bad("the description is longer than 65535 characters".to_string());
         }
+        // a description has lines, so it may have newlines and tabs, and nothing else
+        if self
+            .description
+            .chars()
+            .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
+        {
+            return bad(
+                "the description has a control character other than a newline or a tab".to_string(),
+            );
+        }
+
+        if self.requirements.len() > MAX_REQUIREMENTS {
+            return bad("there are more than 256 requirements".to_string());
+        }
+        if self.metadata.len() > MAX_METADATA {
+            return bad("the metadata has more than 64 namespaces".to_string());
+        }
+        let label =
+            |text: &str| (1..=MAX_LINE).contains(&text.chars().count()) && !has_control(text);
+        for (namespace, values) in &self.metadata {
+            if !label(namespace) {
+                return bad(
+                    "a metadata namespace must be 1 to 255 characters, none of them control characters"
+                        .to_string(),
+                );
+            }
+            if values.len() > MAX_METADATA {
+                return bad(format!(
+                    "the metadata namespace {namespace:?} has more than 64 keys"
+                ));
+            }
+            for (key, value) in values {
+                if !label(key) {
+                    return bad(format!(
+                        "a metadata key in {namespace:?} must be 1 to 255 characters, none of them control characters"
+                    ));
+                }
+                if value.chars().count() > MAX_VALUE || has_control(value) {
+                    return bad(format!(
+                        "the metadata value {namespace:?}.{key:?} must be at most 1024 characters, none of them control characters"
+                    ));
+                }
+            }
+        }
 
         let own = self.package_name();
         for requirement in &self.requirements {
             requirement.validate()?;
+            if requirement.method == Method::Provides
+                && requirement.name.publisher != self.publisher
+            {
+                return bad(format!(
+                    "{own} provides {}, which is another publisher's name",
+                    requirement.name
+                ));
+            }
             if requirement.name == own && requirement.method != Method::Provides {
                 return bad(format!(
                     "{own} {} itself",
@@ -175,6 +236,11 @@ impl Header {
 
     /// Read the header's fields out of an object that may hold more.
     pub(crate) fn from_fields(fields: &mut Fields) -> Result<Header> {
+        // the version decides how everything else is read, so it is looked at first
+        match fields.u64("v")? {
+            FORMAT_VERSION => {}
+            other => return Err(Error::UnsupportedVersion(other)),
+        }
         let name = fields.string("name")?.parse()?;
         let version = fields.string("version")?.parse()?;
         let publisher = fields.string("publisher")?.parse()?;
@@ -230,6 +296,7 @@ impl Header {
     /// Write the header's fields into an object that may get more. The header
     /// has been validated.
     pub(crate) fn write_fields(&self, object: &mut ObjectWriter) {
+        object.number("v", FORMAT_VERSION);
         object.string("name", self.name.as_str());
         object.string("version", &self.version.to_string());
         object.string("publisher", self.publisher.as_str());

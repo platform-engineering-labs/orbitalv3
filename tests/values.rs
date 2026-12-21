@@ -70,6 +70,22 @@ mod names {
         case("name", "slash", "a/b", bad("invalid-name"));
         case("name", "at-sign", "a@b", bad("invalid-name"));
         case("name", "non-ascii", "café", bad("invalid-name"));
+        case("name", "ends-with-a-plus", "g++", same("g++"));
+        case(
+            "name",
+            "ends-with-a-digit",
+            "libstdc++6",
+            same("libstdc++6"),
+        );
+        case("name", "ends-with-a-hyphen", "lib-", bad("invalid-name"));
+        case(
+            "name",
+            "ends-with-an-underscore",
+            "lib_",
+            bad("invalid-name"),
+        );
+        case("name", "ends-with-a-dot", "lib.", bad("invalid-name"));
+        case("name", "ends-with-two-dots", "a..", bad("invalid-name"));
 
         let full = "platform.engineering/formae";
         case("package", "plain", full, same(full));
@@ -163,9 +179,9 @@ mod names {
         case("id", "plain", &id, same(&id));
         case(
             "id",
-            "pre-release-and-metadata",
-            &format!("{full}@1.2.3-rc.1+b_{T1}"),
-            same(&format!("{full}@1.2.3-rc.1+b_{T1}")),
+            "pre-release",
+            &format!("{full}@1.2.3-rc.1_{T1}"),
+            same(&format!("{full}@1.2.3-rc.1_{T1}")),
         );
         case(
             "id",
@@ -246,13 +262,17 @@ mod versions {
         case("pre-release-is-a-hyphen", "1.2.3--", true);
         case("pre-release-letters-with-leading-zero", "1.2.3-0a", true);
         case("pre-release-upper-case", "1.2.3-RC.1", true);
-        case("metadata", "1.2.3+build.42", true);
-        case("metadata-leading-zeros", "1.2.3+001", true);
-        case("metadata-hyphen", "1.2.3+b-c", true);
-        case("pre-release-and-metadata", "1.2.3-rc.1+b", true);
-        case("pre-release-and-metadata-hyphen", "1.2.3-a+b-c", true);
+        // semantic versioning's build metadata is not accepted
+        case("metadata", "1.2.3+build.42", false);
+        case("metadata-digits", "1.2.3+001", false);
+        case("metadata-after-a-pre-release", "1.2.3-rc.1+b", false);
+        case(
+            "metadata-before-a-build-time",
+            &format!("1.2.3+b_{T1}"),
+            false,
+        );
         case("build-time", &format!("1.2.3_{T1}"), true);
-        case("everything", "1.2.3-rc.1+b.2_20000229T235959Z", true);
+        case("everything", "1.2.3-rc.1.x_20000229T235959Z", true);
         case("build-time-year-zero", "1.2.3_00000101T000000Z", true);
         case("build-time-last-second", "1.2.3_99991231T235959Z", true);
 
@@ -272,13 +292,11 @@ mod versions {
         case("non-ascii-digits", "١.2.3", false);
         case("empty-pre-release", "1.2.3-", false);
         case("empty-metadata", "1.2.3+", false);
-        case("empty-pre-release-before-metadata", "1.2.3-+b", false);
         case("pre-release-leading-zero", "1.2.3-01", false);
         case("pre-release-empty-identifier", "1.2.3-rc..1", false);
         case("pre-release-trailing-dot", "1.2.3-rc.", false);
         case("pre-release-non-ascii", "1.2.3-é", false);
-        case("metadata-empty-identifier", "1.2.3+a..b", false);
-        case("two-plus-signs", "1.2.3+b+c", false);
+        case("plus-sign-in-a-pre-release", "1.2.3-rc+1", false);
         case("leading-space", " 1.2.3", false);
         case("trailing-space", "1.2.3 ", false);
         case("empty-build-time", "1.2.3_", false);
@@ -493,16 +511,6 @@ mod version_order {
             false,
         );
         case("same-release", "1.2.3", "1.2.3", "=", "=", false);
-        case("metadata-orders-last", "1.2.3", "1.2.3+b", "=", "<", false);
-        case("metadata-as-text", "1.2.3+a", "1.2.3+b", "=", "<", false);
-        case(
-            "metadata-not-numbers",
-            "1.2.3+10",
-            "1.2.3+9",
-            "=",
-            "<",
-            false,
-        );
         case(
             "build-time",
             &at("1.2.3", T1),
@@ -534,22 +542,6 @@ mod version_order {
             "=",
             "=",
             true,
-        );
-        case(
-            "same-build-other-metadata",
-            &at("1.2.3+a", T1),
-            &at("1.2.3+b", T1),
-            "=",
-            "<",
-            true,
-        );
-        case(
-            "build-time-before-metadata",
-            &at("1.2.3+z", T1),
-            &at("1.2.3+a", T2),
-            "=",
-            "<",
-            false,
         );
         case(
             "release-before-build-time",
@@ -854,12 +846,6 @@ mod requirements {
             "met",
         );
         json(
-            "eq-release-with-metadata",
-            with("EQ", "1.2.3"),
-            &at("1.2.3+b", T1),
-            "met",
-        );
-        json(
             "eq-release-the-release",
             with("EQ", "1.2.3"),
             "1.2.3",
@@ -887,12 +873,6 @@ mod requirements {
             "eq-pre-release",
             with("EQ", "1.2.3-rc.1"),
             &at("1.2.3-rc.1", T1),
-            "met",
-        );
-        json(
-            "eq-metadata-ignored",
-            with("EQ", "1.2.3+a"),
-            &at("1.2.3+b", T1),
             "met",
         );
 
@@ -926,12 +906,6 @@ mod requirements {
             "exq-same",
             with("EXQ", &at("1.2.3", T2)),
             &at("1.2.3", T2),
-            "met",
-        );
-        json(
-            "exq-other-metadata",
-            with("EXQ", &at("1.2.3+a", T2)),
-            &at("1.2.3+b", T2),
             "met",
         );
         json(
@@ -1154,11 +1128,46 @@ mod requirements {
             v,
             "met",
         );
+        // provides: a name, or one release of it
+        let provides = |rest: &str| format!(r#"{{"name":"{pkg}","method":"provides"{rest}}}"#);
+        json("provides-any", provides(r#","operator":"ANY""#), v, "met");
         json(
-            "provides",
-            format!(r#"{{"name":"{pkg}","method":"provides","operator":"EQ","version":"2.0.0"}}"#),
+            "provides-a-release",
+            provides(r#","operator":"EQ","version":"2.0.0""#),
             v,
             "unmet",
+        );
+        json(
+            "provides-a-pre-release",
+            provides(r#","operator":"EQ","version":"1.2.3-rc.1""#),
+            &at("1.2.3-rc.1", T1),
+            "met",
+        );
+        json(
+            "provides-a-build",
+            provides(&format!(r#","operator":"EQ","version":"1.2.3_{T1}""#)),
+            v,
+            "invalid-requirement",
+        );
+        for operator in ["GTE", "LTE"] {
+            json(
+                &format!("provides-{}", operator.to_lowercase()),
+                provides(&format!(r#","operator":"{operator}","version":"1.2.3""#)),
+                v,
+                "invalid-requirement",
+            );
+        }
+        json(
+            "provides-exq",
+            provides(&format!(r#","operator":"EXQ","version":"1.2.3_{T1}""#)),
+            v,
+            "invalid-requirement",
+        );
+        json(
+            "provides-eq-without-a-version",
+            provides(r#","operator":"EQ""#),
+            v,
+            "invalid-requirement",
         );
         out
     }
@@ -1344,6 +1353,17 @@ mod fields {
         case("path", "inner-dot-dot", "bin/../../etc", path);
         case("path", "trailing-dot-dot", "bin/..", path);
         case("path", "nul", "bin/o\0ps", path);
+        case("path", "newline", "bin/o\nps", path);
+        case("path", "tab", "bin/o\tps", path);
+        case("path", "escape-character", "bin/\u{1b}[2Jops", path);
+        case("path", "delete", "bin/o\u{7f}ps", path);
+        case("path", "c1-control", "bin/o\u{9b}ps", path);
+        case(
+            "path",
+            "line-separator-is-a-character",
+            "bin/o\u{2028}ps",
+            None,
+        );
 
         case("target", "relative", "ops", None);
         case("target", "up", "../lib/libx.so.1", None);
@@ -1353,6 +1373,9 @@ mod fields {
         case("target", "too-long", &"a".repeat(4097), path);
         case("target", "empty", "", path);
         case("target", "nul", "a\0b", path);
+        case("target", "newline", "a\nb", path);
+        case("target", "escape-character", "a\u{1b}b", path);
+        case("target", "c1-control", "a\u{85}b", path);
 
         let owner = Some("invalid-owner");
         case("owner", "root", "root", None);
@@ -1366,6 +1389,10 @@ mod fields {
         case("owner", "colon", "root:wheel", owner);
         case("owner", "slash", "a/b", owner);
         case("owner", "nul", "a\0b", owner);
+        case("owner", "newline", "a\nb", owner);
+        case("owner", "escape-character", "a\u{1b}b", owner);
+        case("owner", "c1-control", "a\u{9f}b", owner);
+        case("owner", "space", "domain users", None);
 
         let mode = Some("invalid-mode");
         case("mode", "directory", "0755", None);
