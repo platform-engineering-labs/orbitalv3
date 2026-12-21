@@ -1,0 +1,58 @@
+//! Orbital is a packaging system: signed archives, repositories in buckets,
+//! and publishers whose keys are found through DNS.
+//!
+//! This crate is being built a layer at a time. So far it holds the model:
+//! what a package is called, its version and platform, what it requires and
+//! contains, and the signatures over it. Nothing in the model reads a file or
+//! a clock.
+//!
+//! The rules are in `Design.md`, tightly enough that
+//! [orbital-go](https://github.com/platform-engineering-labs/orbital-go)
+//! behaves the same, and `testdata/vectors` pins them.
+//!
+//! ```
+//! use orbital::{Manifest, Request, Requirement};
+//!
+//! // what a person types, before the publisher of `formae` is known
+//! let request: Request = "formae@1.2.3".parse()?;
+//! assert!(request.reference.publisher.is_none());
+//!
+//! // the same once it is
+//! let requirement: Requirement = request.requirement("platform.engineering/formae".parse()?);
+//! assert!(requirement.is_met_by(&"1.2.3_20261221T093000Z".parse()?));
+//! assert!(!requirement.is_met_by(&"1.2.4_20261221T093000Z".parse()?));
+//!
+//! // a manifest is read strictly and written one way, which is what is signed
+//! let manifest = Manifest::from_json(br#"{
+//!     "name": "formae", "version": "1.2.3_20261221T093000Z",
+//!     "publisher": "platform.engineering", "arch": "arm64", "os": "darwin",
+//!     "summary": "", "description": "", "requirements": [], "metadata": {},
+//!     "actions": [{"type": "Dir", "path": "bin", "owner": "root", "group": "admin", "mode": "0755"}]
+//! }"#)?;
+//! assert_eq!(Manifest::from_json(manifest.to_json().as_bytes())?, manifest);
+//! # Ok::<(), orbital::Error>(())
+//! ```
+
+mod action;
+mod error;
+mod header;
+mod json;
+mod manifest;
+mod name;
+mod platform;
+mod requirement;
+mod version;
+
+pub use action::{Action, Dir, File, Mode, Owner, Signature, SymLink, Target, TreePath};
+pub use error::{Error, Result};
+pub use header::{Header, Metadata};
+pub use manifest::Manifest;
+pub use name::{Id, Name, PackageName, Reference};
+pub use platform::{Arch, Os, Platform};
+pub use requirement::{Method, Operator, Request, Requirement};
+pub use version::{BuildTime, Version};
+
+/// The types of opki that the model is written in: the publisher is a
+/// [`Domain`](opki::Domain), a file's digest a [`Digest`](opki::Digest), and a
+/// signature a pair of [`Envelope`](opki::Envelope)s.
+pub use opki;

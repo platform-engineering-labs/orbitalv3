@@ -232,30 +232,45 @@ Go code starts and does not complete.
 
 ### Layer 1: model
 
-- **Scope:** package names, `Version`, `Requirement`, `Id`, `Platform`, `Header`, `Manifest` and the
-  action types, with their text and JSON forms. No I/O.
-- **Design changes:**
-  - **Publisher-qualified names** (change 3). A package is `publisher/name`, and its id is
-    `publisher/name@version`. The header already has a `publisher` field; it becomes part of the
-    identity. Requirements, file names and repository paths follow.
-  - **The signature action** (change 2) holds a header signature and a manifest signature, each an
-    opki signature.
-- **Finishes:**
-  - **Version comparison.** The timestamp component and the `EQ` against `EXQ` distinction are
-    there, but `Compare` returns one of four values and `LTE` and `NEQ` come out wrong for equal
-    versions (`ops/version.go:104`). It becomes a total order with "same build" as a separate
-    question.
-  - **The stored header.** The solver's `Priority` and `Location` fields are written into every
-    manifest. They leave the format.
-- **What is signed:** JSON, as the Go orbital does today. The manifest signature covers the JSON of
-  the whole manifest, and the header signature covers the JSON of the header part alone.
-  - As today, the signature actions themselves are left out of the manifest JSON that is signed.
-  - Verifying means producing that JSON again, so Rust and Go must write the same bytes. Their
-    JSON libraries differ by default: Go escapes `<`, `>` and `&` and orders fields by the struct;
-    serde does neither the same way. The layer's rules therefore fix the form exactly: field
-    order, escaping, `null` against empty, and number and string forms. Vectors pin it.
-- **Vectors:** name and id parsing, version parsing and ordering, requirement satisfaction, manifest
-  round trips, signed headers and manifests.
+Built on 2026-12-21 in Rust and in Go. The rules are in [Design.md](../Design.md).
+
+- **Rust:** the `orbital` crate. Tests, clippy and `cargo fmt` pass.
+- **Go:** `../orbital-go`. Tests with the race detector, `go vet`, `gofmt` and `go mod tidy -diff`
+  pass.
+- **Shared vectors:** ten files with 502 cases, identical in both repositories. The expected result
+  of every case was written by hand, and the Go implementation passed all of them on its first run.
+
+What was decided while writing the rules, beyond the design changes above:
+
+- **Names.** A name is 1 to 64 characters from `a-z`, `0-9`, `-`, `_`, `.` and `+`, starting with a
+  letter or a digit. The publisher is an opki domain, so it is lower-cased and written as IDNA
+  A-labels.
+- **The header keeps `name` and `publisher` as two fields.** A requirement's `name` is the full
+  `publisher/name`.
+- **Versions.** The build time is optional in the text form and is written only when there is one.
+  The Go orbital always wrote one, with year 1 standing for none. Versions have one total order.
+  A requirement version without a build time stands for every build of that release, which is what
+  makes `EQ`, `GTE` and `LTE` come out right for equal versions.
+- **Platforms.** All nine pairs are valid, `all-arm64` included. The Go orbital produced it and
+  never fetched or published it.
+- **File digests are opki digests:** `sha512:` and 128 hex characters, where the Go orbital used
+  bare SHA-256 hex. An empty file has the digest of no bytes, not an empty string.
+- **Modes are four octal digits.** The first holds the set-user-id, set-group-id and sticky bits.
+- **Paths are checked in the model.** A path is relative and has no `.` or `..` component, and
+  nothing can be listed beneath a file or a symlink of the same package.
+- **The signature action holds two opki envelopes,** `header` and `manifest`, with the same key.
+  A manifest may have several signature actions, one per key; any one that verifies is enough.
+- **The written form of JSON is fixed** in Design.md, and both implementations read and write it
+  with a small reader and writer of their own. Go's `encoding/json` matches field names without
+  regard to case, keeps the last of a repeated field and repairs invalid UTF-8, so it could not
+  be made to agree with a strict reader.
+- **Reading is strict.** An unknown field, a field given twice, a `null`, or a number written any
+  way but as plain digits is rejected.
+- **Left for later layers:** the package file name, which depends on the repository layout
+  (layer 5), and what `provides` means to the solver (layer 4).
+
+Both are pushed. Neither is released: orbital and orbital-go are released when every layer is
+done.
 
 ### Layer 2: opki additions
 

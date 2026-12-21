@@ -1,0 +1,24 @@
+[package]
+name = "orbital"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "A developer-friendly packaging system: signed archives and metadata, bucket repositories, and public keys distributed through DNS"
+repository = "https://github.com/platform-engineering-labs/orbitalv3"
+
+[dependencies]
+# Signing and verification, and the types they are written in: the publisher
+# is an opki domain, a file's digest an opki digest, a signature an opki
+# envelope. Without its features opki does no I/O.
+opki = { git = "https://github.com/platform-engineering-labs/opki", tag = "v0.1.2", default-features = false }
+# The error-code convention.
+pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.0" }
+thiserror = "2.0.21"
+# The clock values opki's signing and verification take.
+time = "0.3.55"
+
+[dev-dependencies]
+pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.0", features = ["testing"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+time = { version = "0.3.55", features = ["macros", "serde", "formatting", "parsing"] }
