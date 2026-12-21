@@ -101,10 +101,9 @@ These are decided.
     bundled SQLite.
   - **In Go:** `modernc.org/sqlite`, which needs no cgo.
 - **Pkl is evaluated in-process, with no `pkl` binary shipped.**
-  - **In Rust:** `pklr`, as opki uses. It has to handle what orbital's Pkl files use: the embedded
-    `orbital:/` modules, `read("env:…")`, `read("prop:…")` and `pkl:semver`. Whether it does today
-    is unchecked. The check comes before layer 3, where Opkgfiles are the first Pkl files orbital
-    reads, and any gap found is closed in `pklr` or worked around there.
+  - **In Rust:** to be decided. `pklr`, which opki uses, handles the embedded `orbital:/` modules
+    and the `env:` and `prop:` reads, but has no `pkl:semver`, which orbital's Pkl files need.
+    The check and the options are under layer 3.
   - **In Go:** orbital-go reads `tree.pkl`. It uses `pkl-go` built against the new libpkl, in
     place of running the `pkl` binary as `pkl-go` does today.
 - **The Go port follows each layer,** not the whole Rust rewrite. This finds format rules that are
@@ -378,7 +377,64 @@ Work in opki and opki-go, not in orbital (change 4).
     and no Opkgfile uses them. Unverified by running.
   - **Owner and group options** on the builder exist and are never set.
   - **Extraction** has no path checks and `opkg extract` verifies nothing.
-- **Before this layer:** the check that `pklr` evaluates orbital's Pkl files. Opkgfiles stay in Pkl.
+- **The check that `pklr` evaluates orbital's Pkl files** (run 2026-12-21, pklr 7.0.1, against
+  pkl 0.31.0). Opkgfiles stay in Pkl.
+  - **What works:** the schema served from memory under the `orbital:` scheme, `amends` and
+    imports within it, an import of a file beside the Opkgfile, `read("env:…")`, `read("prop:…")`
+    and `read?`, with the environment and the properties supplied by the caller. No `pkl` binary
+    is involved.
+  - **What does not:** `pkl:semver`. All 23 Opkgfiles found use `semver.Version(…)`, and semver
+    stays in Pkl (decided 2026-12-21): versions are not to become plain strings.
+  - **It is missing in the newest pklr too.** 7.0.1 is the latest release, and the `main`
+    branch as of 2026-12-21 (commit `725d95c`) has no `pkl:semver` either.
+  - **Why adding it is not a small change.** Pkl's own semver module has a function and a class
+    both called `Version`. Pkl keeps methods and classes apart; pklr looks both up in one place,
+    so the function hides the class. Tried on a scratch copy of pklr with the module embedded:
+    - With the function renamed, the whole module gives the same results as `pkl`: parsing,
+      `toString`, `isLessThan`, the comparator.
+    - With the real names, a type check fails, the values it builds are plain objects without
+      the class's methods, and an output converter keyed on `semver.Version` never returns.
+    - Letting the type check through fixes the first of those and not the other two.
+
+    So pklr needs methods and classes looked up separately before `pkl:semver` can be added.
+  - **Otherwise the two agree.** With versions rewritten as strings, only to test everything
+    else, 26 files evaluate to the same JSON under pklr and under `pkl`.
+  - **One other difference:** a constraint on a property of the module itself is not enforced by
+    pklr when a file amends it. `name: String(matches(Regex(…)))` let `"Demo"` through, where
+    `pkl` rejects it. The same constraint on a property of a class is enforced.
+- **Pkl's `Uri` type** (checked 2026-12-21, pklr 7.0.1 against pkl 0.31.0). `tree.pkl` types its
+  repository addresses as `Uri`.
+  - **It evaluates the same under both:** as a property, a nullable property, a default taken
+    from another property, in a `Listing`, in a `Mapping`, and inside a class. Every value comes
+    out as the string that was written.
+  - **`Uri` checks nothing.** In Pkl it is another name for `String`: `"not a uri at all"` and
+    `""` are accepted by both. The Go orbital got a parsed URL only because `pkl-go` decoded
+    the string into one. Orbital has to parse and check addresses itself.
+  - **One difference:** pklr accepts a number in a `Listing<Uri>` that is a property of the
+    module, where `pkl` rejects it. It rejects one in a `Listing<String>`, in a `Mapping<String,
+    Uri>`, and in a `Listing<Uri>` inside a class.
+- **Reported upstream** on 2026-12-21 as [jdx/pklr#575](https://github.com/jdx/pklr/issues/575).
+  Waiting to see whether the author takes it up before choosing among the options below.
+- **To decide before this layer: how Rust evaluates Pkl,** given that pklr cannot do semver yet.
+  - **Fix pklr:** separate the lookup of methods and classes, add `pkl:semver`, and send both
+    upstream. Orbital pins a fork until they are released. The size of the change is not known.
+  - **Use libpkl from Rust,** as orbital-go will through `pkl-go`. Both implementations would
+    then evaluate Pkl with the same code. How libpkl is packaged and linked has not been looked
+    at, for either language.
+  - **Keep needing the `pkl` binary,** as the Go orbital does. This is what the plan set out to
+    avoid, since bootstrap runs where no `pkl` is installed.
+- **Whichever evaluates the files, for the Opkgfile schema:**
+  - **Every rule is checked in Rust.** The Pkl schema gives defaults and early errors, and is
+    not what validity rests on.
+  - **Actions need to say what they are.** Evaluated to JSON, a `Dir` and a `File` have the same
+    fields and cannot be told apart. A fixed `type` property on each class comes through under
+    both evaluators.
+- **Finishes:**
+  - **Format version and compression** are written in the header and never checked on read.
+  - **Explicit actions in an Opkgfile.** The schema allows them, but they do not appear to decode,
+    and no Opkgfile uses them. Unverified by running.
+  - **Owner and group options** on the builder exist and are never set.
+  - **Extraction** has no path checks and `opkg extract` verifies nothing.
 - **Vectors:** golden archives that both sides read, and archives that must be rejected.
 
 ### Layer 4: solve
