@@ -300,14 +300,72 @@ done.
 
 Work in opki and opki-go, not in orbital (change 4).
 
-- **Trust discovery record.** Resolves `publisher/reponame` to a repository URI and type. The Go
-  orbital's `docs/PKI.md` lists an `_ops_disc` record that no code queries; this finishes it, in
-  opki.
-- **Bootstrap record.** Publishes the signature action for a named thing, with a type such as
-  `opkg`. Its purpose: a first package can be verified from DNS alone, before any tree or repository
-  metadata exists.
-- **Both need:** record names and formats written into opki's `Design.md`, parsing and publishing
-  through the existing `TxtBackend`, CLI commands, and vectors shared with opki-go.
+- **How a repository comes to be trusted** (decided 2026-12-21). A repository is added to a tree's
+  trust list in one of two ways:
+  - **With discovery:** by its shorthand, `whatever.com/reponame`, which the discovery record
+    resolves to a type and a URI.
+  - **Without discovery:** by its full URI, such as
+    `https://packages.whatever.com/ops/whatever.com/reponame`.
+
+  Once a repository is trusted and its metadata refreshed, the packages it lists are known
+  locally by their full names, such as `whatever.com/somepackage`. So a publisher has no default
+  repository: installing a package never triggers discovery, and a package name is looked up
+  only in the metadata the tree already has.
+- **Trust discovery record** (designed 2026-12-21). Resolves `publisher/reponame` to a repository
+  URI. The Go orbital's `docs/PKI.md` lists an `_ops_disc` record that no code queries; this
+  finishes it, in opki.
+  - **Where:** `_repo._opki.<authority>`, one TXT record per repository.
+  - **What:** `v=opki1; k=repo; n=<name>; u=<uri>`.
+  - **`n`** is 1 to 63 characters of `a-z`, `0-9` and `-`. Two records with the same `n` fail
+    the lookup.
+  - **`u`** is a URI with a scheme, without whitespace or `;`. opki looks no further into it.
+  - **No type tag.** The URI's scheme says what kind of repository it is.
+  - **opki does not know the shape of a repository URI.** That a path ends in
+    `/<publisher>/<reponame>`, and that those match the publisher looked up and the `n` of the
+    record, is orbital's rule and is checked in layer 5.
+  - **Used only** when a repository is added to the trust list by its shorthand.
+- **Signature record** (designed 2026-12-21; this is the bootstrap record). Publishes signatures
+  for the builds of a named file, so that a build can be found and checked from DNS alone.
+  - **For bare files only.** A package needs no record: an `.opkg` carries its own signatures
+    and is verified against the publisher's certificates like any other. The record is for things
+    that carry none, above all the `ops` binary that `setup.sh` fetches.
+  - **Where:** `<name>._sig._opki.<authority>`, one TXT record per build. The name is a DNS
+    label: 1 to 63 characters of `a-z`, `0-9` and `-`.
+  - **What:** `v=opki1; k=sig; u=<uri>; alg=…; id=<key id>; at=…; d=<digest>; s=<signature>`,
+    and any other tags.
+  - **To opki it is a location, an envelope over the file's bytes, and tags it does not know,**
+    which it hands back as they are written. There is no type tag: a different kind of record
+    later would be a new `k`, which older readers ignore.
+  - **`ver`, `os` and `arch` are orbital's convention,** between `ops` and `setup.sh`: the
+    version, operating system and architecture of the build. The signature does not cover them.
+    They are trusted because the record is in the publisher's DNSSEC-signed zone.
+  - **The latest build** for a platform is the record with the highest version. Only plain
+    `major.minor.patch` versions are published in this set, so that a script can compare them as
+    three numbers.
+  - **The publisher keeps the last few releases and prunes the rest.** A record set has a
+    ceiling: about 70 records of this size fit, which is some 17 releases on four platforms.
+  - **A build with no record is no longer published.** It is not invalid. An old `ops` that
+    finds no record for itself says there is a newer one; it does not fail.
+  - **Digests are in hex,** in opki's `sha512:…` form, so that `setup.sh` compares against
+    `shasum` output directly.
+- **Both records follow delegation.** They are read under the authority, like certificates, so a
+  hosted publisher's records live in the operator's zone.
+- **Neither joins the trust snapshot.** A lookup returns the records with their expiry, and the
+  caller caches them.
+- **Built on 2026-12-21** in opki and opki-go:
+  - **Library:** both kinds of record are written, read, looked up and published, in Rust and in
+    Go. `plan` publishes and prunes them with the certificates.
+  - **Command line** (opki only): `repos` in `opki.pkl`; `sign --name --uri --tag`; `verify
+    --name`; `dns repos` and `dns sigs`.
+  - **Vectors:** `records.json` has 56 new cases for the two kinds, identical in both
+    repositories; opki-go passes all 100.
+  - **Rules:** in opki's `Design.md`, under "DNS records".
+  - **Not run:** the lookups against real DNS. They go through the same resolver as the
+    certificate lookups, which has a live test; nothing is published under these names yet.
+- **Left to orbital:**
+  - **Layer 5:** that a repository URI ends in `/<publisher>/<reponame>`, matching the publisher
+    looked up and the record's `n`.
+  - **Layer 8:** the `ver`, `os` and `arch` tags, picking the latest build, and `setup.sh`.
 
 ### Layer 3: archive
 
@@ -441,6 +499,29 @@ Work in opki and opki-go, not in orbital (change 4).
     `orbital` and `pkl`.
   - `formae.sh` runs `pelmgr install formae standard`. A Treefile replaces this.
   - Commands for the trust list replace editing `tree.pkl` and replace the `pki trust` commands.
+- **`setup.sh`** (decided 2026-12-21) is one of the release artifacts of `ops`. It:
+  1. Fetches the signature records at `ops._sig._opki.<authority>`, with `curl` over
+     DNS-over-HTTPS to a resolver that validates DNSSEC, and accepts the answer only when the
+     resolver says it validated. It keeps the records for this platform and takes the one with
+     the highest version.
+  2. Downloads the binary from the record's `u`.
+  3. Compares the binary's SHA-512 with the digest in the record, and stops if they differ.
+  4. Runs `ops tree init`, asking the user for the path and offering a default.
+
+  What follows from that:
+  - **The script checks a digest, not a signature.** A digest in the publisher's DNSSEC-signed
+    zone has the same root of trust as a certificate published there. The signature in the
+    record is for `ops`, which on its first run checks itself again with full local validation.
+  - **This is weaker than what `ops` does:** it trusts the resolver's operator and TLS to it,
+    where opki validates the chain itself. `dig` against a public resolver also works but its
+    answer can be forged on the network path, and `delv` is not usable everywhere.
+  - **Resolvers that answer in JSON and report validation:** Cloudflare and Google, among
+    others. To settle when the script is written: ask one and fall back to the other, or ask
+    both and require them to agree.
+  - **The script is the root of trust,** so it should not be served only from the host the
+    binaries come from. Being a release artifact puts it on GitHub, apart from the bucket.
+  - **Run as `curl … | bash`,** the script has no terminal on its input, so it asks on
+    `/dev/tty`, and takes the path and a "yes" as arguments for unattended use.
 - **Finishes:** `tree init --os` and `--arch`, which are declared and never take effect; a `--json`
   output mode.
 - **Last step:** archive pelx and pel-manager once the migration is complete.
