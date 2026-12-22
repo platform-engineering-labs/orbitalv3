@@ -1,0 +1,317 @@
+//! A tree's trust list, and the trust snapshots of its publishers. Both are
+//! in the tree's database.
+//!
+//! The trust list is the repositories a tree takes packages from. An entry
+//! names a credential and does not hold one, so the list is no secret.
+
+use super::state::{State, db, invalid};
+use crate::{
+    Error, Name, Result,
+    repository::{Address, Channel},
+};
+use opki::{Domain, DomainTrust};
+use rusqlite::{OptionalExtension, Transaction as Tx, params};
+use std::collections::BTreeSet;
+
+/// A repository in a tree's trust list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustEntry {
+    /// Where the repository is, which says whose it is and its name.
+    pub address: Address,
+    /// Whether it was added by its shorthand, `publisher/reponame`, so that
+    /// where it is can be looked up again.
+    pub shorthand: bool,
+    /// Where to publish to, if that is somewhere else.
+    pub publish: Option<Address>,
+    /// The channels the tree takes packages from: at least one.
+    pub channels: BTreeSet<Channel>,
+    /// Which repository comes first: a lower number does.
+    pub priority: u32,
+    /// How many versions of a package a publish keeps. 0 keeps them all.
+    pub prune: u32,
+    /// Whether the tree uses it.
+    pub enabled: bool,
+    /// The name of the credential to fetch with. Without one, what the
+    /// machine has is used.
+    pub fetch_credential: Option<String>,
+    /// The name of the credential to publish with.
+    pub publish_credential: Option<String>,
+}
+
+impl TrustEntry {
+    /// An entry for the repository at `address`, with the channels
+    /// `channels`: used, with priority 0, keeping every version, and with
+    /// what the machine has for credentials.
+    pub fn new(address: Address, channels: BTreeSet<Channel>) -> TrustEntry {
+        TrustEntry {
+            address,
+            shorthand: false,
+            publish: None,
+            channels,
+            priority: 0,
+            prune: 0,
+            enabled: true,
+            fetch_credential: None,
+            publish_credential: None,
+        }
+    }
+
+    /// The repository, as `publisher/reponame`.
+    pub fn repository(&self) -> String {
+        format!("{}/{}", self.address.publisher(), self.address.name())
+    }
+
+    /// # Errors
+    ///
+    /// - [`Error::InvalidChannel`] if it has no channel.
+    /// - [`Error::InvalidRepository`] if where it publishes to is another
+    ///   repository, or a credential's name is empty.
+    pub fn validate(&self) -> Result<()> {
+        let bad = |why: &str| Error::InvalidRepository(format!("{}: {why}", self.repository()));
+        if self.channels.is_empty() {
+            return Err(Error::InvalidChannel(format!(
+                "{} has no channel: an entry names at least one",
+                self.repository()
+            )));
+        }
+        if let Some(publish) = &self.publish
+            && (publish.publisher() != self.address.publisher()
+                || publish.name() != self.address.name())
+        {
+            return Err(bad("where it publishes to is another repository"));
+        }
+        for credential in [&self.fetch_credential, &self.publish_credential] {
+            if credential.as_deref() == Some("") {
+                return Err(bad("a credential's name is empty"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn exists(tx: &Tx<'_>, publisher: &Domain, name: &Name) -> Result<bool> {
+    tx.query_row(
+        "SELECT 1 FROM repository WHERE publisher = ?1 AND name = ?2",
+        params![publisher.as_str(), name.as_str()],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|found| found.is_some())
+    .map_err(db)
+}
+
+fn write(tx: &Tx<'_>, entry: &TrustEntry) -> Result<()> {
+    let (publisher, name) = (entry.address.publisher(), entry.address.name());
+    tx.execute(
+        "DELETE FROM repository WHERE publisher = ?1 AND name = ?2",
+        params![publisher.as_str(), name.as_str()],
+    )
+    .map_err(db)?;
+    tx.execute(
+        "INSERT INTO repository (publisher, name, address, shorthand, publish, priority, \
+         prune, enabled, fetch_credential, publish_credential) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            publisher.as_str(),
+            name.as_str(),
+            entry.address.uri(),
+            entry.shorthand,
+            entry.publish.as_ref().map(Address::uri),
+            entry.priority,
+            entry.prune,
+            entry.enabled,
+            entry.fetch_credential,
+            entry.publish_credential
+        ],
+    )
+    .map_err(db)?;
+    for channel in &entry.channels {
+        tx.execute(
+            "INSERT INTO repository_channel (publisher, name, channel) VALUES (?1, ?2, ?3)",
+            params![publisher.as_str(), name.as_str(), channel.as_str()],
+        )
+        .map_err(db)?;
+    }
+    Ok(())
+}
+
+impl State {
+    /// Add a repository to the trust list.
+    ///
+    /// # Errors
+    ///
+    /// - What [`TrustEntry::validate`] gives.
+    /// - [`Error::RepositoryExists`] if the repository is in the list: to
+    ///   take another channel of it, its entry is changed.
+    /// - [`Error::UnfinishedTransaction`] while a transaction is open.
+    pub fn add_repository(&mut self, entry: &TrustEntry) -> Result<()> {
+        entry.validate()?;
+        self.settled()?;
+        let tx = self.conn.transaction().map_err(db)?;
+        if exists(&tx, entry.address.publisher(), entry.address.name())? {
+            return Err(Error::RepositoryExists(entry.repository()));
+        }
+        write(&tx, entry)?;
+        tx.commit().map_err(db)
+    }
+
+    /// Put `entry` in the place of the entry the trust list has for its
+    /// repository.
+    ///
+    /// # Errors
+    ///
+    /// As [`State::add_repository`], but [`Error::NoSuchRepository`] if the
+    /// repository is not in the list.
+    pub fn update_repository(&mut self, entry: &TrustEntry) -> Result<()> {
+        entry.validate()?;
+        self.settled()?;
+        let tx = self.conn.transaction().map_err(db)?;
+        if !exists(&tx, entry.address.publisher(), entry.address.name())? {
+            return Err(Error::NoSuchRepository(entry.repository()));
+        }
+        write(&tx, entry)?;
+        tx.commit().map_err(db)
+    }
+
+    /// Take a repository out of the trust list, and return its entry. The
+    /// publisher's trust snapshot goes with the publisher's last
+    /// repository.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchRepository`], and [`Error::UnfinishedTransaction`]
+    /// while a transaction is open.
+    pub fn remove_repository(&mut self, publisher: &Domain, name: &Name) -> Result<TrustEntry> {
+        self.settled()?;
+        let entry = self
+            .repository(publisher, name)?
+            .ok_or_else(|| Error::NoSuchRepository(format!("{publisher}/{name}")))?;
+        let tx = self.conn.transaction().map_err(db)?;
+        tx.execute(
+            "DELETE FROM repository WHERE publisher = ?1 AND name = ?2",
+            params![publisher.as_str(), name.as_str()],
+        )
+        .map_err(db)?;
+        tx.execute(
+            "DELETE FROM trust WHERE publisher = ?1 \
+             AND NOT EXISTS (SELECT 1 FROM repository WHERE publisher = ?1)",
+            params![publisher.as_str()],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)?;
+        Ok(entry)
+    }
+
+    /// The entry of a repository, if it is in the trust list.
+    pub fn repository(&self, publisher: &Domain, name: &Name) -> Result<Option<TrustEntry>> {
+        Ok(self
+            .repositories()?
+            .into_iter()
+            .find(|entry| entry.address.publisher() == publisher && entry.address.name() == name))
+    }
+
+    /// The trust list, in the order the repositories come: by priority, a
+    /// lower number first, and then by publisher and name.
+    pub fn repositories(&self) -> Result<Vec<TrustEntry>> {
+        let mut channels = self
+            .conn
+            .prepare("SELECT channel FROM repository_channel WHERE publisher = ?1 AND name = ?2")
+            .map_err(db)?;
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT publisher, name, address, shorthand, publish, priority, prune, \
+                 enabled, fetch_credential, publish_credential FROM repository",
+            )
+            .map_err(db)?;
+        let mut rows = statement.query([]).map_err(db)?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next().map_err(db)? {
+            let publisher: String = row.get(0).map_err(db)?;
+            let name: String = row.get(1).map_err(db)?;
+            let bad = |why: String| invalid(format!("the repository {publisher}/{name}: {why}"));
+            let address: Address = row
+                .get::<_, String>(2)
+                .map_err(db)?
+                .parse()
+                .map_err(|e: Error| bad(e.to_string()))?;
+            if address.publisher().as_str() != publisher || address.name().as_str() != name {
+                return Err(bad("its address is of another repository".to_string()));
+            }
+            let publish = row
+                .get::<_, Option<String>>(4)
+                .map_err(db)?
+                .map(|uri| uri.parse().map_err(|e: Error| bad(e.to_string())))
+                .transpose()?;
+            let mut held = BTreeSet::new();
+            let found = channels
+                .query_map(params![publisher, name], |row| row.get::<_, String>(0))
+                .map_err(db)?;
+            for channel in found {
+                held.insert(
+                    channel
+                        .map_err(db)?
+                        .parse()
+                        .map_err(|e: Error| bad(e.to_string()))?,
+                );
+            }
+            entries.push(TrustEntry {
+                address,
+                shorthand: row.get(3).map_err(db)?,
+                publish,
+                channels: held,
+                priority: row.get(5).map_err(db)?,
+                prune: row.get(6).map_err(db)?,
+                enabled: row.get(7).map_err(db)?,
+                fetch_credential: row.get(8).map_err(db)?,
+                publish_credential: row.get(9).map_err(db)?,
+            });
+        }
+        entries.sort_by(|a, b| {
+            let key = |entry: &TrustEntry| {
+                (
+                    entry.priority,
+                    entry.address.publisher().to_string(),
+                    entry.address.name().to_string(),
+                )
+            };
+            key(a).cmp(&key(b))
+        });
+        Ok(entries)
+    }
+
+    /// Keep a publisher's trust snapshot, in the place of the one the tree
+    /// has for it.
+    pub fn set_trust(&mut self, trust: &DomainTrust) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO trust (publisher, snapshot) VALUES (?1, ?2) \
+                 ON CONFLICT (publisher) DO UPDATE SET snapshot = excluded.snapshot",
+                params![trust.domain.as_str(), trust.to_json()],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    /// The trust snapshot the tree has for a publisher, if it has one.
+    pub fn trust(&self, publisher: &Domain) -> Result<Option<DomainTrust>> {
+        let text: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT snapshot FROM trust WHERE publisher = ?1",
+                params![publisher.as_str()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(db)?;
+        let Some(text) = text else { return Ok(None) };
+        let trust = DomainTrust::from_json(&text)
+            .map_err(|error| invalid(format!("the trust snapshot of {publisher}: {error}")))?;
+        if trust.domain != *publisher {
+            return Err(invalid(format!(
+                "the trust snapshot of {publisher} is of another publisher"
+            )));
+        }
+        Ok(Some(trust))
+    }
+}

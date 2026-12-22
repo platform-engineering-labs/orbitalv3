@@ -105,10 +105,10 @@ impl fmt::Display for Clash {
 
 /// A tree's database.
 pub struct State {
-    conn: Connection,
+    pub(super) conn: Connection,
 }
 
-fn db(error: rusqlite::Error) -> Error {
+pub(super) fn db(error: rusqlite::Error) -> Error {
     use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
     match &error {
         rusqlite::Error::SqliteFailure(failure, _)
@@ -120,7 +120,7 @@ fn db(error: rusqlite::Error) -> Error {
     }
 }
 
-fn invalid(why: impl fmt::Display) -> Error {
+pub(super) fn invalid(why: impl fmt::Display) -> Error {
     Error::InvalidTree(format!("the tree's database: {why}"))
 }
 
@@ -216,6 +216,10 @@ impl State {
              installed_by FROM package LIMIT 0",
             "SELECT path, package, kind FROM object LIMIT 0",
             "SELECT id, policy, reverses, status FROM tx LIMIT 0",
+            "SELECT publisher, name, address, shorthand, publish, priority, prune, enabled, \
+             fetch_credential, publish_credential FROM repository LIMIT 0",
+            "SELECT publisher, name, channel FROM repository_channel LIMIT 0",
+            "SELECT publisher, snapshot FROM trust LIMIT 0",
             "SELECT tx, seq, kind, target, dependents FROM tx_job LIMIT 0",
             "SELECT tx, seq, change, package, requested, frozen, done FROM tx_operation LIMIT 0",
         ] {
@@ -685,7 +689,7 @@ impl State {
     }
 
     /// That no transaction is open.
-    fn settled(&self) -> Result<()> {
+    pub(super) fn settled(&self) -> Result<()> {
         match self.unfinished()? {
             Some(id) => Err(Error::UnfinishedTransaction(id.to_string())),
             None => Ok(()),

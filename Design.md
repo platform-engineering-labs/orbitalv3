@@ -315,6 +315,7 @@ Every failure has a code, shared with the Go implementation.
 | `invalid-repository` | where a repository is said to be is not somewhere one can be |
 | `access-denied` | a store refused what was asked of it: there is no credential, or not one that may |
 | `invalid-transaction-id` | text is not the id of a transaction |
+| `repository-exists` | a repository is in a tree's trust list already |
 | `no-such-owner` | a package names a user or a group that the machine does not have |
 | `in-the-way` | what is in a tree where a package's file is to go cannot be replaced |
 | `unfinished-transaction` | a tree has a transaction that did not finish, and is not changed until it is finished or abandoned |
@@ -1185,6 +1186,29 @@ writing of files into one step. The transactions are in the tree's database.
   installed. Either on a transaction that is not open is `invalid-transaction`, and so is
   finishing one with an operation that is not done.
 - Transactions are listed oldest first, which is the order of their ids.
+
+### The trust list
+
+The trust list is the repositories a tree takes packages from. It is in the tree's database,
+and so are the trust snapshots of the publishers.
+
+- **An entry has** the repository's address, which says its publisher and its name; whether it
+  was added by its shorthand, so that where it is can be looked up again; where to publish to,
+  if that is somewhere else; its channels; its priority; how many versions of a package a
+  publish keeps, where 0 keeps them all; whether the tree uses it; and the name of a credential
+  to fetch with and of one to publish with. An entry names a credential and does not hold one.
+- **An entry names at least one channel:** one with none is `invalid-channel`. Where it
+  publishes to is the same repository, by publisher and name, and a credential's name is not
+  empty: otherwise `invalid-repository`.
+- **A repository is in the list once,** by its publisher and name, wherever it is. Adding it
+  again is `repository-exists`: another channel of it is a change to its entry. Changing or
+  removing one that is not in the list is `no-such-repository`.
+- **The repositories come in the order of their priority,** a lower number first, and then of
+  their publisher and name.
+- **The list is not changed while a transaction is open:** that is `unfinished-transaction`.
+- **A trust snapshot is kept for each publisher,** as opki writes it, and a later one takes its
+  place. It is kept while a transaction is open too. It goes when the publisher's last
+  repository is taken out of the list.
 
 ### Putting a package's files in a tree
 

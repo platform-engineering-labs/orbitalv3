@@ -11,6 +11,7 @@ mod keys;
 mod open;
 mod registry;
 mod state;
+mod trust;
 
 pub use config::{Security, TreeConfig};
 #[cfg(unix)]
@@ -30,3 +31,4 @@ pub use state::{
     Change, Clash, Kind, Operation, Record, STATE_APPLICATION_ID, STATE_SCHEMA, STATE_VERSION,
     State, Status, Transaction,
 };
+pub use trust::TrustEntry;

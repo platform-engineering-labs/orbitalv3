@@ -14,7 +14,7 @@ mod common;
 use orbital::{
     Manifest, PackageName, Requirement,
     solve::{Job, Policy},
-    tree::{Access, Change, Operation, State, Transaction},
+    tree::{Access, Change, Operation, State, Transaction, TrustEntry},
 };
 use pelz::vectors::Layout;
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,12 @@ struct Step {
     ///   with `manifest` if it installs.
     /// - `finish`, `abandon`: of the transaction `by`.
     /// - `unfinished`: which transaction is open.
+    /// - `add-repo`, `update-repo`: `repo` is added to the trust list, or put
+    ///   in the place of the entry of its repository.
+    /// - `remove-repo`: the repository `path`, `publisher/reponame`, is
+    ///   taken out of it.
+    /// - `set-trust`: the trust snapshot `trust` is kept.
+    /// - `trust`: the snapshot the tree has for the publisher `path`.
     op: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     manifest: Option<String>,
@@ -72,6 +78,74 @@ struct Step {
     operations: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repo: Option<Repo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trust: Option<String>,
+}
+
+/// An entry of the trust list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Repo {
+    address: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    shorthand: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publish: Option<String>,
+    /// In order.
+    channels: Vec<String>,
+    priority: u32,
+    prune: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fetch_credential: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publish_credential: Option<String>,
+}
+
+impl Repo {
+    fn entry(&self) -> orbital::Result<TrustEntry> {
+        let mut channels = std::collections::BTreeSet::new();
+        for channel in &self.channels {
+            channels.insert(channel.parse()?);
+        }
+        Ok(TrustEntry {
+            address: self.address.parse()?,
+            shorthand: self.shorthand,
+            publish: match &self.publish {
+                Some(uri) => Some(uri.parse()?),
+                None => None,
+            },
+            channels,
+            priority: self.priority,
+            prune: self.prune,
+            enabled: !self.disabled,
+            fetch_credential: self.fetch_credential.clone(),
+            publish_credential: self.publish_credential.clone(),
+        })
+    }
+
+    fn of(entry: &TrustEntry) -> Repo {
+        Repo {
+            address: entry.address.uri().to_string(),
+            shorthand: entry.shorthand,
+            publish: entry
+                .publish
+                .as_ref()
+                .map(|address| address.uri().to_string()),
+            channels: entry
+                .channels
+                .iter()
+                .map(|c| c.as_str().to_string())
+                .collect(),
+            priority: entry.priority,
+            prune: entry.prune,
+            disabled: !entry.enabled,
+            fetch_credential: entry.fetch_credential.clone(),
+            publish_credential: entry.publish_credential.clone(),
+        }
+    }
 }
 
 /// A transaction as it is recorded.
@@ -185,6 +259,9 @@ struct Outcome {
     /// The transactions at the end, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     transactions: Vec<Logged>,
+    /// The trust list at the end, in the order the repositories come.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    repositories: Vec<Repo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,6 +368,29 @@ impl Step {
                 state.abandon(&self.by.as_deref().unwrap().parse()?)?;
                 "ok".to_string()
             }
+            "add-repo" => {
+                state.add_repository(&self.repo.as_ref().unwrap().entry()?)?;
+                "ok".to_string()
+            }
+            "update-repo" => {
+                state.update_repository(&self.repo.as_ref().unwrap().entry()?)?;
+                "ok".to_string()
+            }
+            "remove-repo" => {
+                let (publisher, name) = self.path.as_deref().unwrap().split_once('/').unwrap();
+                state.remove_repository(&publisher.parse().unwrap(), &name.parse()?)?;
+                "ok".to_string()
+            }
+            "set-trust" => {
+                let trust =
+                    orbital::opki::DomainTrust::from_json(self.trust.as_deref().unwrap()).unwrap();
+                state.set_trust(&trust)?;
+                "ok".to_string()
+            }
+            "trust" => match state.trust(&self.path.as_deref().unwrap().parse().unwrap())? {
+                Some(trust) => trust.to_json(),
+                None => "none".to_string(),
+            },
             "unfinished" => match state.unfinished()? {
                 Some(id) => id.to_string(),
                 None => "none".to_string(),
@@ -345,10 +445,12 @@ impl Case {
                 logged(&transaction)
             })
             .collect();
+        let repositories = state.repositories().unwrap().iter().map(Repo::of).collect();
         Outcome {
             steps,
             installed,
             transactions,
+            repositories,
         }
     }
 }
@@ -467,7 +569,59 @@ fn case(name: &str, steps: Vec<Step>, gave: &[&str], installed: Vec<Held>) -> Ca
             steps: gave.iter().map(ToString::to_string).collect(),
             installed,
             transactions: Vec::new(),
+            repositories: Vec::new(),
         },
+    }
+}
+
+fn listed(mut case: Case, repositories: Vec<Repo>) -> Case {
+    case.expect.repositories = repositories;
+    case
+}
+
+/// The entry of the repository at `address`, on the channel `stable`.
+fn repo(address: &str, priority: u32) -> Repo {
+    Repo {
+        address: address.to_string(),
+        channels: vec!["stable".to_string()],
+        priority,
+        ..Repo::default()
+    }
+}
+
+fn trust_list(op: &str, repo: &Repo) -> Step {
+    Step {
+        op: op.to_string(),
+        repo: Some(repo.clone()),
+        ..Step::default()
+    }
+}
+
+fn at(op: &str, path: &str) -> Step {
+    Step {
+        op: op.to_string(),
+        path: Some(path.to_string()),
+        ..Step::default()
+    }
+}
+
+/// A trust snapshot of `publisher` with no keys, fetched at `minute` past
+/// ten, as opki writes it.
+fn snapshot(publisher: &str, minute: u8) -> String {
+    let text = format!(
+        r#"{{"domain":"{publisher}","authority":"{publisher}","roots":[],"certs":[],"fetched_at":"2026-12-22T10:{minute:02}:00Z","expires_at":"2026-12-22T10:{:02}:00Z"}}"#,
+        minute + 5
+    );
+    orbital::opki::DomainTrust::from_json(&text)
+        .unwrap()
+        .to_json()
+}
+
+fn set_trust(snapshot: &str) -> Step {
+    Step {
+        op: "set-trust".to_string(),
+        trust: Some(snapshot.to_string()),
+        ..Step::default()
     }
 }
 
@@ -539,6 +693,12 @@ fn log(transaction: &str, status: &str, jobs: &[String], operations: &[String]) 
 }
 
 fn cases() -> Vec<Case> {
+    let mut all = package_cases();
+    all.extend(trust_cases());
+    all
+}
+
+fn package_cases() -> Vec<Case> {
     let app = &["d:bin", "f:bin/app"];
     vec![
         // --- what is installed ---
@@ -1138,6 +1298,201 @@ fn cases() -> Vec<Case> {
                 vec![held("app@1.0.0")],
             ),
             vec![log(TX, "done", &[], &[])],
+        ),
+    ]
+}
+
+fn trust_cases() -> Vec<Case> {
+    let main = repo("https://host.example/repos/a.example/main", 10);
+    let tools = Repo {
+        shorthand: true,
+        publish: Some("s3://bucket/a.example/tools".to_string()),
+        channels: vec!["dev".to_string(), "stable".to_string()],
+        prune: 3,
+        disabled: true,
+        fetch_credential: Some("reader".to_string()),
+        publish_credential: Some("publisher".to_string()),
+        ..repo("https://host.example/a.example/tools", 5)
+    };
+    let other = repo("file:///srv/b.example/main", 5);
+    vec![
+        listed(
+            case(
+                "the-trust-list-in-the-order-the-repositories-come",
+                vec![
+                    trust_list("add-repo", &main),
+                    trust_list("add-repo", &tools),
+                    trust_list("add-repo", &other),
+                ],
+                &["ok", "ok", "ok"],
+                vec![],
+            ),
+            // a lower number first, and then by publisher and name
+            vec![tools.clone(), other.clone(), main.clone()],
+        ),
+        listed(
+            case(
+                "a-repository-is-in-the-list-once",
+                vec![
+                    trust_list("add-repo", &main),
+                    // somewhere else, and the same repository
+                    trust_list("add-repo", &repo("file:///srv/a.example/main", 1)),
+                    // another channel of it is a change to its entry
+                    trust_list(
+                        "update-repo",
+                        &Repo {
+                            channels: vec!["dev".to_string(), "stable".to_string()],
+                            ..main.clone()
+                        },
+                    ),
+                    trust_list("update-repo", &tools),
+                    at("remove-repo", "a.example/tools"),
+                    trust_list("add-repo", &other),
+                    at("remove-repo", "b.example/main"),
+                    at("remove-repo", "b.example/main"),
+                ],
+                &[
+                    "ok",
+                    "repository-exists",
+                    "ok",
+                    "no-such-repository",
+                    "no-such-repository",
+                    "ok",
+                    "ok",
+                    "no-such-repository",
+                ],
+                vec![],
+            ),
+            vec![Repo {
+                channels: vec!["dev".to_string(), "stable".to_string()],
+                ..main.clone()
+            }],
+        ),
+        case(
+            "an-entry-that-is-not-one",
+            vec![
+                trust_list(
+                    "add-repo",
+                    &Repo {
+                        channels: vec![],
+                        ..main.clone()
+                    },
+                ),
+                trust_list(
+                    "add-repo",
+                    &Repo {
+                        publish: Some("s3://bucket/a.example/other".to_string()),
+                        ..main.clone()
+                    },
+                ),
+                trust_list(
+                    "add-repo",
+                    &Repo {
+                        publish: Some("s3://bucket/b.example/main".to_string()),
+                        ..main.clone()
+                    },
+                ),
+                trust_list(
+                    "add-repo",
+                    &Repo {
+                        fetch_credential: Some(String::new()),
+                        ..main.clone()
+                    },
+                ),
+                trust_list(
+                    "add-repo",
+                    &Repo {
+                        address: "ops://a.example/main".to_string(),
+                        ..main.clone()
+                    },
+                ),
+                trust_list(
+                    "add-repo",
+                    &Repo {
+                        channels: vec!["Not One".to_string()],
+                        ..main.clone()
+                    },
+                ),
+            ],
+            &[
+                "invalid-channel",
+                "invalid-repository",
+                "invalid-repository",
+                "invalid-repository",
+                "invalid-repository",
+                "invalid-channel",
+            ],
+            vec![],
+        ),
+        listed(
+            case(
+                "a-publishers-trust-snapshot",
+                vec![
+                    trust_list("add-repo", &main),
+                    trust_list("add-repo", &tools),
+                    at("trust", "a.example"),
+                    set_trust(&snapshot("a.example", 0)),
+                    at("trust", "a.example"),
+                    at("trust", "b.example"),
+                    // a later one takes its place
+                    set_trust(&snapshot("a.example", 7)),
+                    at("trust", "a.example"),
+                    // it goes with the publisher's last repository
+                    at("remove-repo", "a.example/main"),
+                    at("trust", "a.example"),
+                    at("remove-repo", "a.example/tools"),
+                    at("trust", "a.example"),
+                    trust_list("add-repo", &other),
+                ],
+                &[
+                    "ok",
+                    "ok",
+                    "none",
+                    "ok",
+                    &snapshot("a.example", 0),
+                    "none",
+                    "ok",
+                    &snapshot("a.example", 7),
+                    "ok",
+                    &snapshot("a.example", 7),
+                    "ok",
+                    "none",
+                    "ok",
+                ],
+                vec![],
+            ),
+            vec![other.clone()],
+        ),
+        with(
+            listed(
+                case(
+                    "the-trust-list-is-not-changed-while-a-transaction-is-open",
+                    vec![
+                        trust_list("add-repo", &main),
+                        begin(TX, &[], &[]),
+                        trust_list("add-repo", &other),
+                        trust_list("update-repo", &main),
+                        at("remove-repo", "a.example/main"),
+                        // a snapshot is kept all the same: finishing needs one
+                        set_trust(&snapshot("a.example", 0)),
+                        close("abandon", TX),
+                        trust_list("add-repo", &other),
+                    ],
+                    &[
+                        "ok",
+                        "ok",
+                        "unfinished-transaction",
+                        "unfinished-transaction",
+                        "unfinished-transaction",
+                        "ok",
+                        "ok",
+                        "ok",
+                    ],
+                    vec![],
+                ),
+                vec![other.clone(), main.clone()],
+            ),
+            vec![log(TX, "abandoned", &[], &[])],
         ),
     ]
 }
