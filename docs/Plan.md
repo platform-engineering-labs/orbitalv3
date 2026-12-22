@@ -622,7 +622,16 @@ Work in opki and opki-go, not in orbital (change 4).
   no credentials at all, a bucket is read as anybody may read it and is not written. A repository's address, and finding one from its shorthand with the
   records opki looks up, with 45 cases in `addresses.json`. The lookup itself is opki's and
   is not done here: this layer is given the records, as it is given trust and credentials.
-  For the record type, orbital now uses opki v0.2.0. **Still to build:** all of it in Go.
+  For the record type, orbital now uses opki v0.2.0.
+- **Built in Go** (2026-12-22): all of it, in `repository` and, for S3, `repository/s3store`,
+  with `modernc.org/sqlite` and AWS's client for Go. It passes the 37 metadata cases and the 45
+  address cases, and its own S3 tests against the bucket. Checked between the two:
+  - A metadata file each wrote is read by the other. Both files are with the vectors.
+  - A repository in a directory that each wrote is refreshed, verified and fetched from by the
+    other, and Go publishes to one Rust made. The Interop workflow of orbital-go runs this.
+  - Not the same in both: what a reader keeps beside its copy to say which trust it was
+    verified against. Each takes the other's for another trust and verifies again, which is
+    slower and not wrong.
   - **Only metadata has a version** (decided 2026-12-22). An archive is written once, under a
     name with its version and build time, and `.ops` is empty, so neither is ever fetched
     again or written on a condition. In a directory, the metadata's version is the digest of

@@ -1198,3 +1198,88 @@ fn repairing_takes_out_what_has_no_archive() {
     );
     assert!(world.read("darwin-arm64", &["stable"]).is_empty());
 }
+
+/// A repository in a directory that the Go implementation reads, and one it
+/// wrote that is read here. Run by hand, and by the Interop workflow of
+/// orbital-go, with a directory the two share:
+///
+///     ORBITAL_INTEROP=/tmp/x cargo test --test repositories -- --ignored interop_write
+///     (in orbital-go) ORBITAL_INTEROP=/tmp/x go test ./repository/ -run Interop
+///     ORBITAL_INTEROP=/tmp/x cargo test --test repositories -- --ignored interop_read
+mod interop {
+    use super::*;
+
+    fn shared(side: &str) -> PathBuf {
+        let dir = std::env::var("ORBITAL_INTEROP").expect("ORBITAL_INTEROP names a directory");
+        Path::new(&dir).join(side)
+    }
+
+    #[test]
+    #[ignore = "writes where ORBITAL_INTEROP says"]
+    fn interop_write() {
+        let dir = shared("rust");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (key, trust) = signer();
+        std::fs::write(dir.join("trust.json"), trust.to_json()).unwrap();
+        let repo = repository(FsStore::new(dir.join("repo/a.example/main")));
+        repo.init().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let archives = [
+            build(work.path(), "app@1.0.0", "linux-arm64", Some(&key)),
+            build(work.path(), "app@2.0.0", "linux-arm64", Some(&key)),
+            build(work.path(), "lib@1.0.0", "all-all", Some(&key)),
+        ];
+        repo.publish(&archives, &channels(&["stable"]), 0).unwrap();
+        repo.add_to_channel(&id("app@2.0.0"), &channels(&["dev"])[0], None)
+            .unwrap();
+        repo.yank(&id("app@1.0.0"), None).unwrap();
+    }
+
+    /// Read the repository `side` wrote: what `stable` of linux-arm64 has,
+    /// with the names of what did not verify, having fetched and checked
+    /// every package that did.
+    fn read(side: &str) -> (Vec<String>, Vec<String>) {
+        let dir = shared(side);
+        let trust =
+            DomainTrust::from_json(&std::fs::read_to_string(dir.join("trust.json")).unwrap())
+                .unwrap();
+        let repo = repository(FsStore::new(dir.join("repo/a.example/main")));
+        let kept = tempfile::tempdir().unwrap();
+        let kept_at = kept.path().join("linux-arm64.db");
+        let refreshed = repo
+            .refresh(platform("linux-arm64"), &kept_at, &trust, &policy())
+            .unwrap();
+        let unverified = refreshed
+            .unverified
+            .iter()
+            .map(|left| left.id.name.name.to_string())
+            .collect();
+        let metadata = Metadata::open_read_only(&kept_at).unwrap();
+        let mut listed = Vec::new();
+        for entry in metadata.entries(&channels(&["stable"])).unwrap() {
+            let fetched = repo.fetch(&entry, kept.path()).unwrap();
+            let mut archive = Archive::open(File::open(fetched).unwrap()).unwrap();
+            archive.manifest().verify(&trust, &policy()).unwrap();
+            archive.check_contents().unwrap();
+            let held: Vec<&str> = entry.channels.iter().map(Channel::as_str).collect();
+            listed.push(format!("{} {}", entry.header.id().unwrap(), held.join(",")));
+        }
+        assert_eq!(metadata.yanked().unwrap(), [id("app@1.0.0")], "{side}");
+        (listed, unverified)
+    }
+
+    #[test]
+    #[ignore = "reads where ORBITAL_INTEROP says"]
+    fn interop_read() {
+        // what Go wrote
+        let (listed, unverified) = read("go");
+        assert_eq!(listed, [format!("{} dev,stable", id("app@2.0.0"))]);
+        assert!(unverified.is_empty());
+        // what this wrote, and Go then published a package of its own to:
+        // its key is not in this trust, so its package is left out
+        let (listed, unverified) = read("rust");
+        assert_eq!(listed, [format!("{} dev,stable", id("app@2.0.0"))]);
+        assert_eq!(unverified, ["tool"]);
+    }
+}

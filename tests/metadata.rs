@@ -843,3 +843,82 @@ fn cases() -> Vec<Case> {
 }
 
 vector_tests!("testdata/vectors/metadata.json", Layout::Pretty);
+
+/// Metadata files that each implementation wrote, which both read. The Rust
+/// one is written here, and the Go one by orbital-go's tests:
+///
+///     cargo test --test metadata -- --ignored regenerate_metadata_file
+mod files {
+    use super::*;
+
+    const DIR: &str = "testdata/vectors/metadata-files";
+
+    /// What both files hold, done to new metadata of `a.example/main` for
+    /// `linux-arm64`.
+    fn steps() -> Vec<Step> {
+        vec![
+            add("app@1.0.0", &["stable", "dev"]),
+            add("app@2.0.0", &["dev"]),
+            add("lib@1.0.0", &["stable"]),
+            add("lib@0.9.0", &["stable"]),
+            yank("lib@0.9.0"),
+        ]
+    }
+
+    #[test]
+    #[ignore = "rewrites the metadata file"]
+    fn regenerate_metadata_file() {
+        let path = std::path::Path::new(DIR).join("rust.db");
+        let _ = std::fs::remove_file(&path);
+        let whose: PackageName = "a.example/main".parse().unwrap();
+        let linux: Platform = "linux-arm64".parse().unwrap();
+        let mut metadata = Metadata::create(&path, &whose.publisher, &whose.name, linux).unwrap();
+        for step in steps() {
+            step.run(&mut metadata).unwrap();
+        }
+    }
+
+    #[test]
+    fn files_written_by_each_implementation_are_read() {
+        for file in ["rust.db", "go.db"] {
+            let path = std::path::Path::new(DIR).join(file);
+            let metadata =
+                Metadata::open_read_only(&path).unwrap_or_else(|e| panic!("{file}: {e}"));
+            assert_eq!(metadata.publisher().to_string(), "a.example", "{file}");
+            assert_eq!(metadata.name().to_string(), "main", "{file}");
+            assert_eq!(metadata.platform().to_string(), "linux-arm64", "{file}");
+            metadata.check().unwrap();
+            let read = |channels: &[&str]| -> Vec<String> {
+                let channels: Vec<Channel> = channels.iter().map(|c| c.parse().unwrap()).collect();
+                let entries = metadata.entries(&channels).unwrap();
+                entries
+                    .iter()
+                    .map(|entry| {
+                        let held: Vec<&str> = entry.channels.iter().map(Channel::as_str).collect();
+                        assert_eq!((entry.size, entry.signatures.len()), (100, 1), "{file}");
+                        format!("{} {}", entry.header.id().unwrap(), held.join(","))
+                    })
+                    .collect()
+            };
+            assert_eq!(
+                read(&["stable"]),
+                [
+                    format!("{} dev,stable", id("app@1.0.0")),
+                    format!("{} stable", id("lib@1.0.0"))
+                ],
+                "{file}"
+            );
+            assert_eq!(read(&["dev", "stable"]).len(), 3, "{file}");
+            let yanked: Vec<String> = metadata
+                .yanked()
+                .unwrap()
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            assert_eq!(yanked, [id("lib@0.9.0")], "{file}");
+            // nothing is written beside a file that is read
+            let beside = std::fs::read_dir(DIR).unwrap().count();
+            assert_eq!(beside, 2, "{file}");
+        }
+    }
+}
