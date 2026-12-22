@@ -57,6 +57,8 @@ pub mod repository;
 mod requirement;
 #[cfg(feature = "solve")]
 pub mod solve;
+#[cfg(feature = "tree")]
+pub mod tree;
 mod version;
 
 pub use action::{Action, Dir, File, Mode, Owner, Signature, SymLink, Target, TreePath};

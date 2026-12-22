@@ -76,8 +76,8 @@ and osat already followed:
 | 4 | Solve: pool and the osat encoding | `orbital` | `orbital-go` |
 | 5 | Repository: metadata, layered channels, discovery, fetch and publish | `orbital` | `orbital-go` |
 | 6 | Tree: state, trust, cache, lock, providers, transactions | `orbital` | `orbital-go` |
-| 7 | Credentials: where a repository's secrets are kept, and the backends they come from | `orbital` | `orbital-go` |
-| 8 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` |
+| 7 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` |
+| 8 | Credentials: where a repository's secrets are kept, and the backends they come from | `orbital` | `orbital-go` |
 | 9 | CLI, bootstrap, retiring pel-manager, migration from v2 | `ops` binary | none |
 
 Layers 1 and 4 do no I/O. Layer 2 comes after layer 1 because the bootstrap record describes the
@@ -706,7 +706,7 @@ Work in opki and opki-go, not in orbital (change 4).
     nothing could tell a repository from a path that was mistyped: publishing where there is
     no `.ops` is refused. The Go orbital writes an empty object named for the directory.
   - **A credential is given to this layer** for each thing it does. Where one comes from is
-    layer 7.
+    layer 8.
 - **Yank and refresh** (decided 2026-12-22):
   - Yanking takes a package from every channel, which removes it and its file, and leaves a
     record: the name and version are not published again, and a tree that has the package can
@@ -746,49 +746,187 @@ Work in opki and opki-go, not in orbital (change 4).
   cache, the lock, the providers and the transaction.
 - **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
   needed before this layer is planned.
-- **Finishes:**
-  - **Transactions.** There is a transaction log and a set of phases, but no journal and no
-    rollback, and the `configure` phase and templates are placeholders.
-  - **Root mode.** The configuration accepts it and nothing builds a tree for it.
+- **Finishes, and does not** (decided 2026-12-22):
+  - **Transactions.** The Go orbital has a log and a set of phases, and nothing that reverses a
+    transaction or takes one up again. That is built: see below.
+  - **The `configure` phase and templates are not built.** They are placeholders in the Go
+    orbital. See the TODO at the end of this plan.
+  - **Root mode is dropped.** It was for a tree whose root is `/`, which the configuration
+    accepts and nothing builds. A tree is now a path like any other, `/` among them, found by
+    the registry or named with `--tree`, and what root owns is dealt with as above. With it
+    goes the setting that says embedded, dynamic or root, and the file that only held it,
+    `ops.conf.pkl`: the library is always given a tree, and it is the command line that looks
+    one up.
   - **The `offline` security mode.** The schema accepts it and the decoder rejects it. opki's
     offline verifier with a saved trust snapshot provides it.
-  - **Revocation.** A placeholder today; opki has it.
-- **Transaction ids** are millisecond KSUIDs (change 8). Two transactions in the same second then
-  still sort in the order they ran.
-  - **To settle here:** which layout. The millisecond variant is not part of the original KSUID
-    definition, and libraries that offer one need not agree on the bytes. The layout is written
-    into the rules and pinned by vectors, and each side uses a library only if it matches.
+  - **Revocation** is opki's, through the trust snapshot: a key that is withdrawn stops
+    verifying at the next refresh. Nothing more is built for it here.
+  - **Provider switching is not built.** The Go orbital has one way to write a directory, a
+    file and a symlink, each for Unix, and a note that switching is needed. It comes from zps,
+    where an action could have more than one provider and the system decided which: a service
+    had one for systemd and one for the rest. Orbital has no such action. See the TODO at the
+    end of this plan.
+- **Transaction ids** are millisecond KSUIDs (change 8), in the layout of the Rust crate
+  `svix-ksuid` (decided 2026-12-22). Two transactions in the same second then still sort in the
+  order they ran.
+  - **The layout:** 20 bytes. The first four are the seconds since 2014-05-13T16:53:20Z, the
+    epoch of the KSUID, most significant first; the fifth is the milliseconds of that second divided by 4, rounded down, so 0 to 249;
+    the last fifteen are random. As text it is 27 characters of base62, as a KSUID is.
+  - **Why this one.** It lasts until 2150 and is to 4 ms, which is more than is needed:
+    the transactions of a tree are one at a time. Its first four bytes are a KSUID's, so what
+    reads a KSUID reads the right second. The other that was looked at, `mksuid` for Go, which
+    formae uses, counts hundredths of a millisecond from 2019 in six bytes and lasts until
+    2108. The two have the same length and letters, and neither reads the other's time.
+  - **Rust uses the crate, and Go writes the layout,** since no library for Go has it. Vectors
+    hold the two to each other: a time and the random bytes give the text, and the text gives
+    them back.
+  - Not considered further: UUIDs, which are not wanted.
 - **The trust list** (change 6) is stored here, as records in the tree's database: repository,
   priority, channels, publish URI, prune count, enabled flag. Trust snapshots fetched through opki are stored beside it, filled in
   automatically when a repository is added or refreshed. The Go orbital's `trust.db` and its
   manual import commands have no successor.
   - **Provider switching.** Marked as needed in the provider factory.
-  - **Installing files:** written in place, checked afterwards, and symlinks are chowned through.
+- **Installing files** (decided 2026-12-22). The Go orbital writes a file in place, checks it
+  afterwards, and sets the owner of a symlink through it. Now a file is written beside where it
+  goes and renamed into place, so that a program that is running is never half written over,
+  and an owner is set on the symlink itself and never on what it points at.
 
-### Layer 7: credentials
+- **The registry of trees** (decided 2026-12-22). The Go orbital keeps a registry, a `current`
+  symlink and the place its own binary is, which can each say something else, and covers for it
+  with entries that are in no registry, `$virtual` and `$previous`. It also makes a tree at
+  `~/.pel/ops/trees/default` without being asked. Now:
+  - **Where:** `~/.config/orbital/trees.db` and, beside it, the symlink `current`, on macOS too,
+    and under `XDG_CONFIG_HOME` where that is set. The directory is `orbital`, and not `ops`.
+    A user's `PATH` has `~/.config/orbital/current/bin`.
+  - **The first run adopts the tree `ops` is in.** When `ops` is run from a tree, which is when
+    its own binary is at `<root>/bin/ops` and `<root>` is a tree, and there is no `trees.db`,
+    one is made with one entry, named `default`, for `<root>`, and `current` is made to point
+    at it. Where the binary is, is looked at for this and for nothing else.
+  - **A command acts on the current tree,** unless `--tree` names another, by its name or its
+    path. Run from a tree the registry does not have, `ops` says so and names `tree add`: it
+    does not act on that tree.
+  - **The symlink is the one record of which tree is current.** The registry holds names and
+    paths, and the current tree is the entry the symlink points at. It is put in place whole.
+  - **No tree is made without being asked.** With no registry and not run from a tree, `ops`
+    says there is no tree and names `tree init`.
+  - **An entry whose tree is gone stays,** is shown as missing, and is not acted on. There are
+    no entries that are in no registry.
+  - **The commands:** `tree init <path>`, which makes a tree, registers it and makes it
+    current if none is; `tree add <path>`, which registers a tree that is there and does not
+    switch to it; `tree switch <name>`; `tree list`; `tree forget <name>`, which leaves the
+    files; and `tree destroy <name>`, which deletes them.
+- **Read-only, or writable** (decided 2026-12-22), as the Go orbital has it, which is kept:
+  - Every operation is one or the other. One that only reads opens the tree's databases to
+    read, takes no lock, and works for any user on a tree that root owns: what is in a tree
+    can be read by everybody.
+  - A tree is privileged when root owns its directory. A writable operation on one, by a user
+    who is not root, runs itself again under `sudo` before it does anything. There is one
+    process that does the work, and not one that fetches and another that writes: that was
+    weighed, and is too much for what it gives.
+  - The tree is found before that, and given to the second run by its path, so that root
+    reads no registry. Root does not write in the user's directory.
+  - The second run is given the user's environment, as now, since root does the fetching and
+    a private repository needs the user's credentials. Once layer 8 is there, the first run
+    can find the credential and give only that.
+  - **What a publisher does is not writable,** now that the keys are the user's: `opkg build`
+    is the one that asked for it in the Go orbital, to sign, and takes nothing else from the
+    tree.
+- **What is installed** (decided 2026-12-22) is kept as the Go orbital keeps it, in `state.db`,
+  with what was wrong put right: a row for each installed package with its whole manifest,
+  signatures and all; a row for each path a package has, with the package and whether it is a
+  directory, a file or a symlink, and no more; and a log of transactions.
+  - A package is known by `publisher/name`. The Go orbital knows it by its name alone, so that
+    two publishers' packages of one name take each other's place in the record. Two such may
+    be installed side by side: what stops them is a path that both have.
+  - A path that two packages have is a conflict unless it is a directory in both. The Go
+    orbital lets a file lie where another package has a directory.
+  - A package's record is written whole. The Go orbital opens and closes the database for
+    each row.
+  - Added: whether a package was asked for or brought in, which the solver ranks by; frozen,
+    as something an installed package is and not a list of its own; the header beside the
+    manifest, so that listing and solving do not read every list of files; and which
+    transaction installed it.
+  - **Transactions are there to be reversed,** and not to make the writing of files atomic:
+    that is what the Go orbital meant by them, and has not built.
+    - A transaction records what was asked for, and then each operation that was done to
+      fulfil it, so that one can be pointed at by its id and reversed.
+    - A transaction that did not finish is not finished or undone for the user: there is a
+      command to try again, `transaction retry <id>`.
+    - **What is recorded:** the jobs as they were asked, the policy and the time; each
+      operation in order, with the package, whether it installs or removes, and whether it is
+      done; and for a package that is removed, whether it was frozen and whether it was asked
+      for, so that it can be put back as it was.
+    - **Reversing is a request like another:** remove what the transaction installed and
+      install what it removed, through the solver, which refuses with its reasons if
+      something installed since needs what would go. It is a transaction of its own, which
+      says what it reverses, and any transaction can be reversed, not only the last.
+    - **While a transaction is not finished, nothing else writes to the tree.** A writable
+      operation refuses and names `transaction retry <id>`, which takes up at the first
+      operation that is not done. `transaction abandon <id>` closes one that cannot be
+      finished as it stands, and leaves the tree as it is.
+    - **Only what changes the packages is a transaction:** install, update, upgrade and
+      remove. Freezing, thawing and refreshing are not, as now.
+    - **The tree keeps the archives that reversing needs** (decided 2026-12-22). The Go
+      orbital keeps every archive it fetched until `cache clean` deletes them all. Now
+      `cache clean` keeps the archives of what is installed and of what the last few
+      transactions removed, and `cache clear` deletes everything. How many transactions is a
+      number in `tree.pkl`, and 0 keeps nothing more than what is installed. Nothing is
+      deleted without being asked.
+  - **Virtual constraints stay as they are** (decided 2026-12-22): packages that a program
+    which embeds the library says are there, which are taken as installed and frozen, have no
+    files, and are in no database and not in `tree.pkl`. They are given when a tree is opened.
+- **One database for a tree** (decided 2026-12-22): `state.db` holds what is installed, the
+  transactions, the trust list and the trust snapshots. The Go orbital has the repositories in
+  `tree.pkl` and the certificates in a `trust.db` of their own.
+  - **It fits read-only and writable** because it holds no secret, so everybody may read it: a
+    trust list entry names a credential and does not hold one, and the keys are the user's.
+    What only reads opens it to read. Only what is writable changes it, and `refresh` is
+    writable.
+  - **What only reads does not verify,** and needs no trust: the copy of a repository's
+    metadata that the tree keeps has only what was verified when it was fetched.
+  - **A trust list entry:** the repository, by publisher and name; its address; whether it
+    was added by its shorthand, so that it can be resolved again; where to publish, if that
+    is elsewhere; its channels; its priority, where lower comes first; how many versions a
+    publish keeps; whether it is used; and the names of the credentials to fetch and to
+    publish with.
+  - **A repository is in the list once.** To use another channel of it, the channel is added
+    to its entry: a second entry for it is refused.
+  - **A trust snapshot** is kept for each publisher, as opki writes it.
+  - **A repository's metadata stays in files,** in the tree's cache, as layer 5 writes them.
+- **`tree.pkl`** (decided 2026-12-22) holds the platform, the security mode, and how many
+  transactions' archives `cache clean` keeps. A tree's own directory stays `.ops`: `tree.pkl`,
+  `state.db`, `.lock` and `cache`, all of which everybody may read and the tree's owner writes.
+- **Security** (decided 2026-12-22) is `default` or `offline`. The Go orbital has `none` too,
+  and has `offline` in its schema and refuses it.
+  - `default` verifies against the trust snapshots, and fetches one again from DNS when it
+    has run out. If DNS cannot be reached then, that is an error, which names `offline`.
+  - `offline` verifies against the snapshots the tree has, and does not use the network.
+  - **A snapshot lasts as long as the publisher's DNS records say,** which is five minutes as
+    opki publishes them unless told otherwise. So what is writable looks the publisher up
+    again nearly every time, and needs DNS to do it.
+  - **What only reads does not look anything up and does not fail for a stale snapshot.**
+    `fetch` is the one that verifies: it uses the snapshot the tree has, and if that has run
+    out it says so, and that the package may not verify as it would after a `refresh`. The
+    library says the snapshot was stale, and the program says it to the user.
+  - **`none` is dropped.** Nothing is kept or installed that does not verify.
+- **Signing keys are the user's, and not a tree's** (decided 2026-12-22). The Go orbital keeps
+  them in the tree, in `.ops/signing.db`, so that importing a key, building and signing all need
+  to write to the tree, and go through `sudo` where root owns it. They move to
+  `~/.config/orbital/signing.db`.
+  - Nothing a publisher does then needs root: building, signing, publishing, channels, yanking
+    and keys touch the user's files and a repository. What can need root is what changes an
+    installed tree.
+  - The keys are for every tree of the user, and are not lost with one.
+  - The directory is the user's alone and so is the file: `0700` and `0600`, made so, and a key
+    store that others can read is refused.
+  - **Root does not write in the user's directory,** whatever else is decided about `sudo`.
+  - In CI, a key and its certificate are imported from the environment into the user's
+    directory, as `ops setup` imports them into the tree today, so that signing needs no tree.
+  - **TODO: keys are not encrypted,** as they are not in the Go orbital: the file's permissions
+    are what protect them. They should probably move into the credentials store of layer 8,
+    with its backends.
 
-Added 2026-12-22. zps took a repository's credentials from its URI: `https://user:password@host`
-was basic authentication and `s3://KEY:SECRET@bucket` was a pair of keys, with one URI to fetch
-from and another to publish to. The Go orbital dropped that: it sends nothing over HTTPS, and
-for S3 uses what the machine has, or nothing.
-
-- **Scope:** where the secrets of a repository are kept and how one is found, with more than one
-  backend. Layer 5 is given a credential for each thing it does and never looks one up: this
-  layer is what looks.
-- **Decided 2026-12-22:**
-  - **A secret is not in a URI.** A URI is in `tree.pkl`, in what is logged and in the name of a
-    cache file. A URI with a user in it is refused.
-  - **A trust list entry names a credential and does not hold one:** one to fetch with and one
-    to publish with. Without a name, what the machine has is used.
-  - **The kinds:** for S3, what the machine has (the default), a named AWS profile, or keys; for
-    HTTPS, and later `ops://`, basic or bearer.
-  - **A value that is a secret** is written as redacted, and is in no error and no cache key.
-- **To design:** the backends. The first is a file of the user's, `~/.config/ops/credentials.pkl`,
-  refused unless only its owner can read it, in which a value may be read from the environment,
-  which is how CI gives one. Others, such as the keychain of the operating system, come after.
-  Also to decide: whether `tree.pkl` may hold a credential, and what `ops login` stores.
-
-### Layer 8: engine
+### Layer 7: engine
 
 - **Scope:** the public embedding API, which replaces `orbital.go`, `options.go` and `mgr`.
 - **Design changes:**
@@ -814,6 +952,32 @@ for S3 uses what the machine has, or nothing.
   - **`tree.pkl` stays** as the tree's configuration file, holding the platform and the security
     mode. This is configuration and does not go in the database. Its list of repositories is what
     moves out.
+
+### Layer 8: credentials
+
+Added 2026-12-22, and put after the engine the same day. Until it is built, a repository is
+used with what the machine has and no more: the engine gives layer 5 no credential. zps took a repository's credentials from its URI: `https://user:password@host`
+was basic authentication and `s3://KEY:SECRET@bucket` was a pair of keys, with one URI to fetch
+from and another to publish to. The Go orbital dropped that: it sends nothing over HTTPS, and
+for S3 uses what the machine has, or nothing.
+
+- **Scope:** where the secrets of a repository are kept and how one is found, with more than one
+  backend. Layer 5 is given a credential for each thing it does and never looks one up: this
+  layer is what looks.
+- **Decided 2026-12-22:**
+  - **A secret is not in a URI.** A URI is in `tree.pkl`, in what is logged and in the name of a
+    cache file. A URI with a user in it is refused.
+  - **A trust list entry names a credential and does not hold one:** one to fetch with and one
+    to publish with. Without a name, what the machine has is used.
+  - **The kinds:** for S3, what the machine has (the default), a named AWS profile, or keys; for
+    HTTPS, and later `ops://`, basic or bearer.
+  - **A value that is a secret** is written as redacted, and is in no error and no cache key.
+- **To design:** the backends. The first is a file of the user's, `~/.config/ops/credentials.pkl`,
+  refused unless only its owner can read it, in which a value may be read from the environment,
+  which is how CI gives one. Others, such as the keychain of the operating system, come after.
+  Also to decide: whether `tree.pkl` may hold a credential, and what `ops login` stores.
+- **TODO: signing keys.** They are kept in `~/.config/orbital/signing.db`, not encrypted. A store
+  with backends is where they belong: see layer 6.
 
 ### Layer 9: CLI, bootstrap and migration
 
@@ -855,6 +1019,16 @@ for S3 uses what the machine has, or nothing.
   output mode.
 - **Last step:** archive pelx and pel-manager once the migration is complete.
 
+## TODO once every layer is done
+
+- **The `configure` phase and templates** (decided 2026-12-22). A package would carry
+  templates, and configuring would write files from them and what the tree is told. The Go
+  orbital has the phase and the place for them, and neither does anything.
+- **Actions that depend on the system,** such as a service, and with them choosing the provider
+  of an action by what the system has, which zps did and the Go orbital only notes. It is worth
+  nothing until there is such an action.
+- **A `replaces` method,** version ranges, and the `ops://` client: each is under its layer.
+
 ## Still to decide
 
 - **How orbital-go evaluates Pkl.** Checked on 2026-12-22 against `pkl-go` 0.15.0 and Pkl's
@@ -893,7 +1067,7 @@ for S3 uses what the machine has, or nothing.
   has to say which pelz-go it follows.
 - **opki is on the critical path twice:** once to adopt pelz and once for the two new records.
 - **Consumers of the Go orbital.** formae and others import it today, and nineteen formae plugins
-  carry it as an indirect dependency. They stay on v2 until layer 8 is done in Go.
+  carry it as an indirect dependency. They stay on v2 until layer 7 is done in Go.
 - **Two SQLite implementations.** Turso in Rust and a SQLite driver in Go must agree on every file.
   Cross-read vectors are the check. Turso is the younger of the two and is not SQLite's own code.
 - **The existing behaviour is untested.** The Go orbital has four unit tests and runs none in CI.

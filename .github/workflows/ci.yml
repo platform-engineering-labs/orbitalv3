@@ -57,6 +57,7 @@ jobs:
       - run: cargo test --no-default-features --features solve
       - run: cargo test --no-default-features --features repository
       - run: cargo test --no-default-features --features https
+      - run: cargo test --no-default-features --features tree
 
   audit:
     runs-on: ubuntu-latest

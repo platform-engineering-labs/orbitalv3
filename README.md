@@ -17,19 +17,19 @@ of the library side.
 ## Status
 
 Orbital is being built a layer at a time, each in Rust and then in Go. The model is done in both.
-The archive is done in Rust, and its Go port comes next. There is no command line yet, and nothing
-that reads the network.
+The first five layers are done, here and in Go. There is no command line yet.
 
 | Layer | What it is | |
 |---|---|---|
 | 1 | Model: names, versions, requirements, platforms, headers, manifests, actions, signatures | done |
 | 2 | opki additions: the repository and signature records | done, in opki 0.2.0 |
-| 3 | Archive: the `.opkg` format, building from an Opkgfile, signing | done in Rust |
-| 4 | Solve: dependency resolution on osat | |
-| 5 | Repository: metadata, channels, fetch and publish | |
+| 3 | Archive: the `.opkg` format, building from an Opkgfile, signing | done |
+| 4 | Solve: dependency resolution on osat | done |
+| 5 | Repository: metadata, channels, fetch and publish, in a directory, over HTTPS and in S3 | done |
 | 6 | Tree: state, trust, transactions | |
 | 7 | Engine: the embedding API | |
-| 8 | Command line, bootstrap, migration | |
+| 8 | Credentials: where a repository's secrets are kept | |
+| 9 | Command line, bootstrap, migration | |
 
 ## The model
 
@@ -104,6 +104,7 @@ Two features choose what is compiled. Both are on by default.
 | `pkl` | `orbital::opkgfile`, and `archive` |
 | `repository` | `orbital::repository`, and `archive` |
 | `https` | reading a repository over HTTPS, and `repository` |
+| `tree` | `orbital::tree`, and `repository` and `solve` |
 | `s3` | a repository in an S3 bucket, and `https`. Not on by default: it brings AWS's client |
 | `solve` | `orbital::solve` |
 

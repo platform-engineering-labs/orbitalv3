@@ -314,6 +314,7 @@ Every failure has a code, shared with the Go implementation.
 | `conflict` | a package is published under the name and version of another that is not the same |
 | `invalid-repository` | where a repository is said to be is not somewhere one can be |
 | `access-denied` | a store refused what was asked of it: there is no credential, or not one that may |
+| `invalid-transaction-id` | text is not the id of a transaction |
 | `busy` | a repository was changed by others each time a change to it was tried |
 | `database` | a database could not be read or written |
 
@@ -969,3 +970,35 @@ lists, which harm no reader, and which collecting garbage deletes.
   `invalid-archive`, and is not kept. An archive that the reader has already, and that is that
   package, is not fetched again. If the repository has no archive under the package's key, that
   is `no-such-package`.
+
+## Trees
+
+A tree is a directory that packages are installed in, with a record of what is installed and of
+the transactions that changed it.
+
+This section has the id of a transaction so far. The rest is to be written as it is built.
+
+### Transaction ids
+
+The id of a transaction is a KSUID that says when to 4 ms, in the layout of the Rust crate
+`svix-ksuid`.
+
+- **It is 20 bytes:**
+
+  | Bytes | Are |
+  |---|---|
+  | 0 to 3 | the seconds since 2014-05-13T16:53:20Z, which is 1,400,000,000 seconds after 1970, most significant byte first |
+  | 4 | the milliseconds of that second divided by 4, rounded down: 0 to 249 |
+  | 5 to 19 | random |
+
+- **As text** it is the 20 bytes as one number, most significant byte first, written in base 62
+  with the digits `0-9`, `A-Z` and `a-z` in that order, and with `0` before it to 27 characters.
+- **Ids sort in the order of their times,** as bytes and as text. Two made in the same 4 ms are in
+  no order, which does not come up: a tree has one transaction at a time.
+- **An id is made** from a time and fifteen random bytes. A time before 2014-05-13T16:53:20Z, or
+  after 2150-06-19T23:21:35.999Z, is `invalid-transaction-id`.
+- **An id is read** from 27 characters of `0-9`, `A-Z` and `a-z`. Anything else is
+  `invalid-transaction-id`, and so is text whose number is more than 20 bytes hold, or whose
+  fifth byte is more than 249.
+- **The time of an id** is its seconds and four times its fifth byte, in milliseconds: the time it
+  was made from, rounded down to 4 ms.

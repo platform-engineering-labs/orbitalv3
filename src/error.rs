@@ -124,6 +124,9 @@ pub enum Error {
     /// Where a repository is said to be is not somewhere one can be.
     #[error("invalid repository: {0}")]
     InvalidRepository(String),
+    /// Text is not the id of a transaction.
+    #[error("invalid transaction id {0:?}: {1}")]
+    InvalidTransactionId(String, &'static str),
     /// A database could not be read or written.
     #[error("database: {0}")]
     Database(String),
@@ -215,6 +218,7 @@ impl Code for Error {
             Error::Busy(_) => "busy",
             Error::AccessDenied(_) => "access-denied",
             Error::InvalidRepository(_) => "invalid-repository",
+            Error::InvalidTransactionId(..) => "invalid-transaction-id",
             Error::Database(_) => "database",
             Error::Opki(err) => err.code(),
         }
