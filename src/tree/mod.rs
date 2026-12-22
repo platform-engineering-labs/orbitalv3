@@ -3,10 +3,12 @@
 //! So far this is the id of a transaction. The rules are in `Design.md`,
 //! under Trees.
 
+mod config;
 mod id;
 mod keys;
 mod registry;
 
+pub use config::{Security, TreeConfig};
 pub use id::TransactionId;
 pub use keys::{
     KEYS_APPLICATION_ID, KEYS_FILE, KEYS_SCHEMA, KEYS_VERSION, KeyInfo, KeyStore, StoredKey,

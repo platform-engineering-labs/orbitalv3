@@ -26,7 +26,7 @@ s3 = [
     "dep:tokio",
 ]
 # Trees: what is installed, and the transactions that changed it.
-tree = ["repository", "solve", "dep:libc", "dep:svix-ksuid"]
+tree = ["pkl", "repository", "solve", "dep:libc", "dep:svix-ksuid"]
 # Solving: which packages to install and remove, found with osat.
 solve = ["dep:osat"]
 # Opkgfiles, which are written in Pkl and evaluated in process.

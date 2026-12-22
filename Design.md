@@ -983,8 +983,8 @@ lists, which harm no reader, and which collecting garbage deletes.
 A tree is a directory that packages are installed in, with a record of what is installed and of
 the transactions that changed it.
 
-This section has the registry of trees, the user's signing keys and the id of a transaction so
-far. The rest is to be
+This section has the registry of trees, the user's signing keys, a tree's configuration and the
+id of a transaction so far. The rest is to be
 written as it is built.
 
 ### The registry of trees
@@ -1028,6 +1028,42 @@ written as it is built.
   comes back to its path, it is used again.
 - **Trees are listed** in the order of their names, as text, each with whether it is current and
   whether it is missing.
+
+### A tree's configuration
+
+A tree's configuration is `.ops/tree.pkl`. It says what the tree is, and nothing about what is in
+it.
+
+- **It is written in Pkl** and amends `orbital:/tree.pkl`, which each implementation carries, as
+  an Opkgfile amends its schema:
+
+  ```pkl
+  amends "orbital:/tree.pkl"
+
+  os = "linux"
+  arch = "arm64"
+  ```
+
+- **What it says:**
+
+  | Setting | Is | Left out |
+  |---|---|---|
+  | `os` | `darwin` or `linux` | it must be said |
+  | `arch` | `arm64` or `x8664` | it must be said |
+  | `security` | `default` or `offline` | `default` |
+  | `reversible` | how many of the last transactions can be reversed, 0 to 65535 | 5 |
+
+- **The platform is the tree's own.** It is said in the file and is not taken from the machine
+  the tree is on, so a tree for `linux-arm64` can be on a Mac. It is a machine's platform: `all`
+  is not one, and neither is `darwin` with `x8664`, which is `invalid-platform`.
+- **It reads nothing:** not the environment, not a property and not a file. So it says the same
+  to whoever evaluates it, as whichever user. It may import the schema, Pkl's own modules and
+  files.
+- **What it evaluates to is checked again,** as for an Opkgfile: a file that does not amend the
+  schema is still a configuration if it says each of the four settings and nothing more.
+  Otherwise it is `invalid-tree`. A file that cannot be evaluated is `pkl`.
+- **A configuration is written** as a file that amends the schema and says `os` and `arch`, and
+  then `security` and `reversible` where they are not what the schema has.
 
 ### Signing keys
 

@@ -377,7 +377,8 @@ mod interop {
 
     fn user(side: &str) -> std::path::PathBuf {
         let dir = std::env::var("ORBITAL_INTEROP").expect("ORBITAL_INTEROP names a directory");
-        Path::new(&dir).join(side).join("user")
+        // apart from what the repositories' test of the same kind writes
+        Path::new(&dir).join("keys").join(side).join("user")
     }
 
     fn pair(name: &str) -> (Certificate, PrivateKey) {

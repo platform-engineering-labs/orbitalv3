@@ -745,9 +745,10 @@ Work in opki and opki-go, not in orbital (change 4).
 - **Scope:** tree state and the tree registry in SQLite, the trust store as opki snapshots, the
   cache, the lock, the providers and the transaction.
 - **Built so far, in Rust and in Go** (2026-12-22): the id of a transaction, with 24 cases; the
-  registry of trees, with 18; and the user's signing keys, with 8. A registry and a key store
-  that each wrote are read and added to by the other, which orbital-go's Interop workflow
-  runs. **Still to build:** `tree.pkl` and opening a tree, `state.db`, installing and removing
+  registry of trees, with 18; the user's signing keys, with 8; and a tree's `tree.pkl`, with 25. A registry
+  and a key store that each wrote are read and added to by the other, which orbital-go's
+  Interop workflow runs. The setting for how many transactions can be reversed is called
+  `reversible`, and is 5 unless a tree says otherwise. **Still to build:** opening a tree, `state.db`, installing and removing
   files, transactions, the cache, and refreshing across the trust list.
 - **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
   needed before this layer is planned.
