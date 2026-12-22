@@ -102,6 +102,7 @@ Two features choose what is compiled. Both are on by default.
 |---|---|
 | `archive` | `orbital::archive` and `orbital::build` |
 | `pkl` | `orbital::opkgfile`, and `archive` |
+| `solve` | `orbital::solve` |
 
 Without either, the crate is the model alone and does no I/O.
 

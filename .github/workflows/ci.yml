@@ -52,6 +52,7 @@ jobs:
       # the model alone, and the archive without Pkl
       - run: cargo test --no-default-features
       - run: cargo test --no-default-features --features archive
+      - run: cargo test --no-default-features --features solve
 
   audit:
     runs-on: ubuntu-latest

@@ -1,3 +1,4 @@
+use crate::{Id, PackageName, Requirement};
 use pelz::Code;
 
 /// Everything this crate reports.
@@ -72,9 +73,66 @@ pub enum Error {
     /// the message names it.
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    /// A package that is to be removed or updated is not installed.
+    #[error("{0} is not installed")]
+    NotInstalled(String),
+    /// A package that is to be removed is frozen.
+    #[error("{0} is frozen: unfreeze it first")]
+    Frozen(String),
+    /// What is asked for cannot be had: no set of packages meets it. Holds
+    /// why, as the reasons that cannot all hold, and whether leaving any one
+    /// of them out would let the rest be met. That is only unknown when the
+    /// search that would show it was stopped at its limit.
+    #[error("there is no solution{}: {}", if *.minimal { "" } else { " (the reasons may be more than are needed)" }, .reasons.iter().map(|r| r.to_string()).collect::<Vec<_>>().join("; "))]
+    Unsolvable { reasons: Vec<Reason>, minimal: bool },
+    /// The search for a set of packages was stopped at its limit.
+    #[error("the request is too hard to resolve: the search was stopped after {0} decisions")]
+    TooHard(u64),
     /// A publisher, digest or envelope is not what opki accepts, or signing failed.
     #[error(transparent)]
     Opki(#[from] opki::Error),
+}
+
+/// One of the things that cannot all hold when there is no solution: where a
+/// clause of the search came from. It is written in one form, which is what
+/// the test vectors hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// A job, by its place among the jobs, from 0.
+    Job(usize),
+    /// A frozen package stays as it is.
+    Frozen(Id),
+    /// An installed name stays, at some version, unless it is removed.
+    Installed(PackageName),
+    /// A package needs what a requirement asks for.
+    Depends(Id, Requirement),
+    /// A package cannot be in a tree with another.
+    Conflicts(Id, Id),
+    /// A tree has one version of a name. The older is first.
+    OneVersion(Id, Id),
+}
+
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Reason::Job(place) => write!(f, "job {place}"),
+            Reason::Frozen(id) => write!(f, "frozen {id}"),
+            Reason::Installed(name) => write!(f, "installed {name}"),
+            Reason::Depends(id, requirement) => {
+                write!(
+                    f,
+                    "depends {id} on {} {}",
+                    requirement.name, requirement.operator
+                )?;
+                match &requirement.version {
+                    Some(version) => write!(f, " {version}"),
+                    None => Ok(()),
+                }
+            }
+            Reason::Conflicts(id, other) => write!(f, "conflicts {id} with {other}"),
+            Reason::OneVersion(older, newer) => write!(f, "one-version {older} {newer}"),
+        }
+    }
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -104,6 +162,10 @@ impl Code for Error {
             Error::InvalidOpkgfile(_) => "invalid-opkgfile",
             Error::Pkl(_) => "pkl",
             Error::Io(_) => "io",
+            Error::NotInstalled(_) => "not-installed",
+            Error::Frozen(_) => "frozen",
+            Error::Unsolvable { .. } => "unsolvable",
+            Error::TooHard(_) => "too-hard",
             Error::Opki(err) => err.code(),
         }
     }

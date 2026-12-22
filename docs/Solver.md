@@ -5,7 +5,11 @@ Notes for building the solve layer on [osat](https://github.com/platform-enginee
 on 2026-12-19 from a reading of the Go implementation this rewrite replaces
 ([orbital](https://github.com/platform-engineering-labs/orbital), `opm/solve` and `ops/pool.go`),
 which uses `github.com/zps-io/sat`. File names and line numbers below refer to that repository at
-commit `27f9766` on its `orbital-v2` branch. Nothing here is implemented yet.
+commit `27f9766` on its `orbital-v2` branch.
+
+**They are history now.** The solve layer was built on 2026-12-22, and its rules are in
+`Design.md`, under Solving, which is what holds where the two differ. What was still to decide
+is decided, and recorded in `Plan.md` under layer 4.
 
 ## Why
 

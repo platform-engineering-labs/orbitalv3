@@ -53,10 +53,12 @@ mod name;
 pub mod opkgfile;
 mod platform;
 mod requirement;
+#[cfg(feature = "solve")]
+pub mod solve;
 mod version;
 
 pub use action::{Action, Dir, File, Mode, Owner, Signature, SymLink, Target, TreePath};
-pub use error::{Error, Result};
+pub use error::{Error, Reason, Result};
 pub use header::{Header, Metadata};
 pub use manifest::Manifest;
 pub use name::{Id, Name, PackageName, Reference};

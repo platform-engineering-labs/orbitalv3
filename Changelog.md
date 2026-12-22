@@ -26,7 +26,15 @@ version before it. There is no command line yet.
   environment the build runs in, and files, and cannot fetch anything.
 - Signing an archive, which writes it again with the signature added and the payload unchanged.
 - Extracting an archive into an empty directory, to look at it.
-- Features: `archive` and `pkl`, both on by default. Without them the crate is the model alone.
+- Solving: which packages to install and remove for what is asked, found with
+  [osat](https://github.com/platform-engineering-labs/osat). Jobs install, remove, update and
+  upgrade. Packages are kept as new as they can be, or as they are, by the policy. The
+  repositories are an order of preference: a package of the first is chosen before a newer one of
+  the second, and the second's when the first's cannot be installed. What is installed stays
+  unless it is removed, and a frozen package stays as it is. When there is no solution, the error
+  says which of the things asked for and held cannot go together.
+- Features: `archive`, `pkl` and `solve`, all on by default. Without them the crate is the model
+  alone.
 
 - Package names with their publisher, `platform.engineering/formae`, and the references and
   requests a person types, which may leave the publisher out.

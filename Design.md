@@ -301,6 +301,10 @@ Every failure has a code, shared with the Go implementation.
 | `invalid-opkgfile` | an Opkgfile evaluated, and is not the shape of one |
 | `pkl` | an Opkgfile could not be evaluated |
 | `io` | reading or writing failed |
+| `not-installed` | a package that is to be removed or updated is not installed |
+| `frozen` | a package that is to be removed is frozen |
+| `unsolvable` | what is asked for cannot be had: no set of packages meets it |
+| `too-hard` | the search for a set of packages was stopped at its limit |
 
 A name's publisher, a digest and an envelope are opki's, and a failure in one of them has opki's
 code: `invalid-domain`, `invalid-digest`, `envelope` and so on.
@@ -525,3 +529,149 @@ schema gives defaults and catches a mistake early, and is not what validity rest
 
 The two implementations evaluate Pkl with different evaluators, and the vectors in
 `opkgfiles.json` hold them to the same result for each case.
+
+## Solving
+
+Solving decides which packages a tree is to hold: given what is installed, what there is to
+install and what is asked for, it says what to install and what to remove. It is done with
+[osat](https://github.com/platform-engineering-labs/osat), which gives one answer, the best in an
+order that is laid out here. The same input gives the same answer in both implementations, and the
+vectors in `solve.json` hold them to it.
+
+### What goes in
+
+- **A host:** the platform of the machine.
+- **A pool:** the packages there are, as headers, each with a priority: the place of the
+  repository it is from among the ones that are used, where 0 is the first. A header whose
+  platform does not run on the host is left out. There is one header for an id:
+  - of two for the same id, the one of the repository that comes first;
+  - of two of the same priority, the one whose platform the host takes first: `os-arch` before
+    `os-all` before `all-all`;
+  - of two that are the same in both, the one given first.
+- **What is installed:** headers, each with whether it is frozen and whether it was asked for, as
+  opposed to brought in by something that needs it. No two have the same name.
+- **Jobs,** in the order they are asked for:
+
+  | Job | Asks |
+  |---|---|
+  | `install` | for a package that meets a requirement: a name, and any version, a release or a build |
+  | `remove` | that no version of a name is installed. It may say to take what needs it too |
+  | `update` | that an installed name be as new as it can |
+  | `upgrade` | that every installed name be as new as it can |
+
+- **A policy:** `updated` or `installed`. It says which candidate of a name is the best one.
+- **A limit** on the search, in decisions.
+
+### Candidates, and what meets a requirement
+
+- **An installed package is a candidate,** and its header stands for its id whatever the pool has
+  under that id. Its priority is the one the pool has for its id. An installed package that the
+  pool does not have is of no repository, and comes after every one.
+- **A candidate meets a requirement** on the name N when one of these holds:
+  - its name is N, and its version meets the requirement;
+  - it provides N with `ANY`, and the requirement's operator is `ANY`;
+  - it provides N with `EQ` and a release, and that release meets the requirement.
+- **The names that matter** are found from the jobs and from what is installed:
+  - the name of every `install`, `remove` and `update` job, and of every installed package;
+  - the name of every candidate that meets the requirement of an `install` job;
+  - for a candidate of a name that matters, the name of each of its `depends` requirements, and
+    the name of every candidate that meets one;
+  - and so on, until no name is added.
+- **The candidates** from here on are the candidates of those names. Whatever else the pool holds
+  takes no part: nothing can need it.
+- **Candidates are in order** by name, and then from the oldest version to the newest.
+
+### Before the search
+
+The jobs are looked at in order, and the first thing wrong is the error.
+
+- `remove` or `update` of a name that is not installed is `not-installed`.
+- `remove` of a frozen package is `frozen`.
+- **A `remove` that takes what needs it** removes more names. An installed package is taken when
+  it has a `depends` requirement that no installed package meets but ones that are removed. That
+  is found again with each package taken, until none is added. One of them that is frozen is
+  `frozen`.
+
+### The clauses
+
+There is a variable for each candidate: true when the package is in the tree afterwards. The
+clauses are these, in this order. Each has a reason, which is what an explanation is made of.
+
+| | Clause | Reason |
+|---|---|---|
+| 1 | For each job, in order. `install`: one of the candidates that meet the requirement, in candidate order. `remove`: for each name it removes by name, and each candidate of the name, not that candidate. | `job` and the job's place, from 0 |
+| 2 | For each frozen installed package, by name: that package. | `frozen` and its id |
+| 3 | For each installed name that no job removes, by name: one of the candidates of that name. | `installed` and the name |
+| 4 | For each candidate in order, and each of its requirements in the order of its header. `depends`: not the candidate, or one of the candidates that meet the requirement. `conflicts`: for each other candidate that meets it, not both. | `depends` with the id and the requirement; `conflicts` with the two ids |
+| 5 | For each name by name, and each two of its candidates, the older first: not both. | `one-version` and the two ids |
+
+- **A package stays unless it is removed.** Clause 3 keeps an installed name in the tree, at
+  some version. So installing a package that conflicts with an installed one has no solution,
+  and neither does removing one that another needs: the explanation says which. Removing the
+  other in the same request is how to have it.
+- **A frozen package stays as it is.** It meets a requirement only if it does meet it, and a
+  request for another version of it has no solution.
+- **A package's own `provides` is not what it conflicts with.** A package may provide a name and
+  conflict with it, which keeps it apart from every other package of that name.
+- **A tree has one version of a name.** Two packages that provide the same name may both be in it.
+
+### Which answer is best
+
+Names are ranked, and the candidates of each name are ranked. The answer is the one that is best
+for the first name, then best for the second among those, and so on.
+
+**The names,** each ranked where it first comes up:
+
+1. For each job, in order. `install`: the names its requirement brings up. `update`: its name.
+   `upgrade`: every installed name that was asked for, by name.
+2. Every installed name that was asked for, by name.
+3. For each ranked name in turn, these included: for each of its candidates from the newest to
+   the oldest, and each `depends` requirement in the order of the header, the names the
+   requirement brings up.
+4. Every name that is left, by name.
+
+**The names a requirement brings up** are the names of the other candidates that meet it, from
+the last by name to the first, and then its own name. Of the names that can meet a requirement,
+the one ranked last is the one chosen, because those ranked before it are avoided first. So a
+requirement is met by a package of its own name before one that provides the name, and of those
+that provide it, by the first by name.
+
+**The candidates of a name,** by the policy:
+
+- `updated`: one of a repository that comes first is better, and of those of one repository a
+  newer version.
+- `installed`: the installed version is best, and the rest are as for `updated`. For the name of
+  an `update` job, and for every name when there is an `upgrade` job, all are as for `updated`.
+
+So the repositories are an order of preference, and not a filter. A package of the first
+repository is chosen before a newer one of the second, and the second's is chosen when the
+first's cannot be installed. A repository that is put first holds its versions against newer ones
+elsewhere, which is how a version is held back or a build of one's own put in the place of
+another. An installed package that no repository has any more gives way to a repository's
+package of its name under `updated`, even an older one, unless it is frozen.
+
+**What is given to osat** is, for each name in rank order, each of its candidates from the worst
+to the best, preferred absent. So a package is in the answer only if something needs it, and the
+one that is there is the best that can be.
+
+### What comes out
+
+- **A solution** is the packages to install and the packages to remove, each by id and in order.
+  A candidate that is true and not installed is installed. One that is installed and false is
+  removed. A newer version of a name in place of an older one is one of each.
+- **When there is none,** the error is `unsolvable`, with the reasons of the clauses osat gives
+  as its core, in clause order. Left out, any one of them would let the rest be met, unless the
+  search that would show it was stopped at the limit: then the error says the reasons may be more
+  than are needed.
+- **When the search is stopped at the limit,** the error is `too-hard`.
+
+A reason is written in one form:
+
+| Reason | Written |
+|---|---|
+| a job | `job 0` |
+| a frozen package | `frozen platform.engineering/formae@1.2.3_20261221T093000Z` |
+| an installed name | `installed platform.engineering/formae` |
+| a dependency | `depends ` the id, ` on ` and the requirement's name, operator and version: `depends a.example/app@1.0.0_20261221T093000Z on a.example/lib GTE 2.0.0` |
+| a conflict | `conflicts ` the id, ` with ` and the other id |
+| one version of a name | `one-version ` and the two ids, the older first |

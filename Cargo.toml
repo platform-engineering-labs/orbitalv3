@@ -7,10 +7,12 @@ description = "A developer-friendly packaging system: signed archives and metada
 repository = "https://github.com/platform-engineering-labs/orbitalv3"
 
 [features]
-default = ["archive", "pkl"]
+default = ["archive", "pkl", "solve"]
 # The `.opkg` archive: reading, checking, extracting, building and signing.
 # Without it the crate is the model alone, which does no I/O.
 archive = ["dep:tempfile", "dep:zstd"]
+# Solving: which packages to install and remove, found with osat.
+solve = ["dep:osat"]
 # Opkgfiles, which are written in Pkl and evaluated in process.
 pkl = ["archive", "dep:pklr", "dep:serde_json"]
 
@@ -21,6 +23,8 @@ pkl = ["archive", "dep:pklr", "dep:serde_json"]
 opki = { git = "https://github.com/platform-engineering-labs/opki", tag = "v0.1.2", default-features = false }
 # The error-code convention.
 pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.0" }
+# The solver that solving is done with: one answer, the same in every implementation.
+osat = { git = "https://github.com/platform-engineering-labs/osat", tag = "v0.2.0", optional = true }
 # Evaluates Opkgfiles. Our fork, which has `pkl:semver`, which Opkgfiles write
 # their versions with, and refuses an Opkgfile that leaves a required property
 # out. No HTTP and no packages: an Opkgfile reads its schema from this crate

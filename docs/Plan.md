@@ -508,10 +508,37 @@ Work in opki and opki-go, not in orbital (change 4).
 
 ### Layer 4: solve
 
-- **Scope:** the pool and the osat encoding (change 1), as described in [Solver.md](Solver.md).
-  Variables are per `publisher/name@version`.
-- **Finishes:** `update` and `upgrade` jobs, the "prefer installed" policy and choosing a policy,
-  and the rules for frozen packages. All are defined in the Go code and not implemented.
+- **Scope:** the pool and the osat encoding (change 1), as [Solver.md](Solver.md) set out and
+  `Design.md` now says, under Solving. Variables are per `publisher/name@version`.
+- **Built in Rust and in Go** (2026-12-22): the pool, the jobs `install`, `remove`, `update`
+  and `upgrade`, the two policies, what a solution is, and the reasons when there is none. 67
+  cases in `solve.json`, each with a result worked out by hand, among them every behaviour
+  Solver.md lists as wrong in the Go code. The two were also run on 60,000 made-up requests,
+  a quarter of them with a solution and a third without, and gave the same for every one.
+- **Decided 2026-12-22,** where Solver.md left it open:
+  - Removing a frozen package is refused before the search: `frozen`.
+  - Installing another version of a frozen package has no solution, and the reasons say why.
+  - Installing a package that conflicts with an installed one has no solution. Removing the
+    other in the same request is how to have it: nothing is removed that was not asked.
+  - Removing a package that another needs has no solution, and the reasons name what needs it.
+    A `remove` may say to take what needs it too.
+  - Orbital records which packages were asked for, as opposed to brought in. It ranks them
+    first, and it is what removing what nothing needs any more will go by. That is not built.
+  - The search has a limit, 100,000 decisions unless another is given, and says `too-hard` when
+    it is reached.
+  - `replaces` is left out of this layer and of format version 1. See the TODO below.
+- **Repositories are an order of preference, and not a filter** (decided 2026-12-22). The Go
+  orbital let a repository's priority beat the version for a package that was asked for and not
+  for one that was needed. Now, for both: a package of the first repository is chosen before a
+  newer one of the second, and the second's is chosen when the first's cannot be installed. The
+  pool is given each package with the place of its repository, which layer 5 knows.
+  - One candidate for an id: the first repository's, then the one for the more particular
+    platform, then the one given first.
+  - An installed package that no repository has is of none, and gives way under `updated` to a
+    repository's package of its name, even an older one, unless it is frozen.
+- **A requirement is met by a package of its own name before one that provides it,** and of
+  those that provide it, by the first by name (decided 2026-12-22). The first draft of the rule
+  had this the wrong way round: the name that is ranked last is the one chosen.
 - **Provides.** Layer 1 says what a `provides` requirement may be. This layer says what it does:
   - A package that provides a name with `ANY` meets a requirement on that name only if the
     requirement asks for no version.
@@ -519,18 +546,37 @@ Work in opki and opki-go, not in orbital (change 4).
   - A package may provide a name and conflict with it, which is how a rename keeps the old and
     the new from being installed together. Its own provide is not what it conflicts with.
 - **Renames, for now:** the publisher releases a last, empty package under the old name that
-  depends on the new one. An update then brings the new package in. This needs nothing new.
+  depends on the new one. An update then brings the new package in. This needs nothing new, and
+  is a case in the vectors.
+- **osat finds a core another way** (osat v0.2.0 and osat-go v0.3.0, 2026-12-22), because of
+  this layer. It left out one clause at a time, with a search for each clause, which is every
+  dependency and every pair of versions of a name. Measured on made-up pools:
+
+  | Pool | A solution | No solution, before | No solution, now |
+  |---|---|---|---|
+  | 2,000 packages | 17 to 30 ms | 4.6 s | 38 ms |
+  | 20,000 packages | 0.3 to 0.8 s | not in ten minutes | 1.1 s |
+  | 60,000 packages | 0.7 to 2.9 s | | 3.9 s |
+
+  It now divides the clauses in two and looks where the ones that cannot hold together are.
+  Where a problem has more than one core it keeps the clauses added first, which here are the
+  jobs and what is frozen and installed: the reasons a person can act on. All 67 cases have the
+  reasons they had.
+- **Not built:**
+  - The order in which a solution's packages are installed and removed, which is the engine's.
+  - Saying why a package is held back: a solve with its newest version asked for, and the
+    reasons it gives.
+  - Removing what nothing needs any more.
 - **TODO: a `replaces` method.** A fourth method, beside `depends`, `conflicts` and `provides`,
   by which a package says it takes the place of another of the same publisher. On an update the
   solver removes the old package and installs the new one, without a transitional package.
   To do:
   - Add `replaces` to the requirement methods in Design.md, with the same own-publisher rule as
-    `provides`. Adding a method changes the format, so decide whether it goes into format
-    version 1 before the first release or becomes version 2 after it.
+    `provides`. It was left out of format version 1 (decided 2026-12-22), so it is a format
+    version 2.
   - Define what the solver does: when the replacement is chosen, whether it needs the user's
     consent, and what happens to packages that depend on the old name without a `provides`.
   - Vectors for both.
-- **Vectors:** the cases Solver.md lists. The Go solver has no tests to port.
 
 ### Layer 5: repository
 

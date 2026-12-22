@@ -576,6 +576,7 @@ name = "orbital"
 version = "0.1.0"
 dependencies = [
  "opki",
+ "osat",
  "pelz",
  "pklr",
  "serde",
@@ -585,6 +586,11 @@ dependencies = [
  "time",
  "zstd",
 ]
+
+[[package]]
+name = "osat"
+version = "0.2.0"
+source = "git+https://github.com/platform-engineering-labs/osat?tag=v0.2.0#6be7b02ea015c643645cdfbebff961ea33682f3c"
 
 [[package]]
 name = "pelz"
