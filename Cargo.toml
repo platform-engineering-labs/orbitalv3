@@ -26,7 +26,7 @@ s3 = [
     "dep:tokio",
 ]
 # Trees: what is installed, and the transactions that changed it.
-tree = ["repository", "solve", "dep:svix-ksuid"]
+tree = ["repository", "solve", "dep:libc", "dep:svix-ksuid"]
 # Solving: which packages to install and remove, found with osat.
 solve = ["dep:osat"]
 # Opkgfiles, which are written in Pkl and evaluated in process.
@@ -72,6 +72,8 @@ aws-credential-types = { version = "1.4.0", optional = true }
 # The ids of transactions: KSUIDs to 4 ms, in this crate's layout, which the
 # Go implementation writes to match.
 svix-ksuid = { version = "0.11", default-features = false, optional = true }
+# Who the user is, to check that the user's keys are the user's own.
+libc = { version = "0.2.192", optional = true }
 
 [dev-dependencies]
 pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.0", features = ["testing"] }

@@ -315,6 +315,13 @@ Every failure has a code, shared with the Go implementation.
 | `invalid-repository` | where a repository is said to be is not somewhere one can be |
 | `access-denied` | a store refused what was asked of it: there is no credential, or not one that may |
 | `invalid-transaction-id` | text is not the id of a transaction |
+| `invalid-key` | a key and a certificate do not go together or the certificate is not a signer's, or a key store is not one, or others can read it |
+| `key-exists` | the key store has a key for a publisher already |
+| `no-such-key` | the key store has no key for a publisher |
+| `no-tree` | there is no tree to act on: none is current, and none was named |
+| `no-such-tree` | the registry has no tree of a name, or at a path |
+| `tree-exists` | a tree is registered under a name, or at a path, already |
+| `invalid-tree` | a directory is not a tree, or a registry is not one |
 | `busy` | a repository was changed by others each time a change to it was tried |
 | `database` | a database could not be read or written |
 
@@ -976,7 +983,73 @@ lists, which harm no reader, and which collecting garbage deletes.
 A tree is a directory that packages are installed in, with a record of what is installed and of
 the transactions that changed it.
 
-This section has the id of a transaction so far. The rest is to be written as it is built.
+This section has the registry of trees, the user's signing keys and the id of a transaction so
+far. The rest is to be
+written as it is built.
+
+### The registry of trees
+
+- **A tree** is a directory with a configuration at `.ops/tree.pkl`.
+- **The registry is the user's.** It is in the user's directory for orbital: `orbital` under
+  `XDG_CONFIG_HOME`, or under `.config` in the user's home where that is not set. The directory
+  is for its user alone, mode `0700`: it also holds the user's keys. In it are:
+  - `trees.db`: a SQLite database made with the statements in `sql/trees.sql`, with the
+    application id 1330795602 and the user version 1. It has a row for each tree: a `name`,
+    which follows the rules of a package's name, and a `path`.
+  - `current`: a symlink to the tree that commands act on.
+- **The symlink is the one record of which tree is current.** The current tree is the one in the
+  registry whose path the symlink points at. With no symlink, no tree is current. A symlink
+  that points where the registry has no tree is `no-such-tree`. The symlink is made under
+  another name and renamed, so that it is never half made.
+- **A path is kept as the one path of its directory:** from the root, with symlinks followed. So
+  a tree is registered once however its path is written. A path where nothing is, is kept from
+  the root as it is written.
+- **A name is in the registry once, and so is a path.** Another tree under a name that is taken,
+  or the same tree under another name, is `tree-exists`. What is not a tree is not registered:
+  `invalid-tree`.
+- **The first run adopts the tree the program is in.** A program is in a tree when its own file,
+  with symlinks followed, is `<root>/bin/<name>` and `<root>` is a tree. When a program is run
+  and there is no registry:
+  - If the program is in a tree, a registry is made with that tree in it, named `default`, and
+    it is made the current tree.
+  - If it is not, that is `no-tree`. No tree is made, and no registry.
+
+  Where the program is, is looked at for this and for nothing else. Run from a tree that a
+  registry does not have, a program does not take that tree in and does not act on it.
+- **The tree a command acts on** is the one that is named, or the current tree when none is.
+  - One is named by its name, or by its path: what has a `/` in it is a path.
+  - None named and none current is `no-tree`.
+  - A name or a path that the registry does not have is `no-such-tree`, though a tree is there.
+  - A tree that is gone from its path is `invalid-tree`.
+- **Registering a tree** does not make it current. **Making a tree current** needs it to be at
+  its path: a tree that is gone is `invalid-tree`. **Forgetting a tree** takes it out of the
+  registry and leaves its files, and if it is the current tree, takes the symlink away.
+- **A tree that is gone stays in the registry,** is listed as missing, and is not acted on. If it
+  comes back to its path, it is used again.
+- **Trees are listed** in the order of their names, as text, each with whether it is current and
+  whether it is missing.
+
+### Signing keys
+
+- **A signing key is the user's, and not a tree's.** It is kept in the user's directory for
+  orbital, in `signing.db`: a SQLite database made with the statements in `sql/signing.sql`, with
+  the application id 1330795339 and the user version 1. So signing needs no tree.
+- **A row is a publisher's key:** the `publisher`; the `certificate`, as PEM; and the `key`, as
+  PKCS #8 in PEM. opki signs with the key alone. The certificate is kept to look at: it says
+  whose the key is, what it is called, and from when until when.
+- **A key is kept with its certificate, for the publisher the certificate names.** The
+  certificate must be a signer's, and the key must be the certificate's: otherwise `invalid-key`.
+- **A publisher has one key.** Keeping another for a publisher that has one is `key-exists`,
+  unless the one it has is to be replaced, which has to be asked for.
+- **Keys are not encrypted.** What protects them is that the store and its directory are the
+  user's alone: the directory has mode `0700` and the file `0600`, and both are made so. A
+  store that is another user's, or that has any permission for group or others, on it or on its
+  directory, is `invalid-key`, and no key is read from it. A file that is not a key store is
+  `invalid-key` too.
+- **What is listed** is each key's publisher, key id, algorithm, the certificate's name and the
+  times it is valid between, in the order of the publishers. A key is never written out with
+  it.
+- **Taking a publisher's key out** where it has none is `no-such-key`.
 
 ### Transaction ids
 

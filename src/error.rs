@@ -124,6 +124,29 @@ pub enum Error {
     /// Where a repository is said to be is not somewhere one can be.
     #[error("invalid repository: {0}")]
     InvalidRepository(String),
+    /// There is no tree to act on: none is current, and none was named.
+    #[error("there is no tree: {0}")]
+    NoTree(String),
+    /// The registry has no tree of a name, or at a path.
+    #[error("there is no tree {0} in the registry")]
+    NoSuchTree(String),
+    /// A tree is registered under a name, or at a path, already.
+    #[error("{0} is in the registry already")]
+    TreeExists(String),
+    /// A directory is not a tree, or a registry is not one.
+    #[error("invalid tree: {0}")]
+    InvalidTree(String),
+    /// A key and its certificate cannot be kept: they do not go together,
+    /// the certificate is not a signer's, or the store they are in is not a
+    /// key store or can be read by others.
+    #[error("invalid key: {0}")]
+    InvalidKey(String),
+    /// The store has a key for a publisher already.
+    #[error("there is a key for {0} already")]
+    KeyExists(String),
+    /// The store has no key for a publisher.
+    #[error("there is no key for {0}")]
+    NoSuchKey(String),
     /// Text is not the id of a transaction.
     #[error("invalid transaction id {0:?}: {1}")]
     InvalidTransactionId(String, &'static str),
@@ -219,6 +242,13 @@ impl Code for Error {
             Error::AccessDenied(_) => "access-denied",
             Error::InvalidRepository(_) => "invalid-repository",
             Error::InvalidTransactionId(..) => "invalid-transaction-id",
+            Error::InvalidKey(_) => "invalid-key",
+            Error::KeyExists(_) => "key-exists",
+            Error::NoSuchKey(_) => "no-such-key",
+            Error::NoTree(_) => "no-tree",
+            Error::NoSuchTree(_) => "no-such-tree",
+            Error::TreeExists(_) => "tree-exists",
+            Error::InvalidTree(_) => "invalid-tree",
             Error::Database(_) => "database",
             Error::Opki(err) => err.code(),
         }

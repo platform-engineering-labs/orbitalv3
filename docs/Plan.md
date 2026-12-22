@@ -744,6 +744,11 @@ Work in opki and opki-go, not in orbital (change 4).
 
 - **Scope:** tree state and the tree registry in SQLite, the trust store as opki snapshots, the
   cache, the lock, the providers and the transaction.
+- **Built so far, in Rust and in Go** (2026-12-22): the id of a transaction, with 24 cases; the
+  registry of trees, with 18; and the user's signing keys, with 8. A registry and a key store
+  that each wrote are read and added to by the other, which orbital-go's Interop workflow
+  runs. **Still to build:** `tree.pkl` and opening a tree, `state.db`, installing and removing
+  files, transactions, the cache, and refreshing across the trust list.
 - **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
   needed before this layer is planned.
 - **Finishes, and does not** (decided 2026-12-22):
@@ -922,6 +927,12 @@ Work in opki and opki-go, not in orbital (change 4).
   - **Root does not write in the user's directory,** whatever else is decided about `sudo`.
   - In CI, a key and its certificate are imported from the environment into the user's
     directory, as `ops setup` imports them into the tree today, so that signing needs no tree.
+  - **What is kept for a key** (decided 2026-12-22) is the private key and its certificate. opki
+    signs with the key alone, and the certificate is in DNS, so it is not needed to sign: it
+    is kept to look at, since it says whose the key is and until when. The publisher is read
+    from it, and a key that is not the certificate's is refused.
+  - **A publisher has one key in the store,** since a user should have no more than one. To
+    import another, the one that is there is replaced, and that has to be asked for.
   - **TODO: keys are not encrypted,** as they are not in the Go orbital: the file's permissions
     are what protect them. They should probably move into the credentials store of layer 8,
     with its backends.

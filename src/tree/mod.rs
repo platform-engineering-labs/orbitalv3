@@ -4,5 +4,14 @@
 //! under Trees.
 
 mod id;
+mod keys;
+mod registry;
 
 pub use id::TransactionId;
+pub use keys::{
+    KEYS_APPLICATION_ID, KEYS_FILE, KEYS_SCHEMA, KEYS_VERSION, KeyInfo, KeyStore, StoredKey,
+};
+pub use registry::{
+    CURRENT, DATA_DIR, Listed, REGISTRY_APPLICATION_ID, REGISTRY_FILE, REGISTRY_SCHEMA,
+    REGISTRY_VERSION, Registered, Registry, TREE_FILE, is_tree, tree_of, user_dir,
+};
