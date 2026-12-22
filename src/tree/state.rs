@@ -6,9 +6,11 @@
 
 use super::{id::TransactionId, open::Access};
 use crate::{
-    Action, Error, Manifest, PackageName, Result, TreePath, error::io_at, solve::Installed,
+    Action, Error, Id, Manifest, PackageName, Requirement, Result, TreePath,
+    error::io_at,
+    solve::{Installed, Job, Policy},
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction as Tx, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, fs,
@@ -213,6 +215,9 @@ impl State {
             "SELECT id, publisher, name, version, header, manifest, requested, frozen, \
              installed_by FROM package LIMIT 0",
             "SELECT path, package, kind FROM object LIMIT 0",
+            "SELECT id, policy, reverses, status FROM tx LIMIT 0",
+            "SELECT tx, seq, kind, target, dependents FROM tx_job LIMIT 0",
+            "SELECT tx, seq, change, package, requested, frozen, done FROM tx_operation LIMIT 0",
         ] {
             conn.prepare(probe)
                 .map_err(|error| invalid(format!("the tables are not a tree's: {error}")))?;
@@ -288,7 +293,7 @@ impl State {
         }))
     }
 
-    fn row_of(tx: &Transaction<'_>, name: &PackageName) -> Result<Option<i64>> {
+    fn row_of(tx: &Tx<'_>, name: &PackageName) -> Result<Option<i64>> {
         tx.query_row(
             "SELECT id FROM package WHERE publisher = ?1 AND name = ?2",
             params![name.publisher.as_str(), name.name.as_str()],
@@ -308,10 +313,21 @@ impl State {
         requested: bool,
         by: &TransactionId,
     ) -> Result<()> {
+        let tx = self.conn.transaction().map_err(db)?;
+        State::record_in(&tx, manifest, requested, false, by)?;
+        tx.commit().map_err(db)
+    }
+
+    fn record_in(
+        tx: &Tx<'_>,
+        manifest: &Manifest,
+        requested: bool,
+        frozen: bool,
+        by: &TransactionId,
+    ) -> Result<()> {
         let header = manifest.header();
         let name = header.package_name();
-        let tx = self.conn.transaction().map_err(db)?;
-        let frozen = match State::row_of(&tx, &name)? {
+        let was = match State::row_of(tx, &name)? {
             Some(row) => {
                 let frozen: bool = tx
                     .query_row(
@@ -326,6 +342,7 @@ impl State {
             }
             None => false,
         };
+        let frozen = frozen || was;
         tx.execute(
             "INSERT INTO package (publisher, name, version, header, manifest, requested, \
              frozen, installed_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -352,7 +369,7 @@ impl State {
                     .map_err(db)?;
             }
         }
-        tx.commit().map_err(db)
+        Ok(())
     }
 
     /// Take a package out of what is installed, with every path it has, and
@@ -375,6 +392,7 @@ impl State {
     }
 
     fn flag(&mut self, column: &str, name: &PackageName, value: bool) -> Result<bool> {
+        self.settled()?;
         let tx = self.conn.transaction().map_err(db)?;
         let row = State::row_of(&tx, name)?.ok_or_else(|| Error::NotInstalled(name.to_string()))?;
         let changed = tx
@@ -392,8 +410,9 @@ impl State {
     ///
     /// # Errors
     ///
-    /// [`Error::NotInstalled`] if it is not installed: only what is
-    /// installed is frozen.
+    /// - [`Error::NotInstalled`] if it is not installed: only what is
+    ///   installed is frozen.
+    /// - [`Error::UnfinishedTransaction`] while a transaction is open.
     pub fn set_frozen(&mut self, name: &PackageName, frozen: bool) -> Result<bool> {
         self.flag("frozen", name, frozen)
     }
@@ -430,6 +449,31 @@ impl State {
         }
         owners.sort();
         Ok(owners)
+    }
+
+    /// Whether a package that is installed, apart from those of `apart`,
+    /// has something at `path` or beneath it.
+    pub fn needs(&self, path: &str, apart: &[PackageName]) -> Result<bool> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT p.publisher, p.name FROM object o JOIN package p ON p.id = o.package \
+                 WHERE o.path = ?1 OR (o.path >= ?2 AND o.path < ?3)",
+            )
+            .map_err(db)?;
+        let rows = statement
+            .query_map(
+                params![path, format!("{path}/"), format!("{path}0")],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .map_err(db)?;
+        for row in rows {
+            let (publisher, name) = row.map_err(db)?;
+            if !apart.contains(&package_name(&publisher, &name)?) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The paths that the packages `incoming` cannot have, were they
@@ -527,6 +571,470 @@ impl State {
         }
         drop((at, beneath));
         Ok(clashes.into_iter().collect())
+    }
+}
+
+/// How a transaction stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// It has operations that are not done, or was not closed.
+    Open,
+    /// Every operation was done.
+    Done,
+    /// It was closed as it stood.
+    Abandoned,
+}
+
+impl Status {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Open => "open",
+            Status::Done => "done",
+            Status::Abandoned => "abandoned",
+        }
+    }
+}
+
+/// What an operation does to a package.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Install,
+    Remove,
+}
+
+impl Change {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Change::Install => "install",
+            Change::Remove => "remove",
+        }
+    }
+}
+
+/// One thing a transaction does, to one package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Operation {
+    pub change: Change,
+    pub package: Id,
+    /// For a package that is installed, whether it is recorded as asked for.
+    /// For one that is removed, whether it was.
+    pub requested: bool,
+    /// For a package that is installed, whether it is frozen once it is.
+    /// For one that is removed, whether it was.
+    pub frozen: bool,
+    pub done: bool,
+}
+
+impl Operation {
+    /// Installing `package`, recorded as asked for or not.
+    pub fn install(package: Id, requested: bool) -> Operation {
+        Operation {
+            change: Change::Install,
+            package,
+            requested,
+            frozen: false,
+            done: false,
+        }
+    }
+
+    /// Removing `package`. What it was, asked for and frozen, is filled in
+    /// from what is installed when the transaction begins.
+    pub fn remove(package: Id) -> Operation {
+        Operation {
+            change: Change::Remove,
+            package,
+            requested: false,
+            frozen: false,
+            done: false,
+        }
+    }
+}
+
+/// A transaction: what was asked for, and what is done to fulfil it. When it
+/// began is in its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transaction {
+    pub id: TransactionId,
+    pub jobs: Vec<Job>,
+    pub policy: Policy,
+    /// The transaction this one reverses, if it reverses one.
+    pub reverses: Option<TransactionId>,
+    pub status: Status,
+    pub operations: Vec<Operation>,
+}
+
+fn policy_text(policy: Policy) -> &'static str {
+    match policy {
+        Policy::Updated => "updated",
+        Policy::Installed => "installed",
+    }
+}
+
+impl State {
+    /// The transaction that is open, if one is.
+    pub fn unfinished(&self) -> Result<Option<TransactionId>> {
+        let id: Option<String> = self
+            .conn
+            .query_row("SELECT id FROM tx WHERE status = 'open'", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(db)?;
+        id.map(|id| id.parse().map_err(|e: Error| invalid(e)))
+            .transpose()
+    }
+
+    /// That no transaction is open.
+    fn settled(&self) -> Result<()> {
+        match self.unfinished()? {
+            Some(id) => Err(Error::UnfinishedTransaction(id.to_string())),
+            None => Ok(()),
+        }
+    }
+
+    /// Begin a transaction: record what was asked for and every operation
+    /// that will fulfil it, in order, none of them done. An operation that
+    /// removes is given what the package is now, asked for and frozen.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::UnfinishedTransaction`] while another is open.
+    /// - [`Error::NoSuchTransaction`] if the one it reverses is not there.
+    /// - [`Error::NotInstalled`] for an operation that removes a package
+    ///   which is not installed in that version.
+    /// - [`Error::InvalidTransaction`] if the id is used already.
+    pub fn begin(
+        &mut self,
+        id: &TransactionId,
+        jobs: &[Job],
+        policy: Policy,
+        reverses: Option<&TransactionId>,
+        operations: &[Operation],
+    ) -> Result<()> {
+        self.settled()?;
+        let text = id.to_string();
+        let tx = self.conn.transaction().map_err(db)?;
+        let exists = |id: &str| -> Result<bool> {
+            tx.query_row("SELECT 1 FROM tx WHERE id = ?1", params![id], |_| Ok(()))
+                .optional()
+                .map(|found| found.is_some())
+                .map_err(db)
+        };
+        if exists(&text)? {
+            return Err(Error::InvalidTransaction(
+                text,
+                "there is one of this id already".to_string(),
+            ));
+        }
+        let reverses = reverses.map(ToString::to_string);
+        if let Some(reversed) = &reverses
+            && !exists(reversed)?
+        {
+            return Err(Error::NoSuchTransaction(reversed.clone()));
+        }
+        tx.execute(
+            "INSERT INTO tx (id, policy, reverses, status) VALUES (?1, ?2, ?3, 'open')",
+            params![text, policy_text(policy), reverses],
+        )
+        .map_err(db)?;
+        for (seq, job) in jobs.iter().enumerate() {
+            let (kind, target, dependents) = match job {
+                Job::Install(requirement) => ("install", Some(requirement.to_json()?), false),
+                Job::Remove { name, dependents } => ("remove", Some(name.to_string()), *dependents),
+                Job::Update(name) => ("update", Some(name.to_string()), false),
+                Job::Upgrade => ("upgrade", None, false),
+            };
+            tx.execute(
+                "INSERT INTO tx_job (tx, seq, kind, target, dependents) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![text, seq as i64, kind, target, dependents],
+            )
+            .map_err(db)?;
+        }
+        for (seq, operation) in operations.iter().enumerate() {
+            let (requested, frozen) = match operation.change {
+                Change::Install => (operation.requested, operation.frozen),
+                Change::Remove => {
+                    let name = &operation.package.name;
+                    tx.query_row(
+                        "SELECT requested, frozen FROM package \
+                         WHERE publisher = ?1 AND name = ?2 AND version = ?3",
+                        params![
+                            name.publisher.as_str(),
+                            name.name.as_str(),
+                            operation.package.version.to_string()
+                        ],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(db)?
+                    .ok_or_else(|| Error::NotInstalled(operation.package.to_string()))?
+                }
+            };
+            tx.execute(
+                "INSERT INTO tx_operation (tx, seq, change, package, requested, frozen, done) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
+                params![
+                    text,
+                    seq as i64,
+                    operation.change.as_str(),
+                    operation.package.to_string(),
+                    requested,
+                    frozen
+                ],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
+    }
+
+    /// The ids of the transactions and how each stands, oldest first.
+    pub fn transactions(&self) -> Result<Vec<(TransactionId, Status)>> {
+        let mut statement = self.conn.prepare("SELECT id, status FROM tx").map_err(db)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(db)?;
+        let mut all = Vec::new();
+        for row in rows {
+            let (id, status) = row.map_err(db)?;
+            let id: TransactionId = id.parse().map_err(|e: Error| invalid(e))?;
+            all.push((id, status_of(&status)?));
+        }
+        all.sort_by_key(|(id, _)| id.to_string());
+        Ok(all)
+    }
+
+    /// A transaction, if there is one of the id.
+    pub fn transaction(&self, id: &TransactionId) -> Result<Option<Transaction>> {
+        let text = id.to_string();
+        let bad = |why: String| invalid(format!("the transaction {text}: {why}"));
+        let row: Option<(String, Option<String>, String)> = self
+            .conn
+            .query_row(
+                "SELECT policy, reverses, status FROM tx WHERE id = ?1",
+                params![text],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(db)?;
+        let Some((policy, reverses, status)) = row else {
+            return Ok(None);
+        };
+        let policy = match policy.as_str() {
+            "updated" => Policy::Updated,
+            "installed" => Policy::Installed,
+            other => return Err(bad(format!("{other:?} is not a policy"))),
+        };
+        let reverses = reverses
+            .map(|id| id.parse().map_err(|e: Error| bad(e.to_string())))
+            .transpose()?;
+
+        let mut statement = self
+            .conn
+            .prepare("SELECT kind, target, dependents FROM tx_job WHERE tx = ?1 ORDER BY seq")
+            .map_err(db)?;
+        let rows = statement
+            .query_map(params![text], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            })
+            .map_err(db)?;
+        let mut jobs = Vec::new();
+        for row in rows {
+            let (kind, target, dependents) = row.map_err(db)?;
+            let target = target.unwrap_or_default();
+            let name =
+                || -> Result<PackageName> { target.parse().map_err(|e: Error| bad(e.to_string())) };
+            jobs.push(match kind.as_str() {
+                "install" => Job::Install(
+                    Requirement::from_json(target.as_bytes()).map_err(|e| bad(e.to_string()))?,
+                ),
+                "remove" => Job::Remove {
+                    name: name()?,
+                    dependents,
+                },
+                "update" => Job::Update(name()?),
+                "upgrade" => Job::Upgrade,
+                other => return Err(bad(format!("{other:?} is not a job"))),
+            });
+        }
+
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT change, package, requested, frozen, done FROM tx_operation \
+                 WHERE tx = ?1 ORDER BY seq",
+            )
+            .map_err(db)?;
+        let rows = statement
+            .query_map(params![text], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, bool>(4)?,
+                ))
+            })
+            .map_err(db)?;
+        let mut operations = Vec::new();
+        for row in rows {
+            let (change, package, requested, frozen, done) = row.map_err(db)?;
+            operations.push(Operation {
+                change: match change.as_str() {
+                    "install" => Change::Install,
+                    "remove" => Change::Remove,
+                    other => return Err(bad(format!("{other:?} is not an operation"))),
+                },
+                package: package.parse().map_err(|e: Error| bad(e.to_string()))?,
+                requested,
+                frozen,
+                done,
+            });
+        }
+        Ok(Some(Transaction {
+            id: *id,
+            jobs,
+            policy,
+            reverses,
+            status: status_of(&status)?,
+            operations,
+        }))
+    }
+
+    /// The transaction `id`, which has to be open.
+    fn open_one(&self, id: &TransactionId) -> Result<Transaction> {
+        let transaction = self
+            .transaction(id)?
+            .ok_or_else(|| Error::NoSuchTransaction(id.to_string()))?;
+        match transaction.status {
+            Status::Open => Ok(transaction),
+            closed => Err(Error::InvalidTransaction(
+                id.to_string(),
+                format!("it is {}, and not open", closed.as_str()),
+            )),
+        }
+    }
+
+    /// Say that the first operation of an open transaction that is not done
+    /// is done, which is the operation `index`, and make what is installed
+    /// say so too, in one write.
+    ///
+    /// Installing records `manifest`, which is the manifest of the
+    /// operation's package. Removing takes the package out, unless another
+    /// version was recorded in its place by an operation before this one.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NoSuchTransaction`] if there is none of the id.
+    /// - [`Error::InvalidTransaction`] if it is not open, the operation is
+    ///   not the first that is not done, or the manifest is not there or
+    ///   not that of the operation's package.
+    pub fn complete(
+        &mut self,
+        id: &TransactionId,
+        index: usize,
+        manifest: Option<&Manifest>,
+    ) -> Result<()> {
+        let transaction = self.open_one(id)?;
+        let wrong = |why: String| Error::InvalidTransaction(id.to_string(), why);
+        let next = transaction.operations.iter().position(|op| !op.done);
+        if next != Some(index) {
+            return Err(wrong(match next {
+                Some(next) => format!("the operation {index} is not the next one, which is {next}"),
+                None => format!("every operation is done, and {index} is not one to do"),
+            }));
+        }
+        let operation = &transaction.operations[index];
+        let tx = self.conn.transaction().map_err(db)?;
+        match operation.change {
+            Change::Install => {
+                let manifest = manifest
+                    .filter(|manifest| {
+                        manifest.header().id().ok().as_ref() == Some(&operation.package)
+                    })
+                    .ok_or_else(|| {
+                        wrong(format!(
+                            "the operation {index} installs {}, and takes its manifest",
+                            operation.package
+                        ))
+                    })?;
+                State::record_in(&tx, manifest, operation.requested, operation.frozen, id)?;
+            }
+            Change::Remove => {
+                let name = &operation.package.name;
+                tx.execute(
+                    "DELETE FROM package WHERE publisher = ?1 AND name = ?2 AND version = ?3",
+                    params![
+                        name.publisher.as_str(),
+                        name.name.as_str(),
+                        operation.package.version.to_string()
+                    ],
+                )
+                .map_err(db)?;
+            }
+        }
+        tx.execute(
+            "UPDATE tx_operation SET done = 1 WHERE tx = ?1 AND seq = ?2",
+            params![id.to_string(), index as i64],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
+    fn close(&mut self, id: &TransactionId, status: Status) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE tx SET status = ?1 WHERE id = ?2",
+                params![status.as_str(), id.to_string()],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    /// Close an open transaction whose operations are all done.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchTransaction`], and [`Error::InvalidTransaction`] if it
+    /// is not open or has an operation that is not done.
+    pub fn finish(&mut self, id: &TransactionId) -> Result<()> {
+        let transaction = self.open_one(id)?;
+        if let Some(index) = transaction.operations.iter().position(|op| !op.done) {
+            return Err(Error::InvalidTransaction(
+                id.to_string(),
+                format!("the operation {index} is not done"),
+            ));
+        }
+        self.close(id, Status::Done)
+    }
+
+    /// Close an open transaction as it stands, and leave what is installed
+    /// as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchTransaction`], and [`Error::InvalidTransaction`] if it
+    /// is not open.
+    pub fn abandon(&mut self, id: &TransactionId) -> Result<()> {
+        self.open_one(id)?;
+        self.close(id, Status::Abandoned)
+    }
+}
+
+fn status_of(text: &str) -> Result<Status> {
+    match text {
+        "open" => Ok(Status::Open),
+        "done" => Ok(Status::Done),
+        "abandoned" => Ok(Status::Abandoned),
+        other => Err(invalid(format!(
+            "{other:?} is not how a transaction stands"
+        ))),
     }
 }
 

@@ -12,8 +12,9 @@
 mod common;
 
 use orbital::{
-    Manifest, PackageName,
-    tree::{Access, State},
+    Manifest, PackageName, Requirement,
+    solve::{Job, Policy},
+    tree::{Access, Change, Operation, State, Transaction},
 };
 use pelz::vectors::Layout;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,7 @@ const DIGEST: &str = "sha512:cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f
 /// The transaction that installs, unless a step says another.
 const TX: &str = "3NnzQ7g1lKPBDW6SDpUWZGSOIGd";
 const LATER: &str = "3NnzQ7hukquUC5KuGBoKjcxB2D9";
+const LAST: &str = "3NnzQ7jnkquUC5KuGBoKjcxB2D9";
 
 /// One thing that is done.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +36,17 @@ struct Step {
     /// - `owners`: who has something at `path`.
     /// - `clashes`: the paths the packages `manifests` cannot have, with
     ///   `leaving` removed.
+    /// - `needs`: whether a package apart from those of `leaving` has
+    ///   something at `path` or beneath it.
+    /// - `begin`: the transaction `by` begins, with `jobs`, `policy`,
+    ///   `operations` and, if it reverses one, `reverses`. A job is
+    ///   `install <requirement as JSON>`, `remove <name>`,
+    ///   `remove-with-dependents <name>`, `update <name>` or `upgrade`. An
+    ///   operation is `install <id>`, `install <id> asked` or `remove <id>`.
+    /// - `complete`: the operation `index` of the transaction `by` is done,
+    ///   with `manifest` if it installs.
+    /// - `finish`, `abandon`: of the transaction `by`.
+    /// - `unfinished`: which transaction is open.
     op: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     manifest: Option<String>,
@@ -49,6 +62,103 @@ struct Step {
     manifests: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     leaving: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    jobs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reverses: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    operations: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    index: Option<usize>,
+}
+
+/// A transaction as it is recorded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Logged {
+    id: String,
+    /// `open`, `done` or `abandoned`.
+    status: String,
+    policy: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reverses: Option<String>,
+    /// As a step gives them.
+    jobs: Vec<String>,
+    /// As a step gives them, with ` frozen` after one that is frozen, and
+    /// ` done` after one that is done.
+    operations: Vec<String>,
+}
+
+fn job_of(text: &str) -> Job {
+    let (kind, target) = text.split_once(' ').unwrap_or((text, ""));
+    match kind {
+        "install" => Job::Install(Requirement::from_json(target.as_bytes()).unwrap()),
+        "remove" | "remove-with-dependents" => Job::Remove {
+            name: target.parse().unwrap(),
+            dependents: kind != "remove",
+        },
+        "update" => Job::Update(target.parse().unwrap()),
+        "upgrade" => Job::Upgrade,
+        other => panic!("unknown job {other}"),
+    }
+}
+
+fn job_text(job: &Job) -> String {
+    match job {
+        Job::Install(requirement) => format!("install {}", requirement.to_json().unwrap()),
+        Job::Remove {
+            name,
+            dependents: false,
+        } => format!("remove {name}"),
+        Job::Remove {
+            name,
+            dependents: true,
+        } => format!("remove-with-dependents {name}"),
+        Job::Update(name) => format!("update {name}"),
+        Job::Upgrade => "upgrade".to_string(),
+    }
+}
+
+fn operation_of(text: &str) -> orbital::Result<Operation> {
+    let mut words = text.split(' ');
+    let (change, package) = (words.next().unwrap(), words.next().unwrap().parse()?);
+    Ok(match change {
+        "install" => Operation::install(package, words.next() == Some("asked")),
+        "remove" => Operation::remove(package),
+        other => panic!("unknown operation {other}"),
+    })
+}
+
+fn logged(transaction: &Transaction) -> Logged {
+    Logged {
+        id: transaction.id.to_string(),
+        status: transaction.status.as_str().to_string(),
+        policy: match transaction.policy {
+            Policy::Updated => "updated".to_string(),
+            Policy::Installed => "installed".to_string(),
+        },
+        reverses: transaction.reverses.map(|id| id.to_string()),
+        jobs: transaction.jobs.iter().map(job_text).collect(),
+        operations: transaction
+            .operations
+            .iter()
+            .map(|operation| {
+                let mut text = format!("{} {}", operation.change.as_str(), operation.package);
+                for (flag, word) in [
+                    (operation.requested, " asked"),
+                    (operation.frozen, " frozen"),
+                    (operation.done, " done"),
+                ] {
+                    if flag {
+                        text.push_str(word);
+                    }
+                }
+                let _ = Change::Install;
+                text
+            })
+            .collect(),
+    }
 }
 
 /// A package as it is recorded.
@@ -67,11 +177,14 @@ struct Outcome {
     /// What each step gave. `record` and `forget` give `ok`. `freeze`,
     /// `thaw`, `ask` and `unask` give `changed` or `same`. `owners` gives
     /// each package and what it has, `a.example/app file`, with `, `
-    /// between, or `none`. `clashes` gives each clash as it is written, with
+    /// between, or `none`. `needs` gives `yes` or `no`. `clashes` gives each clash as it is written, with
     /// ` | ` between, or `none`. An error is its code.
     steps: Vec<String>,
     /// What is installed at the end, in order.
     installed: Vec<Held>,
+    /// The transactions at the end, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    transactions: Vec<Logged>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +245,56 @@ impl Step {
                     false => listed.join(" | "),
                 }
             }
+            "needs" => {
+                let leaving: Vec<PackageName> = self
+                    .leaving
+                    .iter()
+                    .map(|name| name.parse().unwrap())
+                    .collect();
+                match state.needs(self.path.as_deref().unwrap(), &leaving)? {
+                    true => "yes".to_string(),
+                    false => "no".to_string(),
+                }
+            }
+            "begin" => {
+                let jobs: Vec<Job> = self.jobs.iter().map(|job| job_of(job)).collect();
+                let mut operations = Vec::new();
+                for operation in &self.operations {
+                    operations.push(operation_of(operation)?);
+                }
+                let policy = match self.policy.as_deref() {
+                    Some("installed") => Policy::Installed,
+                    _ => Policy::Updated,
+                };
+                let reverses = match &self.reverses {
+                    Some(id) => Some(id.parse()?),
+                    None => None,
+                };
+                let by = self.by.as_deref().unwrap().parse()?;
+                state.begin(&by, &jobs, policy, reverses.as_ref(), &operations)?;
+                "ok".to_string()
+            }
+            "complete" => {
+                let manifest = match &self.manifest {
+                    Some(text) => Some(Manifest::from_json(text.as_bytes())?),
+                    None => None,
+                };
+                let by = self.by.as_deref().unwrap().parse()?;
+                state.complete(&by, self.index.unwrap(), manifest.as_ref())?;
+                "ok".to_string()
+            }
+            "finish" => {
+                state.finish(&self.by.as_deref().unwrap().parse()?)?;
+                "ok".to_string()
+            }
+            "abandon" => {
+                state.abandon(&self.by.as_deref().unwrap().parse()?)?;
+                "ok".to_string()
+            }
+            "unfinished" => match state.unfinished()? {
+                Some(id) => id.to_string(),
+                None => "none".to_string(),
+            },
             other => panic!("unknown step {other}"),
         })
     }
@@ -172,7 +335,21 @@ impl Case {
                 }
             })
             .collect();
-        Outcome { steps, installed }
+        let transactions = state
+            .transactions()
+            .unwrap()
+            .into_iter()
+            .map(|(id, status)| {
+                let transaction = state.transaction(&id).unwrap().unwrap();
+                assert_eq!(transaction.status, status);
+                logged(&transaction)
+            })
+            .collect();
+        Outcome {
+            steps,
+            installed,
+            transactions,
+        }
     }
 }
 
@@ -255,6 +432,15 @@ fn owners(path: &str) -> Step {
     }
 }
 
+fn needs(path: &str, leaving: &[&str]) -> Step {
+    Step {
+        op: "needs".to_string(),
+        path: Some(path.to_string()),
+        leaving: leaving.iter().map(|name| full(name)).collect(),
+        ..Step::default()
+    }
+}
+
 fn clashes(manifests: &[String], leaving: &[&str]) -> Step {
     Step {
         op: "clashes".to_string(),
@@ -280,7 +466,75 @@ fn case(name: &str, steps: Vec<Step>, gave: &[&str], installed: Vec<Held>) -> Ca
         expect: Outcome {
             steps: gave.iter().map(ToString::to_string).collect(),
             installed,
+            transactions: Vec::new(),
         },
+    }
+}
+
+fn with(mut case: Case, transactions: Vec<Logged>) -> Case {
+    case.expect.transactions = transactions;
+    case
+}
+
+/// The job that asks for the package `name`, of any version.
+fn install(name: &str) -> String {
+    let requirement = Requirement::any(full(name).parse().unwrap(), orbital::Method::Depends);
+    format!("install {}", requirement.to_json().unwrap())
+}
+
+fn begin(transaction: &str, jobs: &[String], operations: &[String]) -> Step {
+    Step {
+        op: "begin".to_string(),
+        by: Some(transaction.to_string()),
+        jobs: jobs.to_vec(),
+        operations: operations.to_vec(),
+        ..Step::default()
+    }
+}
+
+fn reversing(mut step: Step, transaction: &str) -> Step {
+    step.reverses = Some(transaction.to_string());
+    step
+}
+
+fn complete(transaction: &str, index: usize, manifest: Option<String>) -> Step {
+    Step {
+        op: "complete".to_string(),
+        by: Some(transaction.to_string()),
+        index: Some(index),
+        manifest,
+        ..Step::default()
+    }
+}
+
+fn close(op: &str, transaction: &str) -> Step {
+    Step {
+        op: op.to_string(),
+        by: Some(transaction.to_string()),
+        ..Step::default()
+    }
+}
+
+fn unfinished() -> Step {
+    Step {
+        op: "unfinished".to_string(),
+        ..Step::default()
+    }
+}
+
+/// The operation that installs or removes the package `short`.
+fn does(change: &str, short: &str) -> String {
+    format!("{change} {}", id(short))
+}
+
+fn log(transaction: &str, status: &str, jobs: &[String], operations: &[String]) -> Logged {
+    Logged {
+        id: transaction.to_string(),
+        status: status.to_string(),
+        policy: "updated".to_string(),
+        reverses: None,
+        jobs: jobs.to_vec(),
+        operations: operations.to_vec(),
     }
 }
 
@@ -582,7 +836,314 @@ fn cases() -> Vec<Case> {
             ],
             vec![held("app@1.0.0")],
         ),
+        case(
+            "what-a-package-that-stays-needs",
+            vec![
+                record("app@1.0.0", &["d:bin", "f:bin/app", "f:share/doc/a"]),
+                record("lib@1.0.0", &["d:bin", "f:bin/lib"]),
+                needs("bin/app", &[]),
+                needs("bin/app", &["app"]),
+                // a directory, by what is listed and by what is beneath
+                needs("bin", &["app"]),
+                needs("bin", &["app", "lib"]),
+                needs("share", &[]),
+                needs("share", &["app"]),
+                // a path that only starts the same way is another path
+                needs("shar", &[]),
+                needs("share/do", &[]),
+                needs("lib", &[]),
+            ],
+            &[
+                "ok", "ok", "yes", "no", "yes", "no", "yes", "no", "no", "no", "no",
+            ],
+            vec![held("app@1.0.0"), held("lib@1.0.0")],
+        ),
+        // --- transactions ---
+        with(
+            case(
+                "a-transaction-installs",
+                vec![
+                    unfinished(),
+                    begin(
+                        TX,
+                        &[install("app")],
+                        &[
+                            does("install", "lib@1.0.0"),
+                            does("install", "app@1.0.0") + " asked",
+                        ],
+                    ),
+                    unfinished(),
+                    complete(TX, 0, Some(manifest("lib@1.0.0", &["f:lib/a"]))),
+                    complete(TX, 1, Some(manifest("app@1.0.0", app))),
+                    finish_step(TX),
+                    unfinished(),
+                    owners("lib/a"),
+                ],
+                &[
+                    "none",
+                    "ok",
+                    TX,
+                    "ok",
+                    "ok",
+                    "ok",
+                    "none",
+                    "a.example/lib file",
+                ],
+                vec![
+                    Held {
+                        requested: true,
+                        ..held("app@1.0.0")
+                    },
+                    held("lib@1.0.0"),
+                ],
+            ),
+            vec![log(
+                TX,
+                "done",
+                &[install("app")],
+                &[
+                    does("install", "lib@1.0.0") + " done",
+                    does("install", "app@1.0.0") + " asked done",
+                ],
+            )],
+        ),
+        with(
+            case(
+                "operations-are-done-in-order",
+                vec![
+                    begin(
+                        TX,
+                        &[install("app")],
+                        &[does("install", "lib@1.0.0"), does("install", "app@1.0.0")],
+                    ),
+                    // not the next one
+                    complete(TX, 1, Some(manifest("app@1.0.0", app))),
+                    // without its manifest, and with another's
+                    complete(TX, 0, None),
+                    complete(TX, 0, Some(manifest("lib@2.0.0", &[]))),
+                    complete(TX, 0, Some(manifest("app@1.0.0", app))),
+                    // not while one is not done
+                    finish_step(TX),
+                    complete(TX, 0, Some(manifest("lib@1.0.0", &[]))),
+                    // done once
+                    complete(TX, 0, Some(manifest("lib@1.0.0", &[]))),
+                    complete(TX, 2, None),
+                    complete(LATER, 0, None),
+                ],
+                &[
+                    "ok",
+                    "invalid-transaction",
+                    "invalid-transaction",
+                    "invalid-transaction",
+                    "invalid-transaction",
+                    "invalid-transaction",
+                    "ok",
+                    "invalid-transaction",
+                    "invalid-transaction",
+                    "no-such-transaction",
+                ],
+                vec![held("lib@1.0.0")],
+            ),
+            vec![log(
+                TX,
+                "open",
+                &[install("app")],
+                &[
+                    does("install", "lib@1.0.0") + " done",
+                    does("install", "app@1.0.0"),
+                ],
+            )],
+        ),
+        with(
+            case(
+                "nothing-else-changes-a-tree-while-one-is-open",
+                vec![
+                    record("app@1.0.0", app),
+                    begin(
+                        TX,
+                        &["upgrade".to_string()],
+                        &[does("install", "app@2.0.0")],
+                    ),
+                    begin(LATER, &["upgrade".to_string()], &[]),
+                    of("freeze", "app"),
+                    of("ask", "app"),
+                    close("abandon", TX),
+                    // and once it is closed, they do
+                    of("freeze", "app"),
+                    begin(LATER, &["upgrade".to_string()], &[]),
+                    close("finish", LATER),
+                    // a closed one stays closed
+                    close("abandon", TX),
+                    close("finish", TX),
+                    complete(TX, 0, Some(manifest("app@2.0.0", app))),
+                    close("abandon", LAST),
+                ],
+                &[
+                    "ok",
+                    "ok",
+                    "unfinished-transaction",
+                    "unfinished-transaction",
+                    "unfinished-transaction",
+                    "ok",
+                    "changed",
+                    "ok",
+                    "ok",
+                    "invalid-transaction",
+                    "invalid-transaction",
+                    "invalid-transaction",
+                    "no-such-transaction",
+                ],
+                vec![Held {
+                    frozen: true,
+                    ..held("app@1.0.0")
+                }],
+            ),
+            vec![
+                log(
+                    TX,
+                    "abandoned",
+                    &["upgrade".to_string()],
+                    &[does("install", "app@2.0.0")],
+                ),
+                log(LATER, "done", &["upgrade".to_string()], &[]),
+            ],
+        ),
+        with(
+            case(
+                "a-newer-version-in-place-of-an-older",
+                vec![
+                    asked(record("app@1.0.0", &["f:bin/app", "f:bin/old"])),
+                    of("freeze", "app"),
+                    of("thaw", "app"),
+                    begin(
+                        LATER,
+                        &[format!("update {}", full("app"))],
+                        &[
+                            does("install", "app@2.0.0") + " asked",
+                            does("remove", "app@1.0.0"),
+                        ],
+                    ),
+                    complete(LATER, 0, Some(manifest("app@2.0.0", &["f:bin/app"]))),
+                    // the older one is gone already, and the newer one stays
+                    complete(LATER, 1, None),
+                    close("finish", LATER),
+                    owners("bin/old"),
+                ],
+                &["ok", "changed", "changed", "ok", "ok", "ok", "ok", "none"],
+                vec![Held {
+                    requested: true,
+                    by: LATER.to_string(),
+                    ..held("app@2.0.0")
+                }],
+            ),
+            vec![log(
+                LATER,
+                "done",
+                &[format!("update {}", full("app"))],
+                &[
+                    does("install", "app@2.0.0") + " asked done",
+                    // what the removed one was
+                    does("remove", "app@1.0.0") + " asked done",
+                ],
+            )],
+        ),
+        with(
+            case(
+                "what-is-removed-is-recorded-as-it-was",
+                vec![
+                    asked(record("app@1.0.0", app)),
+                    record("lib@1.0.0", &[]),
+                    of("freeze", "lib"),
+                    begin(
+                        LATER,
+                        &[
+                            format!("remove {}", full("app")),
+                            format!("remove-with-dependents {}", full("lib")),
+                        ],
+                        &[does("remove", "app@1.0.0"), does("remove", "lib@1.0.0")],
+                    ),
+                    complete(LATER, 0, None),
+                    complete(LATER, 1, None),
+                    close("finish", LATER),
+                    // one that reverses it, and puts back what was
+                    reversing(
+                        begin(
+                            LAST,
+                            &[install("app"), install("lib")],
+                            &[does("install", "lib@1.0.0")],
+                        ),
+                        LATER,
+                    ),
+                    complete(LAST, 0, Some(manifest("lib@1.0.0", &[]))),
+                    close("finish", LAST),
+                ],
+                &[
+                    "ok", "ok", "changed", "ok", "ok", "ok", "ok", "ok", "ok", "ok",
+                ],
+                vec![Held {
+                    by: LAST.to_string(),
+                    ..held("lib@1.0.0")
+                }],
+            ),
+            vec![
+                log(
+                    LATER,
+                    "done",
+                    &[
+                        format!("remove {}", full("app")),
+                        format!("remove-with-dependents {}", full("lib")),
+                    ],
+                    &[
+                        does("remove", "app@1.0.0") + " asked done",
+                        does("remove", "lib@1.0.0") + " frozen done",
+                    ],
+                ),
+                Logged {
+                    reverses: Some(LATER.to_string()),
+                    ..log(
+                        LAST,
+                        "done",
+                        &[install("app"), install("lib")],
+                        &[does("install", "lib@1.0.0") + " done"],
+                    )
+                },
+            ],
+        ),
+        with(
+            case(
+                "a-transaction-that-cannot-begin",
+                vec![
+                    record("app@1.0.0", app),
+                    // removes what is not installed, in that version or at all
+                    begin(TX, &[], &[does("remove", "app@2.0.0")]),
+                    begin(TX, &[], &[does("remove", "lib@1.0.0")]),
+                    // reverses one that is not there
+                    reversing(begin(TX, &[], &[]), LATER),
+                    unfinished(),
+                    begin(TX, &[], &[]),
+                    close("finish", TX),
+                    // an id is used once
+                    begin(TX, &[], &[]),
+                ],
+                &[
+                    "ok",
+                    "not-installed",
+                    "not-installed",
+                    "no-such-transaction",
+                    "none",
+                    "ok",
+                    "ok",
+                    "invalid-transaction",
+                ],
+                vec![held("app@1.0.0")],
+            ),
+            vec![log(TX, "done", &[], &[])],
+        ),
     ]
+}
+
+fn finish_step(transaction: &str) -> Step {
+    close("finish", transaction)
 }
 
 vector_tests!("testdata/vectors/state.json", Layout::Pretty);

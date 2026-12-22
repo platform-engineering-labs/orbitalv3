@@ -315,6 +315,11 @@ Every failure has a code, shared with the Go implementation.
 | `invalid-repository` | where a repository is said to be is not somewhere one can be |
 | `access-denied` | a store refused what was asked of it: there is no credential, or not one that may |
 | `invalid-transaction-id` | text is not the id of a transaction |
+| `no-such-owner` | a package names a user or a group that the machine does not have |
+| `in-the-way` | what is in a tree where a package's file is to go cannot be replaced |
+| `unfinished-transaction` | a tree has a transaction that did not finish, and is not changed until it is finished or abandoned |
+| `no-such-transaction` | a tree has no transaction of an id |
+| `invalid-transaction` | something is asked of a transaction that it cannot do as it stands |
 | `invalid-key` | a key and a certificate do not go together or the certificate is not a signer's, or a key store is not one, or others can read it |
 | `key-exists` | the key store has a key for a publisher already |
 | `no-such-key` | the key store has no key for a publisher |
@@ -1141,6 +1146,85 @@ journal beside it while it is being changed, and no log that a reader would writ
   `<path>: <package> has a <kind>, and <package> has a <kind>`, the two in the order of their
   names, with `has what is beneath it` for a path a package has only as the directory of
   something it lists. Clashes are in the order of their paths.
+
+### Transactions
+
+A transaction is the record of one change to a tree's packages: what was asked for, and each
+thing that is done to fulfil it. It is there so that a change can be pointed at by its id and
+reversed, and so that one that did not finish can be taken up again. It does not make the
+writing of files into one step. The transactions are in the tree's database.
+
+- **A transaction has** its id, which says when it began; the jobs as they were asked, in order;
+  the policy, `updated` or `installed`; the id of the transaction it reverses, if it reverses
+  one; how it stands; and its operations, in order.
+- **An operation** installs or removes one package, named by its id, and is done or not.
+  - One that installs says whether the package is recorded as asked for, and whether it is
+    frozen once it is installed.
+  - One that removes says whether the package was asked for and whether it was frozen. That is
+    read from what is installed when the transaction begins, so that the package can be put
+    back as it was.
+- **It stands** `open`, `done` or `abandoned`.
+- **Beginning** records the whole of it at once, every operation not done. It is refused with
+  `not-installed` if an operation removes a package that is not installed in that version, with
+  `no-such-transaction` if the one it reverses is not there, and with `invalid-transaction` if
+  the id is used already.
+- **A tree has one open transaction at most.** While one is open, beginning another is
+  `unfinished-transaction`, and so is freezing, thawing, and saying whether a package was asked
+  for.
+- **Operations are done in order.** The first that is not done is the only one that can be said
+  to be done, and saying so changes what is installed in the same write:
+  - for one that installs, the package's manifest is recorded, which has to be the manifest of
+    the operation's package, with the transaction as the one that installed it;
+  - for one that removes, the package is taken out, if it is still there in that version. Where
+    an operation before it installed another version of the name, that one took its place
+    already and stays.
+
+  Anything else is `invalid-transaction`.
+- **Finishing** closes an open transaction whose operations are all done, as `done`.
+  **Abandoning** closes an open one as it stands, as `abandoned`, and changes nothing that is
+  installed. Either on a transaction that is not open is `invalid-transaction`, and so is
+  finishing one with an operation that is not done.
+- Transactions are listed oldest first, which is the order of their ids.
+
+### Putting a package's files in a tree
+
+- **Before anything is written, what would stop it is found,** and then nothing is written:
+  - where a file or a symlink is to go and there is a directory with something in it:
+    `in-the-way`;
+  - where a directory that the package has something in, and does not list, is something other
+    than a directory: `in-the-way`. A symlink that leads to a directory is one;
+  - where owners are applied, a user or a group that the machine does not have:
+    `no-such-owner`.
+- **What a package has takes the place of what is there:** a file or a symlink gives way to
+  anything, and an empty directory gives way to a file or a symlink. A directory that is there
+  where the package has a directory stays, with what is in it, and is given the package's mode.
+- **A file is written beside where it goes and put in place whole,** by a rename, and a symlink
+  is too. A program that is running is never half written over.
+- **A directory that a package has something in and does not list** is made with mode 0755 if
+  it is not there.
+- **A directory's mode is set after its contents are written,** so that one without write
+  permission still receives them.
+- **Owners are applied in a tree that root owns,** and nowhere else.
+  - There, each directory, file and symlink is given the user and group the package names, on
+    the thing itself and never on what a symlink leads to, and its mode whole, set-user-id,
+    set-group-id and sticky bits too. The owner is set before the mode.
+  - **On a Mac the group `root` is `admin`,** whatever platform the package is for: a Mac has no
+    group `root`.
+  - In a user's tree everything is the tree's owner's, the users and groups a package names are
+    not looked at, and a mode is applied without those three bits.
+  - A mode is applied as it is written in both, whatever the mask of the process.
+- **A failure stops it.** What was written so far stays, and the transaction stays open.
+
+### Taking a package's files out
+
+- **A file or a symlink is deleted,** whatever it now holds.
+- **A directory goes only if it is empty,** and so does a directory the package has something
+  in and does not list.
+- **What another installed package has stays,** and so does every directory that one has
+  something in. When a newer version takes the place of an older, the newer one's files are put
+  in first, and then what only the older one had is taken out.
+- What is not there any more is no error, and a directory where the package had a file or a
+  symlink is left as it is.
 
 ### Signing keys
 

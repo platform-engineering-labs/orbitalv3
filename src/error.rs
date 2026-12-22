@@ -156,6 +156,25 @@ pub enum Error {
     /// Text is not the id of a transaction.
     #[error("invalid transaction id {0:?}: {1}")]
     InvalidTransactionId(String, &'static str),
+    /// A tree has a transaction that did not finish, and is not changed
+    /// until it is finished or abandoned.
+    #[error(
+        "the transaction {0} did not finish: `transaction retry {0}` takes it up, and \
+         `transaction abandon {0}` closes it"
+    )]
+    UnfinishedTransaction(String),
+    /// A tree has no transaction of an id.
+    #[error("there is no transaction {0}")]
+    NoSuchTransaction(String),
+    /// Something is asked of a transaction that it cannot do as it stands.
+    #[error("the transaction {0}: {1}")]
+    InvalidTransaction(String, String),
+    /// A package names a user or a group that the machine does not have.
+    #[error("{0}")]
+    NoSuchOwner(String),
+    /// What is in a tree where a package's file is to go cannot be replaced.
+    #[error("{0}")]
+    InTheWay(String),
     /// A database could not be read or written.
     #[error("database: {0}")]
     Database(String),
@@ -248,6 +267,11 @@ impl Code for Error {
             Error::AccessDenied(_) => "access-denied",
             Error::InvalidRepository(_) => "invalid-repository",
             Error::InvalidTransactionId(..) => "invalid-transaction-id",
+            Error::NoSuchOwner(_) => "no-such-owner",
+            Error::InTheWay(_) => "in-the-way",
+            Error::UnfinishedTransaction(_) => "unfinished-transaction",
+            Error::NoSuchTransaction(_) => "no-such-transaction",
+            Error::InvalidTransaction(..) => "invalid-transaction",
             Error::InvalidKey(_) => "invalid-key",
             Error::KeyExists(_) => "key-exists",
             Error::NoSuchKey(_) => "no-such-key",

@@ -754,9 +754,9 @@ Work in opki and opki-go, not in orbital (change 4).
   cannot change afterwards. Refusing was weighed, and so was setting the owner of each file
   that is written, which every place that writes one would have to remember. `ops` becomes
   the user and group of the tree's root before it opens the tree, and the library, which
-  only lets a tree's owner change it, has the function for that and does not call it. **Built since:** what is installed, in `state.db`, and the paths that two packages cannot
-  both have. **Still to build:** the rest of `state.db` (transactions, the trust list),
-  installing and removing files, transactions, the cache, and refreshing across the trust list.
+  only lets a tree's owner change it, has the function for that and does not call it. **Built since:** what is installed, in `state.db`, the paths that two packages
+  cannot both have, and the record of transactions. Putting a package's files in a tree and taking
+  them out. **Still to build:** the trust list in `state.db`, retrying and reversing a transaction, the cache, and refreshing across the trust list.
 - **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
   needed before this layer is planned.
 - **Finishes, and does not** (decided 2026-12-22):
@@ -799,6 +799,20 @@ Work in opki and opki-go, not in orbital (change 4).
   automatically when a repository is added or refreshed. The Go orbital's `trust.db` and its
   manual import commands have no successor.
   - **Provider switching.** Marked as needed in the provider factory.
+- **Installing and removing files, in full** (decided 2026-12-22, built in Rust and in Go). The
+  Go orbital writes over whatever is at a path, takes an owner it cannot find to be root, and
+  does not look at whether setting an owner or a mode worked. Now:
+  - a file or a symlink that no package has is replaced, a directory that is there stays, and a
+    directory with something in it where a file is to go refuses the package before anything is
+    written;
+  - owners are applied only in a tree that root owns, and a user or group the machine does not
+    have is an error. **On a Mac the group `root` is `admin`** for every package: the Go orbital
+    did that only for packages of the platform `all`, and gave the others the group with id 0;
+  - set-user-id, set-group-id and sticky bits are applied where owners are, and nowhere else,
+    as `tar` does;
+  - a directory is removed only when it is empty and no other installed package has it;
+  - a newer version's files are written before what only the older one had is deleted;
+  - a failure to set an owner or a mode stops the operation.
 - **Installing files** (decided 2026-12-22). The Go orbital writes a file in place, checks it
   afterwards, and sets the owner of a symlink through it. Now a file is written beside where it
   goes and renamed into place, so that a program that is running is never half written over,
