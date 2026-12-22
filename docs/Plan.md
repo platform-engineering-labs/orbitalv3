@@ -754,8 +754,9 @@ Work in opki and opki-go, not in orbital (change 4).
   cannot change afterwards. Refusing was weighed, and so was setting the owner of each file
   that is written, which every place that writes one would have to remember. `ops` becomes
   the user and group of the tree's root before it opens the tree, and the library, which
-  only lets a tree's owner change it, has the function for that and does not call it. **Still to build:** `state.db`, installing and removing
-  files, transactions, the cache, and refreshing across the trust list.
+  only lets a tree's owner change it, has the function for that and does not call it. **Built since:** what is installed, in `state.db`, and the paths that two packages cannot
+  both have. **Still to build:** the rest of `state.db` (transactions, the trust list),
+  installing and removing files, transactions, the cache, and refreshing across the trust list.
 - **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
   needed before this layer is planned.
 - **Finishes, and does not** (decided 2026-12-22):

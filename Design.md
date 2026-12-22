@@ -1112,6 +1112,36 @@ it.
   deleted could be locked by one change while the next made and locked another of its name. The
   configuration is read once the lock is held.
 
+### What is installed
+
+A tree's database, `.ops/state.db`, is a SQLite database with application id 1330795348 and
+version 1, made with the statements of `sql/state.sql`. It is made the first time the tree is
+opened to be changed, for everybody to read, and what reads it opens it read-only. It keeps a
+journal beside it while it is being changed, and no log that a reader would write to.
+
+- **A package is installed once,** whatever its version: the row of a package is found by its
+  publisher and name. The row has the package's whole manifest as it is written, and its header
+  apart, so that what the solver takes is read without the manifests. It also has whether the
+  package was asked for, as opposed to brought in by something that needs it, whether it is
+  frozen, and the id of the transaction that installed it.
+- **Recording a package** that is recorded already replaces the row and its paths, in one
+  write. Asked for or not, and the transaction, are as the new record says. Frozen stays as it
+  was.
+- **Freezing** is of a package that is installed, and so is saying whether it was asked for:
+  either on a package that is not is `not-installed`.
+- **Each path of each package has a row,** with what the package has there: `dir`, `file` or
+  `symlink`. Only the paths a manifest lists are rows.
+- **Two packages cannot both have a path, unless both have a directory there.** A package also
+  has, as directories, the paths above everything it lists, whether or not it lists them. So a
+  file or a symlink of one package, where another has something beneath, is a clash too.
+- **Before anything is installed, the clashes are found** for the packages that are coming and
+  those that are leaving together: between two that are coming, and between one that is coming
+  and one that is installed and stays. A package that is coming takes the place of the installed
+  one of its name, which is not in its way. A clash is written
+  `<path>: <package> has a <kind>, and <package> has a <kind>`, the two in the order of their
+  names, with `has what is beneath it` for a path a package has only as the directory of
+  something it lists. Clashes are in the order of their paths.
+
 ### Signing keys
 
 - **A signing key is the user's, and not a tree's.** It is kept in the user's directory for
