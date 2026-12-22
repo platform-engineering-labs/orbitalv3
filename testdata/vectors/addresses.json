@@ -299,11 +299,13 @@
     }
   },
   {
-    "name": "named-by-a-publisher-of-one-label",
+    "name": "named-by-a-shorthand-with-a-publisher-of-one-label",
     "kind": "named",
     "text": "example/main",
     "expect": {
-      "result": "invalid-repository"
+      "result": "ok",
+      "kind": "shorthand",
+      "repository": "example/main"
     }
   },
   {

@@ -125,10 +125,10 @@ impl FromStr for Address {
     }
 }
 
-/// The publisher of a repository, as its address or its shorthand has it: a
-/// domain with a `.` in it. A domain may be one label, and a publisher's is
-/// not, so that a path that only happens to end in two words, like
-/// `/repos/main`, is not read as a repository's.
+/// The publisher of a repository, as its address has it: a domain with a `.`
+/// in it. A domain may be one label, and the publisher in an address is not,
+/// so that a path that only happens to end in two words, like `/repos/main`,
+/// is not read as a repository's.
 fn publisher_of(text: &str) -> Option<Domain> {
     text.contains('.').then(|| text.parse().ok()).flatten()
 }
@@ -156,8 +156,10 @@ impl FromStr for Named {
             ))
         };
         let (publisher, name) = text.split_once('/').ok_or_else(bad)?;
+        // a shorthand's publisher is any domain: it is looked up, and is not
+        // picked out of a path
         Ok(Named::Shorthand {
-            publisher: publisher_of(publisher).ok_or_else(bad)?,
+            publisher: publisher.parse().map_err(|_| bad())?,
             name: name.parse().map_err(|_| bad())?,
         })
     }

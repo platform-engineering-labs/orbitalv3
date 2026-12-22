@@ -335,11 +335,14 @@ fn cases() -> Vec<Case> {
             "ex_ample/main",
             bad,
         ),
-        err(
-            "named-by-a-publisher-of-one-label",
+        // a shorthand's publisher is any domain, and need have no `.`
+        ok(
+            "named-by-a-shorthand-with-a-publisher-of-one-label",
             "named",
             "example/main",
-            bad,
+            "shorthand",
+            "",
+            "example/main",
         ),
         err("named-by-a-path", "named", "a.example/repos/main", bad),
         err(
