@@ -49,6 +49,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # includes vectors_on_disk: the committed vectors are the ones the cases generate
       - run: cargo test
+      # the model alone, and the archive without Pkl
+      - run: cargo test --no-default-features
+      - run: cargo test --no-default-features --features archive
 
   audit:
     runs-on: ubuntu-latest

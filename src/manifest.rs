@@ -1,5 +1,6 @@
 //! A package described in full: its header and everything it contains.
 
+use crate::TreePath;
 use crate::{
     Action, Error, Header, Result, Signature,
     json::{self, Fields, ObjectWriter, write_array},
@@ -99,6 +100,21 @@ impl Manifest {
     /// The directories, files and symlinks, by path.
     pub fn contents(&self) -> impl Iterator<Item = &Action> {
         self.actions.iter().filter(|action| action.path().is_some())
+    }
+
+    /// The directory, file or symlink at `path`, if the package has one.
+    ///
+    /// Found without going through the others: the contents are kept by path.
+    pub fn at(&self, path: &TreePath) -> Option<&Action> {
+        // the contents come first, and the signatures after them
+        let contents = self
+            .actions
+            .partition_point(|action| action.path().is_some());
+        let contents = &self.actions[..contents];
+        contents
+            .binary_search_by(|action| action.path().cmp(&Some(path)))
+            .ok()
+            .map(|index| &contents[index])
     }
 
     /// The signatures, by key id.

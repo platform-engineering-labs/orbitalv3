@@ -1,10 +1,16 @@
 //! Orbital is a packaging system: signed archives, repositories in buckets,
 //! and publishers whose keys are found through DNS.
 //!
-//! This crate is being built a layer at a time. So far it holds the model:
-//! what a package is called, its version and platform, what it requires and
-//! contains, and the signatures over it. Nothing in the model reads a file or
-//! a clock.
+//! This crate is being built a layer at a time. So far it holds:
+//!
+//! - **The model:** what a package is called, its version and platform, what
+//!   it requires and contains, and the signatures over it. Nothing in the
+//!   model reads a file or a clock.
+//! - **Archives** ([`archive`], [`build`]): the `.opkg` file a package is, and
+//!   reading, checking, extracting, building and signing one. Behind the
+//!   `archive` feature.
+//! - **Opkgfiles** ([`opkgfile`]): what a package is, written in Pkl by its
+//!   author and evaluated in process. Behind the `pkl` feature.
 //!
 //! The rules are in `Design.md`, tightly enough that
 //! [orbital-go](https://github.com/platform-engineering-labs/orbital-go)
@@ -34,11 +40,17 @@
 //! ```
 
 mod action;
+#[cfg(feature = "archive")]
+pub mod archive;
+#[cfg(feature = "archive")]
+pub mod build;
 mod error;
 mod header;
 mod json;
 mod manifest;
 mod name;
+#[cfg(feature = "pkl")]
+pub mod opkgfile;
 mod platform;
 mod requirement;
 mod version;

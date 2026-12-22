@@ -284,9 +284,238 @@ Every failure has a code, shared with the Go implementation.
 | `invalid-action` | an action breaks its rules, or its type is not known |
 | `invalid-manifest` | the actions together break the manifest's rules |
 | `invalid-json` | the text is not JSON of the expected shape |
-| `unsupported-version` | a header or manifest is of a format version other than 1 |
+| `unsupported-version` | a header, manifest or archive is of a format version other than 1 |
 | `no-signature` | there is no signature to verify |
 | `no-valid-signature` | no signature verified |
+| `invalid-archive` | a file is not an archive, or breaks the format's rules |
+| `unsupported-compression` | an archive's compression is other than 1 |
+| `contents-mismatch` | the payload does not hold what the manifest says a file is |
+| `no-such-file` | a file was asked for at a path where the package has none |
+| `invalid-source` | what a package is to be built from, or extracted to, cannot be used |
+| `invalid-opkgfile` | an Opkgfile evaluated, and is not the shape of one |
+| `pkl` | an Opkgfile could not be evaluated |
+| `io` | reading or writing failed |
 
 A name's publisher, a digest and an envelope are opki's, and a failure in one of them has opki's
 code: `invalid-domain`, `invalid-digest`, `envelope` and so on.
+
+## Archives
+
+A package is one file, an archive, with the extension `.opkg`. It holds the manifest and the
+contents of the manifest's files. This is format version 1; nothing reads the format the Go
+`orbital` wrote before it.
+
+**An archive's name** is `<name>@<version>-<os>-<arch>.opkg`, as in
+`formae@1.2.3_20261221T093000Z-darwin-arm64.opkg`. The name is for people and for repositories:
+nothing that reads an archive trusts it.
+
+### Layout
+
+An archive is three parts, one after the other, with nothing before, between or after them.
+
+| Part | Is |
+|---|---|
+| preamble | 16 bytes |
+| manifest | the manifest as JSON, compressed |
+| payload | the contents of each file, each compressed on its own |
+
+**The preamble:**
+
+| Bytes | Is |
+|---|---|
+| 0 to 3 | `OPKG`: 0x4F 0x50 0x4B 0x47 |
+| 4 | the format version: 1 |
+| 5 | the compression: 1, Zstandard |
+| 6 and 7 | reserved: zero |
+| 8 to 11 | how many bytes the manifest takes in the archive, as an unsigned 32-bit number, least significant byte first |
+| 12 to 15 | how many bytes the manifest is as JSON, written the same way |
+
+- **The format version is judged first.** An archive of another version is `unsupported-version`,
+  whatever else about it is unknown, so that a client can tell a newer format from a broken file.
+  Then the compression, then the reserved bytes.
+- **The format version of the archive and of the manifest in it are the same number.**
+
+**The manifest** is the bytes after the preamble, as many as the preamble says.
+
+- They are Zstandard data that decompresses to exactly the size the preamble gives, which is at
+  most 64 MiB (67108864 bytes).
+- The result is the manifest in its one form: reading it by the rules above and writing it again
+  gives the same bytes. A manifest with other whitespace, or with its actions in another order, is
+  refused. So a package has one manifest, and a signature over it is over what is in the archive.
+
+**The payload** is everything after the manifest.
+
+- **It holds the files' contents in the order of the manifest,** which is the order of their paths.
+  The first file's `offset` is 0, each next file's is the one before plus its `csize`, and the last
+  ends where the archive ends. So no two files share contents, and there is no byte in an archive
+  that the manifest does not account for.
+- **An empty file takes no bytes:** its `size` and its `csize` are both 0. Every other file has a
+  `csize` above 0.
+- **A file's contents** are the `csize` bytes at its `offset`: Zstandard data, in one frame or
+  several, that decompresses to exactly `size` bytes whose digest is `digest`. An empty file has
+  the digest of no bytes.
+- **A reader gives the decompressor a window of at most 2^23 bytes** (8 MiB) and refuses data
+  that asks for more, so an archive cannot make its reader hold more than that for a file it
+  reads. A writer stays within it: it compresses at levels 1 to 19, none of which uses a larger
+  window, and takes a higher level that is asked for as 19.
+
+How well an archive is compressed is the writer's business. Two writers, or one at two levels, make
+different archives of the same package, and both are read the same.
+
+- **The same writer gives the same archive** for the same header and contents, however many
+  files it compresses at once.
+- **Another writer, or another version of its compressor, may not.** The compressed bytes differ,
+  and with them each file's `offset` and `csize`, which are in the manifest and so under its
+  signatures. The two archives are then two artifacts, each signed on its own.
+- **Whether two archives hold the same package** is told from their manifests without those two
+  fields: the header, and each path with its owner, group, mode and, for a file, its `size` and
+  `digest`, which is of the contents as they are before they are compressed.
+
+**What the layout is for, and what may change in it:**
+
+- **Any one file is read without reading the others.** That is the point of the format: the
+  manifest says where each file's contents are, and each is compressed on its own, so a reader
+  goes straight to the one it wants.
+- **An archive can also be read from front to back, without going back.** Everything a reader
+  needs to know about what follows comes before it: the lengths in the preamble, then the
+  manifest, then the files in the order the manifest gives them. Nothing comes after the payload,
+  and nothing ever will: no index and no trailer.
+- **What changes, changes in the manifest.** A later format says more, or says it otherwise, in
+  the manifest's own encoding, under a new format version. The three parts, their order and the
+  payload stay as they are.
+
+### Reading
+
+**Opening** an archive reads the preamble and the manifest and checks the layout of the payload
+against the manifest. It reads no file's contents and verifies no signature. Everything under
+Layout is checked then, except that a file's contents are what the manifest says.
+
+**Reading a file** decompresses its contents and checks them against `size` and `digest`. A
+mismatch is `contents-mismatch`: the data is damaged or is not Zstandard, needs too large a window,
+comes to more or fewer bytes than `size`, or has another digest. The check is made as the contents
+are produced, so a caller that writes them somewhere must discard what it wrote when the read
+fails.
+
+**Verifying a package** is verifying its manifest, as under Signatures. That shows who made the
+manifest. Since the manifest holds the digest of every file, checking each file's contents then
+shows the publisher made those too.
+
+### Signing
+
+Signing an archive adds a `Signature` action to its manifest and writes the archive again: a new
+preamble and manifest, followed by the payload unchanged. Offsets count from the start of the
+payload, so they stay as they are.
+
+### Extracting
+
+Extracting writes a package's directories, files and symlinks beneath a directory, to look at
+them. Installing a package into a tree is another thing, described with trees.
+
+- **The destination does not exist yet, or is an empty directory.** Otherwise it is
+  `invalid-source`.
+- **Nothing is written outside it.** A path is relative and has no `..`, nothing in a manifest
+  lies beneath one of its own symlinks, and the destination starts empty.
+- **Every file is checked** against its size and digest as it is written.
+- **Modes are applied without the set-user-id, set-group-id and sticky bits,** and owners and
+  groups are not applied: everything belongs to whoever extracts.
+- **A directory the manifest does not list,** but which a listed path lies in, is made with the
+  mode the system gives a new directory.
+- **A directory's mode is set after its contents are written,** so that one without write
+  permission still receives them.
+- No signature is verified by extracting. That is the caller's step.
+
+## Building
+
+A package is built from a directory, which holds what the package installs, and from what its
+author states about it.
+
+- **Everything under the directory goes in:** directories, regular files and symlinks. A symlink
+  goes in as a symlink and is not followed. Anything else, such as a socket or a device, is
+  `invalid-source`, as is a name that is not UTF-8.
+- **A mode comes from the directory:** the nine permission bits the thing has there. The
+  set-user-id, set-group-id and sticky bits are never taken from the directory. They come only
+  from an action that states them.
+- **An owner and a group come from the build's defaults,** which are `root` and `root` unless the
+  builder is given others. They are never the user who runs the build: that name means nothing
+  where the package is installed.
+- **What the author declares overrides what is found** at the same path. A declared action may
+  leave out its owner, group or mode, and each is then filled in as above.
+  - A declared directory need not be in the directory the package is built from. Its mode is then
+    `0755` unless stated.
+  - A declared symlink need not be there either. Its target is stated.
+  - A declared file must be there, as a regular file: that is where its contents come from.
+  - A path is declared once.
+- **Restricted to what is declared,** a build leaves out everything else under the directory.
+- **The version's build time** is given to the build. Nothing in a package is read from a clock
+  by the code that builds it.
+- **A build is unsigned.** Signing is a separate step, so that the key need not be where the build
+  is.
+
+Building the same directory twice with the same implementation gives the same archive, byte for
+byte. Two implementations give archives that differ in how the contents are compressed.
+
+### Opkgfiles
+
+An author states what a package is in an Opkgfile, a file of that name written in
+[Pkl](https://pkl-lang.org). It amends a schema that Orbital carries and serves under the
+`orbital:` scheme, and it is evaluated in process: building needs no `pkl` to be installed.
+
+```pkl
+amends "orbital:/opkg.pkl"
+
+import "pkl:semver"
+import "orbital:/action.pkl"
+
+name = "formae"
+version = semver.Version(read("env:VERSION"))
+publisher = "platform.engineering"
+summary = "Infrastructure as code"
+
+requirements {
+  new { name = "pkl"; method = "depends" }
+}
+
+actions {
+  new action.File { path = "bin/formae"; mode = 0o755 }
+}
+```
+
+**The schema** is four modules: `orbital:/opkg.pkl`, `orbital:/action.pkl`,
+`orbital:/requirement.pkl` and `orbital:/platform.pkl`. They are in `schema/`.
+
+| Property | Is | Left out |
+|---|---|---|
+| `name` | the name, without the publisher | refused |
+| `version` | a `semver.Version` | refused |
+| `publisher` | the publisher | refused |
+| `originator`, `license` | as in a header | absent |
+| `os`, `arch` | the platform | what the package is built for |
+| `summary`, `description` | as in a header | empty |
+| `requirements` | a listing of requirements | none |
+| `metadata` | a mapping of mappings of strings | none |
+| `actions` | a listing of `Dir`, `File` and `SymLink` actions | none |
+
+- **The version is a semver value,** not text, and has no build time: the build adds it. A version
+  with build metadata (`1.2.3+5`) is `invalid-version`, as everywhere.
+- **A requirement's `name`** is `publisher/name`, or a name alone for a package of the Opkgfile's
+  own publisher. Its `operator` is `ANY` when left out.
+- **An action's `mode`** is a number from 0 to `0o7777`, which is how Pkl writes octal.
+- **What it is evaluated with** is given by the caller: the platform the package is built for,
+  read as `prop:os` and `prop:arch`, and an environment, read as `env:NAME`. A build is given the
+  environment it runs in, which is where its version and metadata are usually found: `Options::new`
+  takes it. A caller that states an environment gives exactly that one.
+- **It may import files beside it, and read them.** It cannot fetch anything: an import names
+  the schema, one of Pkl's own modules or a file, and `read` names a file, `env:` or `prop:`.
+  That is stated to the evaluator, and does not rest on how the evaluator is built.
+
+**Every rule is checked on what the Opkgfile evaluates to,** whatever Pkl has already checked. The
+schema gives defaults and catches a mistake early, and is not what validity rests on.
+
+- An Opkgfile that Pkl cannot evaluate is `pkl`: it is not Pkl, breaks the schema's types, leaves
+  out the name, version or publisher, or reads something that is not there.
+- One that evaluates to something that is not the shape of an Opkgfile is `invalid-opkgfile`.
+- One that evaluates and breaks a rule of the model has that rule's code: `invalid-name`,
+  `invalid-header` and so on.
+
+The two implementations evaluate Pkl with different evaluators, and the vectors in
+`opkgfiles.json` hold them to the same result for each case.

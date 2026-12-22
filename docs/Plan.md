@@ -101,9 +101,10 @@ These are decided.
     bundled SQLite.
   - **In Go:** `modernc.org/sqlite`, which needs no cgo.
 - **Pkl is evaluated in-process, with no `pkl` binary shipped.**
-  - **In Rust:** to be decided. `pklr`, which opki uses, handles the embedded `orbital:/` modules
-    and the `env:` and `prop:` reads, but has no `pkl:semver`, which orbital's Pkl files need.
-    The check and the options are under layer 3.
+  - **In Rust:** `pklr`, which opki uses, from
+    [our fork](https://github.com/platform-engineering-labs/pklr), which has `pkl:semver`, which
+    orbital's Pkl files need (decided 2026-12-21). Orbital pins a commit of the fork's `main`.
+    The check and the fork are under layer 3.
   - **In Go:** orbital-go reads `tree.pkl`. It uses `pkl-go` built against the new libpkl, in
     place of running the `pkl` binary as `pkl-go` does today.
 - **The Go port follows each layer,** not the whole Rust rewrite. This finds format rules that are
@@ -414,15 +415,78 @@ Work in opki and opki-go, not in orbital (change 4).
     module, where `pkl` rejects it. It rejects one in a `Listing<String>`, in a `Mapping<String,
     Uri>`, and in a `Listing<Uri>` inside a class.
 - **Reported upstream** on 2026-12-21 as [jdx/pklr#575](https://github.com/jdx/pklr/issues/575).
-  Waiting to see whether the author takes it up before choosing among the options below.
-- **To decide before this layer: how Rust evaluates Pkl,** given that pklr cannot do semver yet.
-  - **Fix pklr:** separate the lookup of methods and classes, add `pkl:semver`, and send both
-    upstream. Orbital pins a fork until they are released. The size of the change is not known.
-  - **Use libpkl from Rust,** as orbital-go will through `pkl-go`. Both implementations would
-    then evaluate Pkl with the same code. How libpkl is packaged and linked has not been looked
-    at, for either language.
-  - **Keep needing the `pkl` binary,** as the Go orbital does. This is what the plan set out to
-    avoid, since bootstrap runs where no `pkl` is installed.
+- **Decided 2026-12-21: fix pklr in a fork.** On 2026-12-22 the fork became one we keep:
+  upstream does not move on what we need, and what upstream changes is taken into the fork
+  when we want it.
+  - **The fork** is [platform-engineering-labs/pklr](https://github.com/platform-engineering-labs/pklr).
+    Orbital pins a commit of its `main`.
+  - **What it changes.** Methods have a namespace of their own, as in Pkl, so a method may have
+    the name of a property, a class or a type alias. `pkl:semver` is added, which needed that.
+    A call names a method and nothing else. Five bugs are fixed, of which two matter here: a
+    module that amends another is refused for leaving a required property unset, and
+    `pkl:semver` orders prereleases rightly. The fork's `TODO.md` has the rest.
+  - **The measure is `pkl`,** not upstream pklr: the Go side evaluates with `pkl-go`. The fork
+    passes 657 of 659 of Apple's language snippets that compare as JSON, the same as upstream.
+  - **Checked** against `pkl` 0.31.0 on 29 of orbital's Pkl files with their real
+    `semver.Version(…)` values: 26 give the same JSON, and the other three are refused by both.
+  - **Other differences** between the fork and `pkl` are listed in the fork's `TODO.md`. None
+    is known to touch an Opkgfile.
+  - **Not chosen:** libpkl from Rust, whose packaging has not been looked at, and shipping the
+    `pkl` binary, which the plan set out to avoid.
+- **Built in Rust** (2026-12-21), and in Go without Opkgfiles (2026-12-22): the format, reading, checking,
+  extracting, building, Opkgfiles and signing. The rules are in `Design.md` under Archives and
+  Building.
+  - **The format** is new: a 16 byte preamble that starts `OPKG`, the manifest compressed, and
+    each file's contents compressed on its own, in path order with no gaps. The format before it
+    started `opkg79`, and is refused as not an archive.
+  - **Decided while building,** and confirmed on 2026-12-22, with the format above:
+    - A requirement's name in an Opkgfile may leave out the publisher, and then means the
+      Opkgfile's own. The 23 existing Opkgfiles write `name = "pkl"`.
+    - A build's default owner and group are `root` and `root`, never the user who builds. The Go
+      orbital used the building user's name unless told otherwise.
+    - A mode is taken from the directory without the set-user-id, set-group-id and sticky bits.
+    - An Opkgfile may import only the schema, Pkl's own modules and files.
+    - An Opkgfile reads the environment the build runs in, since that is where a build finds its
+      version and metadata. `Options::new` takes the process's environment; a
+      caller may state another, which the test vectors do.
+    - Archives are written at Zstandard level 19 unless another is asked for.
+  - **Files are compressed several at once** (2026-12-22), each on its own and by one thread, so
+    the archive is the same bytes however many: checked for 1 to 1000 at once in both
+    implementations. Measured on 48 files of 1.9 MB at level 19: in Rust 10.4 s and 86 MB one
+    at a time, 3.9 s and 335 MB four at once; in Go 12.0 s and 272 MB, and 4.3 s and 791 MB.
+    So Rust does up to four at once unless told, and Go two.
+  - **In Go, nothing of the Zstandard library runs on its own.** Every compressor and
+    decompressor works on the goroutine that calls it and is closed by whoever made it, and a
+    test counts goroutines and scratch files before and after. The Go orbital before this one
+    had to turn the library's own concurrency off in its reader and close a reader it had left
+    open.
+  - **A reader makes one decompressor** for the files of an archive, not one for each.
+  - **Decided 2026-12-22: a reader's window is 8 MiB,** 2^23 bytes, where it was 128 MiB. That
+    is what both writers use at the level archives are written with, so it costs nothing there,
+    and it bounds what an archive can make an installer hold for each file it reads. Held to
+    that window, the levels above 19 gain nothing: measured on 48 files of 1.9 MB, levels 20
+    and 22 give an archive of the same size as level 19, with 165 MB and 645 MB of memory
+    against 85 MB. So the builders write at levels 1 to 19, and take a higher one for 19.
+  - **Decided 2026-12-22: an archive's bytes are not held to be the same across compressors.**
+    One writer gives the same archive every time. The Rust and the Go writer give different
+    ones for the same package, as would a later version of either compressor, and each is
+    signed on its own. Packages are compared by what their manifests say of the contents,
+    not by their bytes. Not done: a digest of the manifest without `offset` and `csize`, which
+    would make that comparison one value, and recording the compressor in the manifest.
+  - **Decided 2026-12-22: the layout is fixed, and the manifest is where change goes.** The
+    format is for reading any one file without the others, which the offsets in the manifest
+    give. It stays readable from front to back as well, so nothing is ever added after the
+    payload. Whatever changes later changes in the manifest's encoding, under a new format
+    version. A reader that takes an archive as a stream is not built: it waits for layer 5,
+    where fetching shows what it should look like.
+  - **The Go port** (2026-12-22) is the package `archive` of orbital-go. It passes the 61 format
+    vectors, and archives built by either implementation are read by the other, with the same
+    manifest and the same files. It compresses with `klauspost/compress`, which is Go alone, so
+    the two write different bytes for the same contents: the format does not say how well to
+    compress. Its decoder is limited to a window of 2^27 bytes, as the Rust one is.
+  - **Opkgfiles are not in Go yet.** `pkl-go` has the limits an Opkgfile needs: allowed modules
+    and resources, its own module readers, an environment and properties that are given. How it
+    evaluates is the open question below, under "How orbital-go evaluates Pkl".
 - **Whichever evaluates the files, for the Opkgfile schema:**
   - **Every rule is checked in Rust.** The Pkl schema gives defaults and early errors, and is
     not what validity rests on.
@@ -584,10 +648,20 @@ Work in opki and opki-go, not in orbital (change 4).
 
 ## Still to decide
 
-- **How orbital-go links libpkl.** libpkl is a native library, so using it from Go most likely
-  means cgo, which the choice of `modernc.org/sqlite` otherwise avoids. Unchecked. If so, the Pkl
-  reading goes in a subpackage, so that a program which passes its configuration as values builds
-  without cgo. To settle in layer 6, where `tree.pkl` is first read.
+- **How orbital-go evaluates Pkl.** Checked on 2026-12-22 against `pkl-go` 0.15.0 and Pkl's
+  documentation:
+  - `pkl-go` binds libpkl when it is built with the tag `libpkl` (or `libpkl_static`). That needs
+    cgo, which the choice of `modernc.org/sqlite` otherwise avoids, and finds the library with
+    `pkg-config`. Without the tag it runs the `pkl` binary, as before.
+  - libpkl is not published. It is built from Pkl's source with Gradle and Java 21, cannot be
+    cross-compiled, and is about 100 MB. Nobody here has built it.
+  - So "no `pkl` binary" costs little in Rust and much in Go: whoever builds orbital-go that way
+    needs cgo and a libpkl we build and host for each platform.
+  - **Proposed, not decided:** Pkl goes in a package of its own (`orbital-go/opkgfile`, and the
+    same for `tree.pkl` in layer 6), so that the rest of orbital-go is Go alone with no Pkl in it.
+    It runs `pkl` unless the program is built with the tag. The other choice is to leave
+    Opkgfiles out of Go and have it take a spec that is already evaluated, since building
+    packages is the work of the CLI, which is Rust only.
 - **The open questions in Solver.md,** which belong to layer 4.
 
 ## Risks

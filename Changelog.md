@@ -5,10 +5,28 @@ while the version is 0.x, a minor release may change the API.
 
 ## Unreleased
 
-Orbital is released when every layer is done. So far there is the model, as a Rust library. It is
-the first layer of the rewrite of
-[Orbital](https://github.com/platform-engineering-labs/orbital) and reads nothing written by the Go
+Orbital is released when every layer is done. So far there are the model and the archive, as a Rust
+library. They are the first layers of the rewrite of
+[Orbital](https://github.com/platform-engineering-labs/orbital) and read nothing written by the Go
 version before it. There is no command line yet.
+
+- The `.opkg` archive, format version 1: a preamble, the manifest in its one form, and the contents
+  of each file compressed with Zstandard. An archive has no byte its manifest does not account
+  for, and one of another format version is told apart from a broken file.
+- Reading an archive: opening checks the layout, and every file is checked against its size and
+  digest when it is read. A file is read by its path, without reading the others. A reader bounds
+  the memory an archive can make it use: a decompression window of 8 MiB.
+- Building an archive from a directory. Modes come from the directory, without the set-user-id,
+  set-group-id and sticky bits; owners come from the build's defaults and never from whoever runs
+  it; the build time is given, not read from a clock. The same directory gives the same archive.
+  Files are compressed several at once, at a level from 1 to 19, which changes how long a build
+  takes and nothing about the archive.
+- Opkgfiles, written in Pkl and evaluated in process, with no `pkl` installed. An Opkgfile states
+  the header and may declare actions, which override what is found in the directory. It reads the
+  environment the build runs in, and files, and cannot fetch anything.
+- Signing an archive, which writes it again with the signature added and the payload unchanged.
+- Extracting an archive into an empty directory, to look at it.
+- Features: `archive` and `pkl`, both on by default. Without them the crate is the model alone.
 
 - Package names with their publisher, `platform.engineering/formae`, and the references and
   requests a person types, which may leave the publisher out.
