@@ -748,7 +748,13 @@ Work in opki and opki-go, not in orbital (change 4).
   registry of trees, with 18; the user's signing keys, with 8; and a tree's `tree.pkl`, with 25. A registry
   and a key store that each wrote are read and added to by the other, which orbital-go's
   Interop workflow runs. The setting for how many transactions can be reversed is called
-  `reversible`, and is 5 unless a tree says otherwise. **Still to build:** opening a tree, `state.db`, installing and removing
+  `reversible`, and is 5 unless a tree says otherwise. Opening a tree to read or to change,
+  with its lock. **Root on a user's tree becomes the tree's owner** (decided 2026-12-22): the
+  Go orbital lets root change any tree, and what root writes in a user's tree its owner
+  cannot change afterwards. Refusing was weighed, and so was setting the owner of each file
+  that is written, which every place that writes one would have to remember. `ops` becomes
+  the user and group of the tree's root before it opens the tree, and the library, which
+  only lets a tree's owner change it, has the function for that and does not call it. **Still to build:** `state.db`, installing and removing
   files, transactions, the cache, and refreshing across the trust list.
 - **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
   needed before this layer is planned.
@@ -1030,6 +1036,22 @@ for S3 uses what the machine has, or nothing.
 - **Finishes:** `tree init --os` and `--arch`, which are declared and never take effect; a `--json`
   output mode.
 - **Last step:** archive pelx and pel-manager once the migration is complete.
+
+## Pkl in one place
+
+Decided 2026-12-22. Each implementation uses Pkl in one module, `schema`, which has the Pkl
+modules and evaluates a file against them. Reading an Opkgfile and reading a `tree.pkl` both go
+through it, and each says only what its file may read.
+
+- **In Rust** the module is the crate's own, and the evaluator is `pklr`.
+- **In Go** the package is the only one that imports `pkl-go`, and **orbital-go is built with
+  libpkl and no other way:** with the tags `libpkl` and `libpkl_static`, cgo, and libpkl where
+  `pkg-config` finds it. Without the tags the package does not compile, and says why. It no
+  longer runs a `pkl` command where there is no library. Every job of orbital-go's CI has
+  libpkl, from the cache or built, and runs on `linux-x8664`, `linux-arm64` and
+  `darwin-arm64`.
+- So opening a tree is the same in both: `Tree::open` and `tree.Open` read `tree.pkl`
+  themselves.
 
 ## TODO once every layer is done
 

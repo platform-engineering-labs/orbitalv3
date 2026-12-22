@@ -318,9 +318,11 @@ Every failure has a code, shared with the Go implementation.
 | `invalid-key` | a key and a certificate do not go together or the certificate is not a signer's, or a key store is not one, or others can read it |
 | `key-exists` | the key store has a key for a publisher already |
 | `no-such-key` | the key store has no key for a publisher |
+| `privileged` | a tree that root owns is to be changed by a user who is not root |
+| `not-owner` | a tree is to be changed by a user who does not own it |
 | `no-tree` | there is no tree to act on: none is current, and none was named |
 | `no-such-tree` | the registry has no tree of a name, or at a path |
-| `tree-exists` | a tree is registered under a name, or at a path, already |
+| `tree-exists` | a tree is registered under a name, or at a path, already, or there is one where one is to be made |
 | `invalid-tree` | a directory is not a tree, or a registry is not one |
 | `busy` | a repository was changed by others each time a change to it was tried |
 | `database` | a database could not be read or written |
@@ -983,8 +985,8 @@ lists, which harm no reader, and which collecting garbage deletes.
 A tree is a directory that packages are installed in, with a record of what is installed and of
 the transactions that changed it.
 
-This section has the registry of trees, the user's signing keys, a tree's configuration and the
-id of a transaction so far. The rest is to be
+This section has the registry of trees, the user's signing keys, a tree's configuration, how a
+tree is opened and the id of a transaction so far. The rest is to be
 written as it is built.
 
 ### The registry of trees
@@ -1064,6 +1066,51 @@ it.
   Otherwise it is `invalid-tree`. A file that cannot be evaluated is `pkl`.
 - **A configuration is written** as a file that amends the schema and says `os` and `arch`, and
   then `security` and `reversible` where they are not what the schema has.
+
+### A tree's own directory, and opening a tree
+
+- **A tree's own directory is `.ops`,** in its root. In it are:
+
+  | Name | Is |
+  |---|---|
+  | `tree.pkl` | the tree's configuration |
+  | `state.db` | the tree's database |
+  | `.lock` | the file a change to the tree locks |
+  | `cache` | the copies of repositories' metadata, and archives that were fetched |
+
+- **Everybody may read what is in it, and only the tree's owner writes it.** Directories are made
+  with mode `0755` and files with `0644`, whatever the mask of the process that makes them. It
+  holds no secret: the keys are the user's and are not in a tree.
+- **A tree is made** by making its root if it is not there, then `.ops` with `cache` and `.lock`
+  in it, and last `tree.pkl`, whole: that is what makes a directory a tree. A root that has a
+  `.ops` already is `tree-exists`. A root that has other things in it is made a tree as it is.
+- **A tree is opened to read it or to change it,** and every operation is one or the other.
+  - **To read,** nothing is locked, and whoever can read can. Any number read at once, and
+    while a change is made.
+  - **To change,** whoever does it must be the tree's owner, and holds the tree's lock until it
+    is done, so that a tree has one change at a time. A second waits for the first.
+- **A tree is its owner's:** the user who owns its root.
+
+  | The tree is | And is to be changed by | Which is |
+  |---|---|---|
+  | a user's | that user | allowed |
+  | root's | root | allowed |
+  | root's | a user | `privileged` |
+  | a user's | another user | `not-owner` |
+  | a user's | root | `not-owner` |
+
+  `privileged` is the one that running again as root answers, and is said before anything is
+  waited for. A user's tree is not changed by root as root: what root wrote in it, its owner
+  could not change afterwards.
+- **A program that is run as root on a user's tree becomes the tree's owner,** before it opens
+  the tree and for good: the user and the group that own the tree's root. From there on it
+  changes the tree as its owner does, and what it writes is the owner's, as if the owner had run
+  it. It gives up root's other groups too, and cannot be root again. A program does this by
+  asking for it: it is not done for a program that only opens a tree, since it changes who the
+  whole process is.
+- **The lock** is on `.ops/.lock`, which stays when the lock is given up: a file that was
+  deleted could be locked by one change while the next made and locked another of its name. The
+  configuration is read once the lock is held.
 
 ### Signing keys
 

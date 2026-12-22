@@ -58,6 +58,14 @@ jobs:
       - run: cargo test --no-default-features --features repository
       - run: cargo test --no-default-features --features https
       - run: cargo test --no-default-features --features tree
+      # What root does on a user's tree can only be tried as root. The test
+      # program is built as the runner's user, and that one program is run.
+      - name: As root, on a user's tree
+        run: |
+          set -euo pipefail
+          program=$(cargo test --test trees --no-run 2>&1 | sed -n 's/.*(\(target[^)]*\)).*/\1/p' | tail -1)
+          sudo -E "$program" --ignored --exact root_becomes_the_owner_of_a_users_tree | tee root.log
+          grep -q "1 passed" root.log
 
   audit:
     runs-on: ubuntu-latest

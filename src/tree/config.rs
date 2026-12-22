@@ -5,15 +5,9 @@
 //! reversed. It is written in Pkl, amends `orbital:/tree.pkl`, which this
 //! crate carries, and is evaluated in process.
 
-use crate::{Error, Platform, Result};
+use crate::{Error, Platform, Result, schema};
 use serde_json::Value;
 use std::path::Path;
-
-/// The scheme the schema is served under.
-const SCHEME: &str = "orbital";
-
-/// The schema of a tree's configuration.
-const SCHEMA: &str = include_str!("../../schema/tree.pkl");
 
 /// How what is installed is verified.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,17 +93,8 @@ impl TreeConfig {
     /// when what it evaluates to is not a tree's configuration, and
     /// [`Error::InvalidPlatform`] for a platform that is not a machine's.
     pub fn load(path: &Path) -> Result<TreeConfig> {
-        let reader = |uri: &str| -> pklr::Result<Option<String>> {
-            Ok((uri == "orbital:/tree.pkl").then(|| SCHEMA.to_string()))
-        };
-        let evaluated = pklr::EvaluatorBuilder::new()
-            .module_reader(SCHEME, reader)
-            .allowed_modules(["orbital:", "pkl:", "file:"].map(String::from))
-            // a scheme that nothing has: what is read is nothing
-            .allowed_resources(["nothing:".to_string()])
-            .environment_variables(Vec::<(String, String)>::new())
-            .eval_to_json(path)
-            .map_err(|err| Error::Pkl(err.to_string()))?;
+        // with nothing allowed to be read
+        let evaluated = schema::evaluate(path, schema::Options::default())?;
         let Value::Object(mut fields) = evaluated else {
             return Err(invalid("is not an object"));
         };

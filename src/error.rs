@@ -131,7 +131,7 @@ pub enum Error {
     #[error("there is no tree {0} in the registry")]
     NoSuchTree(String),
     /// A tree is registered under a name, or at a path, already.
-    #[error("{0} is in the registry already")]
+    #[error("{0}")]
     TreeExists(String),
     /// A directory is not a tree, or a registry is not one.
     #[error("invalid tree: {0}")]
@@ -147,6 +147,12 @@ pub enum Error {
     /// The store has no key for a publisher.
     #[error("there is no key for {0}")]
     NoSuchKey(String),
+    /// A tree that root owns is to be changed by a user who is not root.
+    #[error("{0} is root's: changing it needs root")]
+    Privileged(String),
+    /// A tree is to be changed by a user who does not own it.
+    #[error("{0}")]
+    NotOwner(String),
     /// Text is not the id of a transaction.
     #[error("invalid transaction id {0:?}: {1}")]
     InvalidTransactionId(String, &'static str),
@@ -245,6 +251,8 @@ impl Code for Error {
             Error::InvalidKey(_) => "invalid-key",
             Error::KeyExists(_) => "key-exists",
             Error::NoSuchKey(_) => "no-such-key",
+            Error::Privileged(_) => "privileged",
+            Error::NotOwner(_) => "not-owner",
             Error::NoTree(_) => "no-tree",
             Error::NoSuchTree(_) => "no-such-tree",
             Error::TreeExists(_) => "tree-exists",

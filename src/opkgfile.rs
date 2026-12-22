@@ -1,7 +1,8 @@
 //! Opkgfiles: what a package is, written in Pkl.
 //!
 //! An Opkgfile amends `orbital:/opkg.pkl`, which this crate carries and serves
-//! itself, and is evaluated in process: no `pkl` has to be installed. Pkl gives
+//! itself, and is evaluated in process: no `pkl` has to be installed. The
+//! evaluation is the `schema` module's, where every use of Pkl is. Pkl gives
 //! defaults and catches a mistake early. Every rule is checked here again, on
 //! what the evaluation gives.
 
@@ -9,27 +10,13 @@ use crate::{
     BuildTime, Error, Header, Metadata, Mode, PackageName, Platform, Reference, Requirement,
     Result, Version,
     build::{Declared, Spec},
+    schema,
 };
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, path::Path};
 
 /// The name an Opkgfile has.
 pub const FILE_NAME: &str = "Opkgfile";
-
-/// The scheme the schema is served under: an Opkgfile starts with
-/// `amends "orbital:/opkg.pkl"`.
-const SCHEME: &str = "orbital";
-
-/// The schema, by the path each module is served at.
-const SCHEMA: [(&str, &str); 4] = [
-    ("/opkg.pkl", include_str!("../schema/opkg.pkl")),
-    ("/action.pkl", include_str!("../schema/action.pkl")),
-    ("/platform.pkl", include_str!("../schema/platform.pkl")),
-    (
-        "/requirement.pkl",
-        include_str!("../schema/requirement.pkl"),
-    ),
-];
 
 /// What an Opkgfile is evaluated with.
 #[derive(Clone, Debug)]
@@ -72,27 +59,19 @@ impl Options {
 /// what it evaluates to is not the shape of one, and the error of whichever
 /// rule of the model a value breaks.
 pub fn load(path: &Path, options: &Options) -> Result<Spec> {
-    let reader = |uri: &str| -> pklr::Result<Option<String>> {
-        Ok(uri
-            .strip_prefix(SCHEME)
-            .and_then(|rest| rest.strip_prefix(':'))
-            .and_then(|path| SCHEMA.iter().find(|(served, _)| *served == path))
-            .map(|(_, source)| source.to_string()))
-    };
-    let evaluated = pklr::EvaluatorBuilder::new()
-        .module_reader(SCHEME, reader)
-        // the schema, Pkl's own modules, and files: nothing is fetched
-        .allowed_modules(["orbital:", "pkl:", "file:"].map(String::from))
-        // what `read` may name: the environment given, the platform, and
-        // files. Stated here, and not left to how the evaluator is built.
-        .allowed_resources(["env:", "prop:", "file:"].map(String::from))
-        .environment_variables(options.environment.clone())
-        .external_properties([
-            ("os".to_string(), options.platform.os.to_string()),
-            ("arch".to_string(), options.platform.arch.to_string()),
-        ])
-        .eval_to_json(path)
-        .map_err(|err| Error::Pkl(err.to_string()))?;
+    let evaluated = schema::evaluate(
+        path,
+        schema::Options {
+            // what `read` may name: the environment given, the platform, and
+            // files
+            resources: vec!["env:", "prop:", "file:"],
+            environment: options.environment.clone(),
+            properties: vec![
+                ("os".to_string(), options.platform.os.to_string()),
+                ("arch".to_string(), options.platform.arch.to_string()),
+            ],
+        },
+    )?;
     spec(evaluated, options.build_time)
 }
 

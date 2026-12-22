@@ -246,8 +246,8 @@ impl Registry {
             .map_err(db)?;
         if let Some(taken) = taken {
             return Err(Error::TreeExists(match taken == name.as_str() {
-                true => format!("a tree named {name}"),
-                false => format!("{}, as {taken},", path.display()),
+                true => format!("the registry has a tree named {name} already"),
+                false => format!("{} is in the registry already, as {taken}", path.display()),
             }));
         }
         tx.execute(

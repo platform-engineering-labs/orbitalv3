@@ -1,0 +1,262 @@
+//! Opening a tree, to read it or to change it.
+//!
+//! Every operation on a tree is one or the other. One that only reads takes
+//! no lock and needs no more than to be able to read, which everybody can:
+//! what is in a tree's own directory is readable by all. One that changes the
+//! tree has to be run by the tree's owner, and holds the tree's lock until it
+//! is done, so that a tree has one change at a time.
+
+use super::{
+    config::TreeConfig,
+    registry::{DATA_DIR, TREE_FILE, is_tree},
+};
+use crate::{Error, Result, error::io_at};
+use std::{
+    fs::{self, File},
+    path::{Path, PathBuf},
+};
+
+/// The name of a tree's database, in its own directory.
+pub const STATE_FILE: &str = "state.db";
+/// The name of the file a change to a tree locks, in its own directory.
+pub const LOCK_FILE: &str = ".lock";
+/// The name of a tree's cache, in its own directory.
+pub const CACHE_DIR: &str = "cache";
+
+/// What a tree is opened for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// To read it.
+    ReadOnly,
+    /// To change it.
+    Writable,
+}
+
+/// Whether the user `user` may change a tree that the user `owner` owns: a
+/// tree is changed by its owner and by nobody else.
+///
+/// # Errors
+///
+/// - [`Error::Privileged`] for a tree that root owns and a user who is not
+///   root. This is the one that running again as root answers.
+/// - [`Error::NotOwner`] for a tree that another user owns, root too: what
+///   root wrote in it, its owner could not change afterwards. A program
+///   that is run as root answers this with [`become_owner`].
+pub fn may_write(tree: &Path, owner: u32, user: u32) -> Result<()> {
+    match (owner, user) {
+        _ if owner == user => Ok(()),
+        (0, _) => Err(Error::Privileged(tree.display().to_string())),
+        (_, 0) => Err(Error::NotOwner(format!(
+            "{} is the tree of the user {owner}, and is changed by that user and not by root",
+            tree.display()
+        ))),
+        _ => Err(Error::NotOwner(format!(
+            "{} is the tree of the user {owner}, and is not changed by another",
+            tree.display()
+        ))),
+    }
+}
+
+#[cfg(unix)]
+fn owner_of(path: &Path) -> Result<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(fs::metadata(path).map_err(io_at(path))?.uid())
+}
+
+#[cfg(unix)]
+fn user() -> u32 {
+    // SAFETY: geteuid takes nothing, changes nothing and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// Become the owner of the tree at `root`, for good, if this is run as root
+/// and the tree is another user's: the user and the group that own the
+/// tree's root. Returns whether it did.
+///
+/// A tree is changed by its owner. Run as root on a user's tree, a program
+/// does that by being the owner from here on, so that everything it writes
+/// is the owner's as if the owner had run it: there is no file that is left
+/// as root's, and what is fetched is not fetched as root.
+///
+/// This changes who the whole process is, and cannot be undone. It is for a
+/// program to call, before it opens the tree, and is not done for it.
+///
+/// # Errors
+///
+/// [`Error::Io`] if the process could not be made the owner.
+#[cfg(unix)]
+pub fn become_owner(root: &Path) -> Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let about = fs::metadata(root).map_err(io_at(root))?;
+    let (owner, group) = (about.uid(), about.gid());
+    if user() != 0 || owner == 0 {
+        return Ok(false);
+    }
+    let failed = |what: &str| {
+        io_at(root)(std::io::Error::new(
+            std::io::Error::last_os_error().kind(),
+            format!("could not {what}, to become the tree's owner"),
+        ))
+    };
+    // The groups first and the user last: once the user is not root, the
+    // rest could not be done.
+    //
+    // SAFETY: each takes plain numbers, or a pointer to one that is alive
+    // for the call, and says by what it returns whether it failed.
+    unsafe {
+        if libc::setgroups(1, &group) != 0 {
+            return Err(failed("give up root's groups"));
+        }
+        if libc::setgid(group) != 0 {
+            return Err(failed("take the tree's group"));
+        }
+        if libc::setuid(owner) != 0 {
+            return Err(failed("take the tree's user"));
+        }
+    }
+    // it is not root any more, and cannot be again
+    if user() != owner || unsafe { libc::setuid(0) } == 0 {
+        return Err(failed("stop being root"));
+    }
+    Ok(true)
+}
+
+/// Make what a tree has for everybody to read be so, whatever the mask of
+/// the process is.
+#[cfg(unix)]
+fn readable(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(io_at(path))
+}
+
+/// A tree that is open.
+#[derive(Debug)]
+pub struct Tree {
+    root: PathBuf,
+    config: TreeConfig,
+    access: Access,
+    /// The lock, which is held for as long as this is.
+    _lock: Option<File>,
+}
+
+impl Tree {
+    /// Make a tree at `root` with the configuration `config`, and open it to
+    /// change it. The directory is made if it is not there.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TreeExists`] if `root` is a tree already, or has a `.ops`.
+    #[cfg(unix)]
+    pub fn init(root: &Path, config: &TreeConfig) -> Result<Tree> {
+        let data = root.join(DATA_DIR);
+        if data.symlink_metadata().is_ok() {
+            return Err(Error::TreeExists(format!(
+                "there is a tree at {} already",
+                root.display()
+            )));
+        }
+        fs::create_dir_all(root).map_err(io_at(root))?;
+        fs::create_dir(&data).map_err(io_at(&data))?;
+        readable(&data, 0o755)?;
+        let cache = data.join(CACHE_DIR);
+        fs::create_dir(&cache).map_err(io_at(&cache))?;
+        readable(&cache, 0o755)?;
+        let lock = data.join(LOCK_FILE);
+        File::create(&lock).map_err(io_at(&lock))?;
+        readable(&lock, 0o644)?;
+        // the configuration is what makes the directory a tree, and is
+        // written last and whole
+        let staged = tempfile::NamedTempFile::new_in(&data).map_err(io_at(&data))?;
+        fs::write(staged.path(), config.to_pkl()).map_err(io_at(&data))?;
+        readable(staged.path(), 0o644)?;
+        let file = data.join(TREE_FILE);
+        staged
+            .persist(&file)
+            .map_err(|error| io_at(&file)(error.error))?;
+        Tree::open(root, Access::Writable)
+    }
+
+    /// Open the tree at `root`.
+    ///
+    /// To read it, nothing is locked and nothing is asked of who runs this.
+    /// To change it, whoever runs this must be the tree's owner, and the
+    /// tree's lock is taken, and waited for while another change holds it.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidTree`] if there is no tree at `root`, and what
+    ///   reading its configuration gives.
+    /// - [`Error::Privileged`] and [`Error::NotOwner`] to change a tree that
+    ///   is not the user's: see [`may_write`].
+    #[cfg(unix)]
+    pub fn open(root: &Path, access: Access) -> Result<Tree> {
+        if !is_tree(root) {
+            return Err(Error::InvalidTree(format!(
+                "there is no tree at {}",
+                root.display()
+            )));
+        }
+        let data = root.join(DATA_DIR);
+        let lock = match access {
+            Access::ReadOnly => None,
+            Access::Writable => {
+                // said before anything is waited for
+                may_write(root, owner_of(root)?, user())?;
+                let path = data.join(LOCK_FILE);
+                // The file stays when the lock is given up: one that was
+                // deleted could be locked by one change while the next made
+                // and locked another of its name.
+                let file = File::options()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(&path)
+                    .map_err(io_at(&path))?;
+                file.lock().map_err(io_at(&path))?;
+                Some(file)
+            }
+        };
+        // read once the lock is held, so that it is what the change sees
+        let config = TreeConfig::load(&data.join(TREE_FILE))?;
+        Ok(Tree {
+            root: root.to_path_buf(),
+            config,
+            access,
+            _lock: lock,
+        })
+    }
+
+    /// The directory the tree is in.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn config(&self) -> &TreeConfig {
+        &self.config
+    }
+
+    pub fn access(&self) -> Access {
+        self.access
+    }
+
+    /// The tree's own directory, `.ops`.
+    pub fn data_dir(&self) -> PathBuf {
+        self.root.join(DATA_DIR)
+    }
+
+    /// The tree's database.
+    pub fn state_path(&self) -> PathBuf {
+        self.data_dir().join(STATE_FILE)
+    }
+
+    /// The tree's cache.
+    pub fn cache_dir(&self) -> PathBuf {
+        self.data_dir().join(CACHE_DIR)
+    }
+
+    /// Whether root owns the tree, so that changing it needs root.
+    #[cfg(unix)]
+    pub fn is_privileged(&self) -> Result<bool> {
+        Ok(owner_of(&self.root)? == 0)
+    }
+}

@@ -55,6 +55,8 @@ mod platform;
 #[cfg(feature = "repository")]
 pub mod repository;
 mod requirement;
+#[cfg(feature = "pkl")]
+mod schema;
 #[cfg(feature = "solve")]
 pub mod solve;
 #[cfg(feature = "tree")]
