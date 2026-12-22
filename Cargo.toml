@@ -25,7 +25,7 @@ pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.
 # their versions with, and refuses an Opkgfile that leaves a required property
 # out. No HTTP and no packages: an Opkgfile reads its schema from this crate
 # and files beside it.
-pklr = { git = "https://github.com/platform-engineering-labs/pklr", rev = "faedbb03afdf6b9f8c55a1b3c4363ddf37d36892", default-features = false, features = ["native-io"], optional = true }
+pklr = { git = "https://github.com/platform-engineering-labs/pklr", rev = "1b8fd9eed94c2494b1cb074626bdc676d5206020", default-features = false, features = ["native-io"], optional = true }
 serde_json = { version = "1.0.157", optional = true }
 # Where a payload is put while an archive is built, and the file an archive is
 # written to before it takes its name.
