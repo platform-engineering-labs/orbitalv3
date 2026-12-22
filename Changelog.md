@@ -39,7 +39,9 @@ version before it. There is no command line yet.
   Two publishers at once lose nothing of either, with no lock held between them. A reader's
   copy of the metadata is fetched only when it has changed, and has only packages whose headers
   verify against the publisher's keys.
-- Features: `archive`, `pkl`, `repository` and `solve`, all on by default. Without them the crate is the model
+- A repository is read over HTTPS, with a name and password or a token if it asks for one.
+- A repository in an S3 bucket, with the feature `s3`, which is not on by default.
+- Features: `archive`, `https`, `pkl`, `repository` and `solve`, all on by default. Without them the crate is the model
   alone.
 
 - Package names with their publisher, `platform.engineering/formae`, and the references and

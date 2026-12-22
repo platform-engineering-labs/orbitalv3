@@ -611,8 +611,15 @@ Work in opki and opki-go, not in orbital (change 4).
 - **Built in Rust so far** (2026-12-22): the metadata, with 37 cases in `metadata.json`; the
   store, in a directory and in memory; and a repository in a store: initialising, publishing,
   channels, yanking, pruning, `repair`, `gc`, `check`, refreshing and fetching, with tests of two
-  publishers at once. **Still to build:** reading over HTTPS, S3, finding a repository from
-  its shorthand, and all of it in Go.
+  publishers at once. Reading over HTTPS, with `ureq` and rustls. A server
+  is verified against the machine's certificates, and against the list that comes with the
+  program only on a machine that has none (decided 2026-12-22): that is what Go does on a
+  machine that has them, it lets a company's own authority and its proxy work, and a bare
+  container still works. S3 is to use the same. S3, with AWS's client behind the
+  feature `s3`, which takes the crates from 166 to 276. Its tests that reach S3
+  pass against the test bucket, `orbital-repo-test` in us-west-2, and are run by `live.yml`
+  each night with the role the other libraries' workflows use. Checked by hand as well: with
+  no credentials at all, a bucket is read as anybody may read it and is not written. **Still to build:** finding a repository from its shorthand, and all of it in Go.
   - **Only metadata has a version** (decided 2026-12-22). An archive is written once, under a
     name with its version and build time, and `.ops` is empty, so neither is ever fetched
     again or written on a condition. In a directory, the metadata's version is the digest of

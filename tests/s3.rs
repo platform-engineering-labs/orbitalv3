@@ -1,0 +1,333 @@
+//! A repository in an S3 bucket.
+//!
+//! The tests that reach S3 are run with a bucket to use, and credentials
+//! that may read, write, delete and list in it:
+//!
+//!     ORBITAL_S3_TEST=s3://orbital-repo-test cargo test --features s3 --test s3 -- --ignored
+//!
+//! Each uses a path of its own in the bucket, and deletes what it wrote.
+
+#![cfg(feature = "s3")]
+
+use orbital::{
+    Header, Metadata as Extra,
+    archive::Archive,
+    build::Builder,
+    opki::{Algorithm, DomainTrust, PrivateKey, SigningKey, VerifyPolicy, ca},
+    repository::{
+        Got, Metadata, Refresh, Repository, S3Credentials, S3Store, Source, Store, Tag, When,
+    },
+};
+use pelz::Code;
+use std::{path::Path, time::SystemTime};
+use time::{Duration, OffsetDateTime};
+
+#[test]
+fn a_url_names_a_bucket_and_nothing_more() {
+    for url in [
+        "https://bucket/repo",
+        "bucket/repo",
+        "s3://",
+        "s3:///repo",
+        "s3://KEY:SECRET@bucket/repo",
+        "s3://bucket/repo?region=us-west-2",
+        "s3://bucket/repo#stable",
+        "s3://bucket/a b",
+    ] {
+        let error = S3Store::new(url, S3Credentials::Ambient).unwrap_err();
+        assert_eq!(error.code(), "invalid-repository", "{url}");
+    }
+    let keys = S3Credentials::Keys {
+        access_key_id: "AKIDEXAMPLE".to_string(),
+        secret_access_key: "hunter2".to_string(),
+        session_token: None,
+    };
+    let shown = format!("{keys:?}");
+    assert!(
+        !shown.contains("hunter2") && !shown.contains("AKID"),
+        "{shown}"
+    );
+}
+
+/// A store at a path of this test's own in the bucket that was given.
+fn store(test: &str) -> S3Store {
+    let bucket = std::env::var("ORBITAL_S3_TEST").expect("ORBITAL_S3_TEST names a bucket");
+    let at = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let url = format!(
+        "{}/tests/{test}-{at}/a.example/main",
+        bucket.trim_end_matches('/')
+    );
+    S3Store::new(&url, S3Credentials::Ambient).unwrap()
+}
+
+fn empty(store: &S3Store) {
+    for object in store.list("").unwrap() {
+        store.delete(&object.key).unwrap();
+    }
+    assert!(store.list("").unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "reaches S3"]
+fn a_store_in_a_bucket() {
+    let store = store("store");
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str, contents: &[u8]| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, contents).unwrap();
+        path
+    };
+    let read = |key: &str, known: Option<&Tag>| {
+        let mut out = Vec::new();
+        let got = store.get(key, known, &mut out).unwrap();
+        (got, out)
+    };
+
+    assert_eq!(read("a/one", None).0, Got::Missing);
+    assert_eq!(store.size("a/one").unwrap(), None);
+    store.delete("a/one").unwrap();
+
+    store.write("a/one", &file("1", b"first")).unwrap();
+    let mut plain = Vec::new();
+    assert!(store.read("a/one", &mut plain).unwrap());
+    assert_eq!(plain, b"first");
+    assert!(!store.read("a/none", &mut plain).unwrap());
+    assert_eq!(store.size("a/one").unwrap(), Some(5));
+    let (Got::Found(first), contents) = read("a/one", None) else {
+        panic!()
+    };
+    assert_eq!(contents, b"first");
+    assert_eq!(read("a/one", Some(&first)), (Got::Unchanged, Vec::new()));
+
+    // written only if it is absent, or as it was read
+    assert_eq!(
+        store
+            .put("a/one", &file("2", b"second"), &When::Absent)
+            .unwrap(),
+        None
+    );
+    let stale = Tag("\"00000000000000000000000000000000\"".to_string());
+    assert_eq!(
+        store
+            .put("a/one", &file("2", b"second"), &When::Is(stale.clone()))
+            .unwrap(),
+        None
+    );
+    assert_eq!(read("a/one", None).1, b"first");
+    let second = store
+        .put("a/one", &file("2", b"second"), &When::Is(first.clone()))
+        .unwrap()
+        .unwrap();
+    assert_ne!(first, second);
+    assert_eq!(
+        read("a/one", Some(&first)),
+        (Got::Found(second), b"second".to_vec())
+    );
+    assert_eq!(
+        store
+            .put("a/one", &file("3", b"third"), &When::Is(first))
+            .unwrap(),
+        None
+    );
+    assert!(
+        store
+            .put("b/two", &file("3", b"third"), &When::Absent)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        store
+            .put("b/two", &file("3", b"third"), &When::Absent)
+            .unwrap(),
+        None
+    );
+    // on a condition that names a version, an object that is gone is not written
+    assert_eq!(
+        store
+            .put("b/gone", &file("3", b"third"), &When::Is(stale))
+            .unwrap(),
+        None
+    );
+    store.write("a/three", &file("4", b"")).unwrap();
+
+    // an object that is written in parts
+    let big = vec![9u8; (70 << 20) + 17];
+    store.write("a/big", &file("big", &big)).unwrap();
+    assert_eq!(store.size("a/big").unwrap(), Some(big.len() as u64));
+    let mut back = Vec::new();
+    assert!(store.read("a/big", &mut back).unwrap());
+    assert!(back == big);
+
+    let listed: Vec<(String, u64)> = store
+        .list("")
+        .unwrap()
+        .into_iter()
+        .map(|object| (object.key, object.size))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("a/big".to_string(), big.len() as u64),
+            ("a/one".to_string(), 6),
+            ("a/three".to_string(), 0),
+            ("b/two".to_string(), 5)
+        ]
+    );
+    assert_eq!(store.list("b/").unwrap().len(), 1);
+    let written = store.list("b/").unwrap()[0].modified;
+    assert!(written.elapsed().unwrap() < std::time::Duration::from_secs(3600));
+    empty(&store);
+}
+
+/// A signed package, its publisher's trust, and a policy for now.
+fn package(dir: &Path, name: &str) -> (std::path::PathBuf, DomainTrust, VerifyPolicy) {
+    let now = OffsetDateTime::now_utc();
+    let domain: orbital::opki::Domain = "a.example".parse().unwrap();
+    let key = || PrivateKey::generate(Algorithm::Ed25519).unwrap();
+    let (root_key, issuer_key, signer_key) = (key(), key(), key());
+    let at = |name: &str| ca::Params::named(name).not_before(now - Duration::days(3));
+    let root = ca::root(&domain, &root_key, at("root")).unwrap();
+    let issuer = ca::issuer(&root, &root_key, &issuer_key.public_key_der(), at("issuer")).unwrap();
+    let signer = ca::signer(
+        &issuer,
+        &issuer_key,
+        &signer_key.public_key_der(),
+        at("release"),
+    )
+    .unwrap();
+    let trust = DomainTrust {
+        domain: domain.clone(),
+        authority: domain.clone(),
+        roots: std::collections::BTreeSet::from([root.key_id()]),
+        certs: vec![root, issuer, signer],
+        fetched_at: now - Duration::hours(1),
+        expires_at: now + Duration::hours(1),
+    };
+    let header = Header {
+        name: name.parse().unwrap(),
+        version: "1.0.0_20261221T093000Z".parse().unwrap(),
+        publisher: domain,
+        originator: None,
+        license: None,
+        arch: orbital::Arch::Arm64,
+        os: orbital::Os::Linux,
+        summary: String::new(),
+        description: String::new(),
+        requirements: Vec::new(),
+        metadata: Extra::new(),
+    };
+    let (_, archive) = Builder::new(header).write_into(dir).unwrap();
+    let mut signed = Vec::new();
+    Archive::open(std::fs::File::open(&archive).unwrap())
+        .unwrap()
+        .sign(&signer_key, now - Duration::hours(12), &mut signed)
+        .unwrap();
+    std::fs::write(&archive, signed).unwrap();
+    (archive, trust, VerifyPolicy::at(now))
+}
+
+#[test]
+#[ignore = "reaches S3"]
+fn a_repository_in_a_bucket() {
+    let store = store("repository");
+    let dir = tempfile::tempdir().unwrap();
+    let (archive, trust, policy) = package(dir.path(), "app");
+    let repo = Repository::new(
+        &store,
+        "a.example".parse().unwrap(),
+        "main".parse().unwrap(),
+    );
+    let stable = ["stable".parse().unwrap()];
+    let linux = "linux-arm64".parse().unwrap();
+
+    assert!(!repo.exists().unwrap());
+    let error = repo
+        .publish(std::slice::from_ref(&archive), &stable, 0)
+        .unwrap_err();
+    assert_eq!(error.code(), "no-such-repository");
+    repo.init().unwrap();
+    assert!(repo.exists().unwrap());
+
+    let published = repo
+        .publish(std::slice::from_ref(&archive), &stable, 0)
+        .unwrap();
+    assert_eq!(published[0].added.len(), 1);
+    let again = repo
+        .publish(std::slice::from_ref(&archive), &stable, 0)
+        .unwrap();
+    assert_eq!(again[0].had.len(), 1);
+    assert_eq!(repo.check(linux).unwrap(), Default::default());
+
+    let kept = dir.path().join("cache/linux-arm64.db");
+    let refreshed = repo.refresh(linux, &kept, &trust, &policy).unwrap();
+    assert_eq!(refreshed.state, Refresh::Changed);
+    assert!(refreshed.unverified.is_empty());
+    assert_eq!(
+        repo.refresh(linux, &kept, &trust, &policy).unwrap().state,
+        Refresh::Unchanged
+    );
+    let other = dir.path().join("cache/all.db");
+    let absent = repo
+        .refresh("all-all".parse().unwrap(), &other, &trust, &policy)
+        .unwrap();
+    assert_eq!(absent.state, Refresh::Absent);
+
+    let metadata = Metadata::open_read_only(&kept).unwrap();
+    let entries = metadata.entries(&stable).unwrap();
+    let fetched = repo
+        .fetch(&entries[0], &dir.path().join("packages"))
+        .unwrap();
+    assert_eq!(
+        std::fs::read(fetched).unwrap(),
+        std::fs::read(&archive).unwrap()
+    );
+
+    let id = entries[0].header.id().unwrap();
+    assert_eq!(repo.yank(&id, None).unwrap()[0].removed, [id]);
+    assert_eq!(
+        repo.refresh(linux, &kept, &trust, &policy).unwrap().state,
+        Refresh::Changed
+    );
+    assert_eq!(store.list("linux-arm64/").unwrap().len(), 1);
+
+    // initialising a repository that is there empties it
+    repo.init().unwrap();
+    assert_eq!(store.list("").unwrap().len(), 1);
+    empty(&store);
+}
+
+/// Run on a machine with no credentials at all, which a test cannot make of
+/// one that has them:
+///
+///     AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+///     AWS_EC2_METADATA_DISABLED=true ORBITAL_S3_ANONYMOUS=1 \
+///     ORBITAL_S3_TEST=s3://orbital-repo-test cargo test --features s3 --test s3 -- --ignored anybody
+#[test]
+#[ignore = "reaches S3"]
+fn without_credentials_a_bucket_is_read_as_anybody_may_and_not_written() {
+    if std::env::var("ORBITAL_S3_ANONYMOUS").is_err() {
+        return;
+    }
+    let store = store("anybody");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, b"contents").unwrap();
+    // what the bucket does not let anybody read is, to anybody, not there
+    assert_eq!(store.size(".ops").unwrap(), None);
+    let mut out = Vec::new();
+    assert!(!store.read("a/one", &mut out).unwrap());
+    assert_eq!(store.get("a/one", None, &mut out).unwrap(), Got::Missing);
+    // and nothing is written
+    assert_eq!(
+        store.write("a/one", &file).unwrap_err().code(),
+        "access-denied"
+    );
+    assert_eq!(
+        store.put("a/one", &file, &When::Absent).unwrap_err().code(),
+        "access-denied"
+    );
+    assert_eq!(store.delete("a/one").unwrap_err().code(), "access-denied");
+}

@@ -1,0 +1,36 @@
+name: Live
+
+# Tests against a real S3 bucket, orbital-repo-test in us-west-2.
+# Not run for pull requests: they use AWS credentials.
+on:
+  schedule:
+    - cron: "37 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # to assume the AWS role through OIDC
+
+concurrency:
+  group: live
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-west-2
+      - name: A store and a repository in the bucket
+        env:
+          ORBITAL_S3_TEST: s3://orbital-repo-test
+        run: cargo test --features s3 --test s3 -- --ignored

@@ -117,6 +117,13 @@ pub enum Error {
     /// tried.
     #[error("{0} was changed by others each time: try again")]
     Busy(String),
+    /// A store refused what was asked of it: there is no credential, or not
+    /// one that may.
+    #[error("access denied: {0}")]
+    AccessDenied(String),
+    /// Where a repository is said to be is not somewhere one can be.
+    #[error("invalid repository: {0}")]
+    InvalidRepository(String),
     /// A database could not be read or written.
     #[error("database: {0}")]
     Database(String),
@@ -206,6 +213,8 @@ impl Code for Error {
             Error::Conflict(_) => "conflict",
             Error::Yanked(_) => "yanked",
             Error::Busy(_) => "busy",
+            Error::AccessDenied(_) => "access-denied",
+            Error::InvalidRepository(_) => "invalid-repository",
             Error::Database(_) => "database",
             Error::Opki(err) => err.code(),
         }

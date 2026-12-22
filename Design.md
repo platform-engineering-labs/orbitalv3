@@ -312,6 +312,8 @@ Every failure has a code, shared with the Go implementation.
 | `no-such-repository` | there is no repository where one is looked for: no `.ops` file |
 | `yanked` | a package is published under the name and version of one that was yanked |
 | `conflict` | a package is published under the name and version of another that is not the same |
+| `invalid-repository` | where a repository is said to be is not somewhere one can be |
+| `access-denied` | a store refused what was asked of it: there is no credential, or not one that may |
 | `busy` | a repository was changed by others each time a change to it was tried |
 | `database` | a database could not be read or written |
 
@@ -690,8 +692,8 @@ A reason is written in one form:
 A repository is where a publisher keeps packages for others to install. It holds the packages of
 one publisher, and says which of them are in which channel.
 
-This section has the rules for what a repository holds and for how it is changed and read. How
-one is reached over HTTPS and in a bucket is not written yet.
+This section has the rules for what a repository holds and for how it is changed and read, in a
+directory, over HTTPS and in an S3 bucket.
 
 ### Names and layout
 
@@ -817,6 +819,57 @@ listing objects, a store does two things that the rest depends on:
 
 Only metadata has a version. An archive is written once, under a name that has its version and
 build time, and the `.ops` file is empty: neither changes, so both are read and written plainly.
+
+### Over HTTPS
+
+A repository can be read over HTTPS, and not written. This is how what is public is read: it is
+published to a directory or a bucket, and served by whatever serves that.
+
+- **The URL** of a repository is `https://`, a host and a path, which is the repository's root.
+  An object's URL is the root, `/` and its key. A URL with a user, a query or a fragment is
+  `invalid-repository`: a credential is not given in a URL. So is one that is not `https`, but
+  for `http` to `localhost`, `127.0.0.1` and `::1`, where nobody is between to listen.
+- **A server is who the machine's certificates say it is:** the ones the operating system
+  trusts, with what its administrator has added and taken away. `SSL_CERT_FILE` and
+  `SSL_CERT_DIR` say where they are if they are not where they usually are. A machine that has
+  none, such as a bare container, uses the list that comes with the program. That is only for a
+  machine with no list of its own: a server the machine's list does not vouch for is refused.
+- **A reader may say who it is,** with a name and a password or with a token, in the
+  `Authorization` header as `Basic` or `Bearer`. A credential is given to what reads, and is
+  not looked up here. It is not sent on to another host that a server redirects to.
+- **The version of metadata** is the `ETag` the server answers. It is asked for again with
+  `If-None-Match`, and `304` is metadata that has not changed. A server that answers no `ETag`
+  is read each time.
+- **What a server answers:** `200` is the object. `404` and `410` are no object. `403` is no
+  object to a reader that has not said who it is, since that is what serves a bucket answers
+  for a key that is not there, and `access-denied` to one that has. `401` is `access-denied`.
+  Anything else is `io`.
+
+### In an S3 bucket
+
+A repository can be kept in a bucket of AWS's S3, and read and written there.
+
+- **The URL** of a repository is `s3://`, the bucket and a path, which is the repository's root.
+  A URL with a user, a query or a fragment is `invalid-repository`. Nothing about the bucket is
+  configured: its region is asked of S3 each time, and there is no endpoint to set.
+- **Credentials** are what the machine has, or a named profile, or keys, and are given to what
+  uses the bucket. With what the machine has:
+  - A machine with none reads as anybody may, and writing is `access-denied`.
+  - A machine with credentials that cannot be used, such as ones that have run out, is
+    `access-denied`. They are not taken for none.
+- **The version of metadata** is its `ETag`. Metadata is written with `If-None-Match: *` where
+  there was none and `If-Match` where there was, and S3 refuses the write if that does not
+  hold.
+- **What S3 answers:** `404` is no object. `403` is no object to a reader with no credentials,
+  since that is what S3 answers for a key that is not there to one who may not list the bucket,
+  and `access-denied` to one with credentials. So a reader with credentials needs to be allowed
+  to list the bucket as well as to get its objects.
+- **What may be needed:** to read, getting objects and listing the bucket. To publish, also
+  putting and deleting objects.
+- **An archive larger than 64 MiB** is written in parts of 32 MiB. If that fails, what was sent
+  is aborted.
+- **For whatever serves the bucket,** metadata and the `.ops` file are written with
+  `Cache-Control: no-cache`, and an archive with `public, max-age=31536000, immutable`.
 
 ### Changing a repository
 

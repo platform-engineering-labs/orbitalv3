@@ -103,6 +103,8 @@ Two features choose what is compiled. Both are on by default.
 | `archive` | `orbital::archive` and `orbital::build` |
 | `pkl` | `orbital::opkgfile`, and `archive` |
 | `repository` | `orbital::repository`, and `archive` |
+| `https` | reading a repository over HTTPS, and `repository` |
+| `s3` | a repository in an S3 bucket, and `https`. Not on by default: it brings AWS's client |
 | `solve` | `orbital::solve` |
 
 Without either, the crate is the model alone and does no I/O.

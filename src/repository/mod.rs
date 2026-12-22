@@ -9,12 +9,20 @@
 //!
 //! The rules are in `Design.md`, under Repositories.
 
+#[cfg(feature = "https")]
+mod https;
 mod metadata;
 mod repo;
+#[cfg(feature = "s3")]
+mod s3;
 mod store;
 
+#[cfg(feature = "https")]
+pub use https::{HttpAuth, HttpSource};
 pub use metadata::{APPLICATION_ID, Channel, Entry, METADATA_VERSION, Metadata, SCHEMA};
 pub use repo::{
     Changed, Check, MARKER, METADATA_FILE, Published, Refresh, Refreshed, Repository, Unverified,
 };
+#[cfg(feature = "s3")]
+pub use s3::{S3Credentials, S3Store};
 pub use store::{FsStore, Got, MemoryStore, Object, Source, Store, Tag, When};
