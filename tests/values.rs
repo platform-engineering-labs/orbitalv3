@@ -666,24 +666,29 @@ mod platforms {
                 "arch" => Parsed::of(self.text.parse::<Arch>()),
                 "platform" => Parsed::of(self.text.parse::<Platform>()),
                 "runs" => {
-                    let package: Platform = self.text.parse().unwrap();
-                    let host: Platform = self.host.as_ref().unwrap().parse().unwrap();
-                    assert!(host.is_host(), "{}", self.name);
-                    // what a host accepts is exactly what runs on it
-                    assert_eq!(
-                        host.accepts().contains(&package),
-                        package.runs_on(host),
-                        "{}",
-                        self.name
-                    );
-                    Parsed::ok(if package.runs_on(host) { "yes" } else { "no" })
+                    let read = || -> orbital::Result<Parsed> {
+                        let package: Platform = self.text.parse()?;
+                        let host: Platform = self.host.as_ref().unwrap().parse()?;
+                        assert!(host.is_host(), "{}", self.name);
+                        // what a host accepts is exactly what runs on it
+                        assert_eq!(
+                            host.accepts().contains(&package),
+                            package.runs_on(host),
+                            "{}",
+                            self.name
+                        );
+                        Ok(Parsed::ok(if package.runs_on(host) { "yes" } else { "no" }))
+                    };
+                    read().unwrap_or_else(|error| Parsed::err(pelz::Code::code(&error)))
                 }
-                "accepts" => {
-                    let host: Platform = self.text.parse().unwrap();
-                    let accepted: Vec<String> =
-                        host.accepts().iter().map(Platform::to_string).collect();
-                    Parsed::ok(accepted.join(" "))
-                }
+                "accepts" => match self.text.parse::<Platform>() {
+                    Ok(host) => {
+                        let accepted: Vec<String> =
+                            host.accepts().iter().map(Platform::to_string).collect();
+                        Parsed::ok(accepted.join(" "))
+                    }
+                    Err(error) => Parsed::err(pelz::Code::code(&error)),
+                },
                 other => panic!("unknown kind {other}"),
             }
         }
@@ -721,13 +726,14 @@ mod platforms {
         for os in ["linux", "darwin", "all"] {
             for arch in ["x8664", "arm64", "all"] {
                 let platform = format!("{os}-{arch}");
-                case(
-                    "platform",
-                    &platform,
-                    &platform,
-                    None,
-                    Parsed::ok(&platform),
-                );
+                // Six of the nine pairs. There are no packages for Intel
+                // Macs, and nothing is for one architecture and every
+                // operating system.
+                let expect = match platform.as_str() {
+                    "darwin-x8664" | "all-x8664" | "all-arm64" => bad(),
+                    _ => Parsed::ok(&platform),
+                };
+                case("platform", &platform, &platform, None, expect);
             }
         }
         case("platform", "no-arch", "linux", None, bad());
@@ -743,28 +749,44 @@ mod platforms {
         let host = Some("linux-arm64");
         case("runs", "same", "linux-arm64", host, yes());
         case("runs", "any-arch", "linux-all", host, yes());
-        case("runs", "any-os", "all-arm64", host, yes());
         case("runs", "anything", "all-all", host, yes());
         case("runs", "other-arch", "linux-x8664", host, no());
         case("runs", "other-os", "darwin-arm64", host, no());
         case("runs", "other-os-any-arch", "darwin-all", host, no());
-        case("runs", "any-os-other-arch", "all-x8664", host, no());
-        case("runs", "other-both", "darwin-x8664", host, no());
+        case("runs", "any-os-one-arch", "all-arm64", host, bad());
+        case("runs", "any-os-other-arch", "all-x8664", host, bad());
+        case(
+            "runs",
+            "other-both",
+            "darwin-arm64",
+            Some("linux-x8664"),
+            no(),
+        );
+        // a pair that is no platform is neither a package's nor a host's
+        case("runs", "no-such-platform", "darwin-x8664", host, bad());
+        case(
+            "runs",
+            "no-such-host",
+            "darwin-all",
+            Some("darwin-x8664"),
+            bad(),
+        );
 
         case(
             "accepts",
             "linux-arm64",
             "linux-arm64",
             None,
-            Parsed::ok("linux-arm64 linux-all all-arm64 all-all"),
+            Parsed::ok("linux-arm64 linux-all all-all"),
         );
         case(
             "accepts",
-            "darwin-x8664",
-            "darwin-x8664",
+            "darwin-arm64",
+            "darwin-arm64",
             None,
-            Parsed::ok("darwin-x8664 darwin-all all-x8664 all-all"),
+            Parsed::ok("darwin-arm64 darwin-all all-all"),
         );
+        case("accepts", "no-such-host", "darwin-x8664", None, bad());
         out
     }
 

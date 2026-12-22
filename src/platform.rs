@@ -84,6 +84,15 @@ impl fmt::Display for Arch {
 }
 
 /// An operating system and an architecture: `linux-x8664`, `all-all`.
+///
+/// Six pairs are platforms: `linux-x8664`, `linux-arm64`, `linux-all`,
+/// `darwin-arm64`, `darwin-all` and `all-all`.
+///
+/// - `darwin-x8664` is not: Orbital has no packages for Macs with Intel
+///   processors.
+/// - `all-x8664` and `all-arm64` are not: what is built for a processor is
+///   built for an operating system too, so nothing is for one architecture
+///   and every operating system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Platform {
     pub os: Os,
@@ -91,8 +100,21 @@ pub struct Platform {
 }
 
 impl Platform {
-    pub fn new(os: Os, arch: Arch) -> Platform {
-        Platform { os, arch }
+    /// The platform of `os` and `arch`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPlatform`] for a pair that is no platform: `darwin`
+    /// with `x8664`, and `all` with an architecture other than `all`.
+    pub fn new(os: Os, arch: Arch) -> Result<Platform> {
+        let no = |why| Err(Error::InvalidPlatform(format!("{os}-{arch}"), why));
+        if os == Os::Darwin && arch == Arch::X8664 {
+            return no("there are no packages for darwin on x8664");
+        }
+        if os == Os::All && arch != Arch::All {
+            return no("what is for every operating system is for every architecture: all-all");
+        }
+        Ok(Platform { os, arch })
     }
 
     /// The platform this program was built for, or `None` if it is not one
@@ -108,7 +130,7 @@ impl Platform {
             "aarch64" => Arch::Arm64,
             _ => return None,
         };
-        Some(Platform { os, arch })
+        Platform::new(os, arch).ok()
     }
 
     /// Whether this is a machine's platform: neither part is `all`.
@@ -123,13 +145,18 @@ impl Platform {
     }
 
     /// The platforms whose packages run on this host, most specific first:
-    /// `os-arch`, `os-all`, `all-arch`, `all-all`.
-    pub fn accepts(self) -> [Platform; 4] {
+    /// `os-arch`, `os-all`, `all-all`.
+    pub fn accepts(self) -> [Platform; 3] {
         [
             self,
-            Platform::new(self.os, Arch::All),
-            Platform::new(Os::All, self.arch),
-            Platform::new(Os::All, Arch::All),
+            Platform {
+                os: self.os,
+                arch: Arch::All,
+            },
+            Platform {
+                os: Os::All,
+                arch: Arch::All,
+            },
         ]
     }
 }
@@ -144,10 +171,7 @@ impl FromStr for Platform {
                 "must be os-arch, like linux-x8664",
             ));
         };
-        Ok(Platform {
-            os: os.parse()?,
-            arch: arch.parse()?,
-        })
+        Platform::new(os.parse()?, arch.parse()?)
     }
 }
 

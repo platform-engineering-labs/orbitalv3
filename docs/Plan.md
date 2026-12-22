@@ -253,8 +253,13 @@ What was decided while writing the rules, beyond the design changes above:
   The Go orbital always wrote one, with year 1 standing for none. Versions have one total order.
   A requirement version without a build time stands for every build of that release, which is what
   makes `EQ`, `GTE` and `LTE` come out right for equal versions.
-- **Platforms.** All nine pairs are valid, `all-arm64` included. The Go orbital produced it and
-  never fetched or published it.
+- **Platforms.** Six of the nine pairs are valid: `linux-x8664`, `linux-arm64`, `linux-all`,
+  `darwin-arm64`, `darwin-all` and `all-all` (decided 2026-12-22).
+  - `darwin-x8664` is not: there are no packages for Macs with Intel processors, which Pkl has
+    stopped building for as well.
+  - `all-x8664` and `all-arm64` are not: a binary for a processor is for an operating system too.
+    The Go orbital produced `all-arm64` and never fetched or published it.
+  - The builds are for `darwin-arm64`, `linux-arm64` and `linux-x8664`.
 - **File digests are opki digests:** `sha512:` and 128 hex characters, where the Go orbital used
   bare SHA-256 hex. An empty file has the digest of no bytes, not an empty string.
 - **Modes are four octal digits.** The first holds the set-user-id, set-group-id and sticky bits.
@@ -484,9 +489,9 @@ Work in opki and opki-go, not in orbital (change 4).
     manifest and the same files. It compresses with `klauspost/compress`, which is Go alone, so
     the two write different bytes for the same contents: the format does not say how well to
     compress. Its decoder is limited to a window of 2^27 bytes, as the Rust one is.
-  - **Opkgfiles are not in Go yet.** `pkl-go` has the limits an Opkgfile needs: allowed modules
-    and resources, its own module readers, an environment and properties that are given. How it
-    evaluates is the open question below, under "How orbital-go evaluates Pkl".
+  - **Opkgfiles in Go** (2026-12-22) are the package `opkgfile`, on `pkl-go`, with the schema of
+    this repository and the same limits: what may be imported and what may be read. It passes
+    the Opkgfile vectors. How Pkl is linked is below, under "How orbital-go evaluates Pkl".
 - **Whichever evaluates the files, for the Opkgfile schema:**
   - **Every rule is checked in Rust.** The Pkl schema gives defaults and early errors, and is
     not what validity rests on.
@@ -657,11 +662,24 @@ Work in opki and opki-go, not in orbital (change 4).
     cross-compiled, and is about 100 MB. Nobody here has built it.
   - So "no `pkl` binary" costs little in Rust and much in Go: whoever builds orbital-go that way
     needs cgo and a libpkl we build and host for each platform.
-  - **Proposed, not decided:** Pkl goes in a package of its own (`orbital-go/opkgfile`, and the
-    same for `tree.pkl` in layer 6), so that the rest of orbital-go is Go alone with no Pkl in it.
-    It runs `pkl` unless the program is built with the tag. The other choice is to leave
-    Opkgfiles out of Go and have it take a spec that is already evaluated, since building
-    packages is the work of the CLI, which is Rust only.
+  - **Decided 2026-12-22: orbital-go evaluates Pkl with `pkl-go` built against libpkl, linked
+    statically.** A program then has Pkl in itself and needs no `pkl` and no library at run
+    time, at the cost of about 100 MB.
+    - Pkl is in a package of its own, `orbital-go/opkgfile` (and the same for `tree.pkl` in
+      layer 6), so the rest of orbital-go is Go alone. Without the tags `libpkl` and
+      `libpkl_static` the package runs the `pkl` command; `opkgfile.InProcess` says which a
+      program was built with.
+    - **libpkl is built by us,** from Pkl's source, for `darwin-arm64`, `linux-arm64` and
+      `linux-x8664`, which are the three targets Pkl's build has that we support. It took 4
+      minutes on a Mac. orbital-go's CI builds it on a runner of each kind and keeps it in the
+      cache. For a release it has to be kept somewhere that lasts, which is not done.
+    - **Checked on `darwin-arm64`:** the 61 Opkgfile vectors pass with the library linked in,
+      and the test program runs with nothing on its `PATH` and depends on no library but the
+      system's. The two Linux builds are checked by CI and not otherwise.
+    - **The versions go together.** `pkl-go` 0.15.0 is tested against libpkl 0.33.1, which is
+      what is built. Against 0.33.2 it does not compile as it is: the C header changed.
+    - Homebrew has a libpkl for `darwin-arm64`, as a shared library alone, which is no use for
+      a static link.
 - **The open questions in Solver.md,** which belong to layer 4.
 
 ## Risks

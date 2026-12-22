@@ -62,12 +62,18 @@ impl Header {
 
     /// The platform the package is for.
     pub fn platform(&self) -> Platform {
-        Platform::new(self.os, self.arch)
+        Platform {
+            os: self.os,
+            arch: self.arch,
+        }
     }
 
     /// Check every rule a header has to keep.
     pub fn validate(&self) -> Result<()> {
         let bad = |why: String| Err(Error::InvalidHeader(why));
+        // the operating system and the architecture are each one, and the
+        // two together must be a platform
+        Platform::new(self.os, self.arch)?;
         if self.version.build_time.is_none() {
             return bad(format!("the version {} has no build time", self.version));
         }

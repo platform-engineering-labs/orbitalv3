@@ -128,7 +128,7 @@ impl Case {
         let path = dir.path().join(opkgfile::FILE_NAME);
         std::fs::write(&path, &self.source).unwrap();
         let options = Options {
-            platform: Platform::new(self.os.parse().unwrap(), self.arch.parse().unwrap()),
+            platform: Platform::new(self.os.parse().unwrap(), self.arch.parse().unwrap()).unwrap(),
             environment: self.environment.clone(),
             build_time: BuildTime::from_unix_seconds(BUILT).unwrap(),
         };
@@ -517,6 +517,18 @@ metadata {
             opkgfile("").replace("\"formae\"", "\"platform.engineering/formae\""),
             "invalid-name",
         ),
+        // an operating system and an architecture that are no platform
+        (
+            "darwin-on-x8664",
+            opkgfile("os = \"darwin\"\narch = \"x8664\"\n"),
+            "invalid-platform",
+        ),
+        // the build is for arm64, and nothing is for arm64 on every system
+        (
+            "every-os-on-one-arch",
+            opkgfile("os = \"all\"\n"),
+            "invalid-platform",
+        ),
         // an empty module is Pkl, and says nothing of what a package needs
         ("empty", String::new(), "invalid-opkgfile"),
         // which build it is comes from the build time, not from the version
@@ -651,7 +663,7 @@ actions {
         .unwrap();
 
         let options = Options {
-            platform: Platform::new("linux".parse().unwrap(), "x8664".parse().unwrap()),
+            platform: Platform::new("linux".parse().unwrap(), "x8664".parse().unwrap()).unwrap(),
             environment: BTreeMap::new(),
             build_time: BuildTime::from_unix_seconds(BUILT).unwrap(),
         };
@@ -705,7 +717,7 @@ actions {
             ),
         )
         .unwrap();
-        let platform = Platform::new("linux".parse().unwrap(), "x8664".parse().unwrap());
+        let platform = Platform::new("linux".parse().unwrap(), "x8664".parse().unwrap()).unwrap();
         let build_time = BuildTime::from_unix_seconds(BUILT).unwrap();
 
         let spec = opkgfile::load(&path, &Options::new(platform, build_time)).unwrap();

@@ -640,6 +640,17 @@ mod json {
                 header_with(r#""arch":"arm64""#, r#""arch":"aarch64""#),
                 "invalid-platform",
             ),
+            // each is one, and the two together are no platform
+            (
+                "darwin-on-x8664",
+                header_with(r#""arch":"arm64""#, r#""arch":"x8664""#),
+                "invalid-platform",
+            ),
+            (
+                "every-os-on-arm64",
+                header_with(r#""os":"darwin""#, r#""os":"all""#),
+                "invalid-platform",
+            ),
             (
                 "empty-originator",
                 header_with(r#""arch""#, r#""originator":"","arch""#),
@@ -1760,7 +1771,7 @@ mod signatures {
         );
         header_case(
             "header-changed",
-            header_json.replace(r#""arch":"arm64""#, r#""arch":"x8664""#),
+            header_json.replace(r#""arch":"arm64""#, r#""arch":"all""#),
             signatures.clone(),
             pel.trust(),
             "no-valid-signature",

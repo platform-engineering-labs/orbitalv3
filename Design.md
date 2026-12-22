@@ -69,12 +69,18 @@ is written.
 
 - **An operating system** is `linux`, `darwin` or `all`.
 - **An architecture** is `x8664`, `arm64` or `all`.
-- **A platform** is `os-arch`: `linux-x8664`, `darwin-arm64`, `all-all`. All nine pairs are valid.
+- **A platform** is `os-arch`. Six pairs are platforms: `linux-x8664`, `linux-arm64`, `linux-all`,
+  `darwin-arm64`, `darwin-all` and `all-all`.
+  - **`darwin-x8664` is not:** there are no packages for Macs with Intel processors, and no such
+    host.
+  - **`all-x8664` and `all-arm64` are not:** what is built for a processor is built for an
+    operating system too, so nothing is for one architecture and every operating system.
+  - A pair that is no platform is `invalid-platform` wherever it is written, and so is a header
+    whose `os` and `arch` are such a pair.
 - **A host** is a platform with neither part `all`.
 - **A package for platform P runs on host H** when P's operating system is `all` or H's, and P's
   architecture is `all` or H's.
-- **The platforms a host accepts,** most specific first: `os-arch`, `os-all`, `all-arch`,
-  `all-all`.
+- **The platforms a host accepts,** most specific first: `os-arch`, `os-all`, `all-all`.
 
 ### Requirements
 
