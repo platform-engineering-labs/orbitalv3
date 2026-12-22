@@ -298,11 +298,14 @@ fn cases() -> Vec<Case> {
             "https://hub.example/re_pos/main",
             bad,
         ),
-        err(
+        // any valid domain is a publisher, as it is everywhere
+        ok(
             "a-publisher-of-one-label",
             "address",
-            "https://hub.example/repos/main",
-            bad,
+            "file:///srv/repos/localhost/main",
+            "file",
+            "file:///srv/repos/localhost/main",
+            "localhost/main",
         ),
         err(
             "a-name-that-is-not-one",
@@ -335,14 +338,13 @@ fn cases() -> Vec<Case> {
             "ex_ample/main",
             bad,
         ),
-        // a shorthand's publisher is any domain, and need have no `.`
         ok(
             "named-by-a-shorthand-with-a-publisher-of-one-label",
             "named",
-            "example/main",
+            "localhost/main",
             "shorthand",
             "",
-            "example/main",
+            "localhost/main",
         ),
         err("named-by-a-path", "named", "a.example/repos/main", bad),
         err(

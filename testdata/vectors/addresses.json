@@ -240,9 +240,12 @@
   {
     "name": "a-publisher-of-one-label",
     "kind": "address",
-    "text": "https://hub.example/repos/main",
+    "text": "file:///srv/repos/localhost/main",
     "expect": {
-      "result": "invalid-repository"
+      "result": "ok",
+      "kind": "file",
+      "uri": "file:///srv/repos/localhost/main",
+      "repository": "localhost/main"
     }
   },
   {
@@ -301,11 +304,11 @@
   {
     "name": "named-by-a-shorthand-with-a-publisher-of-one-label",
     "kind": "named",
-    "text": "example/main",
+    "text": "localhost/main",
     "expect": {
       "result": "ok",
       "kind": "shorthand",
-      "repository": "example/main"
+      "repository": "localhost/main"
     }
   },
   {

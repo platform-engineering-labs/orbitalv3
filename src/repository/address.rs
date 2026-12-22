@@ -115,7 +115,7 @@ impl FromStr for Address {
         let (name, publisher) = (parts.next(), parts.next());
         let ends = || bad("does not end in a publisher and a repository's name");
         let name: Name = name.unwrap_or_default().parse().map_err(|_| ends())?;
-        let publisher = publisher_of(publisher.unwrap_or_default()).ok_or_else(ends)?;
+        let publisher: Domain = publisher.unwrap_or_default().parse().map_err(|_| ends())?;
         Ok(Address {
             kind,
             uri: uri.to_string(),
@@ -123,14 +123,6 @@ impl FromStr for Address {
             name,
         })
     }
-}
-
-/// The publisher of a repository, as its address has it: a domain with a `.`
-/// in it. A domain may be one label, and the publisher in an address is not,
-/// so that a path that only happens to end in two words, like `/repos/main`,
-/// is not read as a repository's.
-fn publisher_of(text: &str) -> Option<Domain> {
-    text.contains('.').then(|| text.parse().ok()).flatten()
 }
 
 /// How a repository is named when it is added to a tree.
@@ -156,8 +148,6 @@ impl FromStr for Named {
             ))
         };
         let (publisher, name) = text.split_once('/').ok_or_else(bad)?;
-        // a shorthand's publisher is any domain: it is looked up, and is not
-        // picked out of a path
         Ok(Named::Shorthand {
             publisher: publisher.parse().map_err(|_| bad())?,
             name: name.parse().map_err(|_| bad())?,
