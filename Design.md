@@ -305,6 +305,15 @@ Every failure has a code, shared with the Go implementation.
 | `frozen` | a package that is to be removed is frozen |
 | `unsolvable` | what is asked for cannot be had: no set of packages meets it |
 | `too-hard` | the search for a set of packages was stopped at its limit |
+| `invalid-channel` | a channel's name breaks a rule, or no channel is named where one is needed |
+| `invalid-metadata` | a file is not a repository's metadata, or a row of it breaks a rule |
+| `not-of-repository` | a package is another publisher's, or for another platform, than the repository's metadata it is put in |
+| `no-such-package` | a repository's metadata does not have a package that is named |
+| `no-such-repository` | there is no repository where one is looked for: no `.ops` file |
+| `yanked` | a package is published under the name and version of one that was yanked |
+| `conflict` | a package is published under the name and version of another that is not the same |
+| `busy` | a repository was changed by others each time a change to it was tried |
+| `database` | a database could not be read or written |
 
 A name's publisher, a digest and an envelope are opki's, and a failure in one of them has opki's
 code: `invalid-domain`, `invalid-digest`, `envelope` and so on.
@@ -675,3 +684,211 @@ A reason is written in one form:
 | a dependency | `depends ` the id, ` on ` and the requirement's name, operator and version: `depends a.example/app@1.0.0_20261221T093000Z on a.example/lib GTE 2.0.0` |
 | a conflict | `conflicts ` the id, ` with ` and the other id |
 | one version of a name | `one-version ` and the two ids, the older first |
+
+## Repositories
+
+A repository is where a publisher keeps packages for others to install. It holds the packages of
+one publisher, and says which of them are in which channel.
+
+This section has the rules for what a repository holds and for how it is changed and read. How
+one is reached over HTTPS and in a bucket is not written yet.
+
+### Names and layout
+
+- **A repository's name** is `publisher/reponame`. The repository name follows the rules of a
+  package's name.
+- **A repository holds its publisher's packages only.** A package of another publisher is
+  `not-of-repository`.
+- **A repository's root** is where its URI says, and the URI ends in `/<publisher>/<reponame>`.
+  The root holds an empty file, `.ops`, which says that a repository is there. Where there is
+  none, there is no repository: reading or publishing is `no-such-repository`.
+- **Initialising a repository** makes its root and the `.ops` file. If a repository is there
+  already, everything in it is deleted first, for every platform.
+- **A repository is kept by platform.** Under its root there is a directory for each platform it
+  has packages for, named as the platform is written: `linux-arm64`, `all-all`. In it are:
+  - `metadata.db.zst`: the metadata of that platform, compressed with zstd.
+  - the packages of that platform, each as `<name>@<version>-<os>-<arch>.opkg`, with the version
+    in full: `formae@1.2.3_20261221T093000Z-linux-arm64.opkg`.
+- **The platforms are apart** so that publishing for one does not wait on publishing for another.
+  Nothing takes the platform from the machine it runs on: what reads or writes a repository is
+  told the platform.
+
+### Channels
+
+- **A channel** is a name for some of the packages of a repository: `stable`, `dev`. Its name
+  follows the rules of a package's name. Another is `invalid-channel`.
+- **A package is in one or more channels, for its platform.** The same release may be in
+  `stable` for one platform and not yet for another.
+- **A package is in a repository for as long as it is in a channel.** Taken from its last, it is
+  gone from the metadata, and its file is to be deleted.
+- **A repository is used with one or more channels,** and what is seen is every package that is in
+  any of them. Their order means nothing. There is no way to see every package without naming the
+  channels. No channels is `invalid-channel`, when publishing and when reading.
+- **A channel that has no package does not exist.** Asking for one is not an error: it has
+  nothing in it. What reads a repository can say which of the channels it asked for are not
+  there.
+
+### The metadata file
+
+The metadata of one platform is a SQLite database. It is made with the statements in
+`sql/metadata.sql`, and has the application id 1330790989 and the user version 1. Another
+application id is `invalid-metadata`, and another user version is `unsupported-version`.
+
+| Table | Holds |
+|---|---|
+| `repository` | one row: the `publisher` and `name` of the repository, and the `os` and `arch` of this file |
+| `package` | a row for each package: its `name` without the publisher, its `version` in full, its `header` as JSON, the `signatures` over it, and the `size` of its archive in bytes |
+| `channel` | a row for each channel a package is in: the `channel` and the `package`'s row |
+| `yanked` | a row for each package that was yanked: its `name` without the publisher and its `version` in full |
+
+- **`header`** is the header written as JSON, as in a manifest.
+- **`signatures`** is a JSON array of the package's `Signature` actions, in the order of its
+  manifest, each written as in a manifest. There is at least one: a package that is not signed
+  is `no-signature` when it is added.
+- **A name and version are in the file once.**
+
+**The metadata is not signed, and is not trusted.** What reads it checks every row it uses, and
+the file is `invalid-metadata` if a row breaks a rule:
+
+- The `repository` table has one row, with a publisher, a name and a platform that are valid.
+- A header is valid, is of the repository's publisher and of the file's platform, and has the
+  name and version of its row.
+- The signatures are one or more valid `Signature` actions.
+- A size is not negative.
+- A channel's name is valid, and every package is in a channel.
+- A yanked row has a valid name and a version with a build time, and the file does not have that
+  package.
+
+A header that passes is then verified with its signatures, as under Signatures, before anything
+acts on it. A package that is fetched must carry that header: the header of its manifest, as
+JSON, is the same text.
+
+**What is read** is the packages that are in any of the channels asked for, each with the
+channels it is in, in order: by name, as text, and then from the oldest version to the newest.
+Channels are in the order of their names, as text.
+
+**What was yanked** is read too, by id and in the same order, whatever the channels. It is how a
+tree that has a yanked package installed can be told.
+
+### Changing the metadata
+
+Each of these is done to the metadata of one platform, and is done whole or not at all.
+
+- **Adding a package** takes its header, its signatures, the size of its archive and one or more
+  channels.
+  - The header must be valid, of the repository's publisher and of the file's platform:
+    otherwise `not-of-repository`.
+  - If the file does not have the package's name and version, it gets the package, in those
+    channels.
+  - If it has them with the same header, as JSON, the package is put in the channels it is not
+    in yet, and nothing else changes: the signatures and the size stay as they were.
+  - If it has them with another header, that is `conflict`: a build that is published is not
+    replaced by another with its name and version.
+  - If a package of that name and version was yanked, that is `yanked`, whatever the header.
+- **Putting a package in a channel** names a package by its id. One that the file does not have
+  is `no-such-package`. One that is in the channel already stays as it is.
+- **Taking a package from a channel** names a package by its id. One that the file does not have
+  is `no-such-package`, and one that is not in the channel stays as it is. A package taken from
+  its last channel is removed.
+- **Yanking a package** takes it from every channel, which removes it, and records that it was
+  yanked. The record stays: that name and version are not published again. One that the file
+  does not have is `no-such-package`, and so is one that was yanked before. A package that is
+  removed another way, by pruning or by being taken from its last channel, leaves no record.
+- **Pruning** takes a count. In each channel, for each name, the packages are ordered from the
+  newest version to the oldest, and each one after the first `count` is taken from the channel. A
+  package that is then in no channel is removed. A count of 0 keeps everything.
+
+Each of them says which packages it removed, by id and in order, so that their files can be
+deleted.
+
+### Stores
+
+A repository is kept in a store: a directory, or a bucket. A store holds objects under keys,
+which are the paths above, from the repository's root. Besides reading, writing, deleting and
+listing objects, a store does two things that the rest depends on:
+
+- **It says which version of a platform's metadata it has,** so that metadata that has not
+  changed is not fetched again. In a directory the version is the digest of the file's bytes,
+  worked out when it is asked for and stored nowhere.
+- **It writes metadata on a condition:** only if there is none, or only if it is still the
+  version that was read. In a directory this is done while a lock on the platform's directory is
+  held, in a file named `.lock`, which is not an object. Reading takes no lock: an object is put
+  in place whole.
+
+Only metadata has a version. An archive is written once, under a name that has its version and
+build time, and the `.ops` file is empty: neither changes, so both are read and written plainly.
+
+### Changing a repository
+
+No change locks a repository. Each is made to one platform's metadata like this:
+
+1. The metadata is read, with its version. A platform that has none starts with empty metadata.
+2. The change is made to a copy.
+3. Whatever archives the change adds are written.
+4. The copy is written back on the condition that the store's metadata is still the version that
+   was read, or that there is still none.
+5. If it was not, the work is done over from step 1. After 5 tries, the change is `busy`.
+6. Only once the metadata is written are the archives of the packages it removed deleted.
+
+So a repository always reads as it did before a change or as it does after, and two publishers at
+once lose nothing of either. A change that stops part way can leave archives that no metadata
+lists, which harm no reader, and which collecting garbage deletes.
+
+- **Publishing** takes archives, one or more channels and a count to prune to.
+  - There must be a repository: otherwise `no-such-repository`.
+  - The archives are published by platform, in the order of the platforms' names. For a
+    platform, each package is added to the metadata, and then the metadata is pruned.
+  - If a package cannot be added, nothing of that platform changes, and no archive of it is
+    written.
+  - An archive is written unless the store has one under its key of the same size.
+  - A package that is older than what pruning keeps is added and pruned at once, and its archive
+    is not written. It is said to have been removed.
+- **Putting a package in a channel, taking it from one, and yanking it** name a package by id, and
+  are done for the platforms that are named, or else for every platform that has the package. A
+  platform that is named and does not have it is `no-such-package`, and so is a package that no
+  platform has.
+- **Pruning** is done for the platforms that are named, or else for every platform the repository
+  has.
+- **Checking** a platform compares its archives with its metadata, and changes nothing. It says
+  which archives the metadata does not list, and which packages the metadata lists that have no
+  archive, or one of another size.
+- **Repairing** makes the metadata say what there is. For the platforms that are named, or else
+  for every platform the repository has, each package whose archive the store does not have, or
+  has at another size, is taken out of the metadata, and an archive of another size is deleted.
+  It goes one way: an archive that is gone is not looked for, and an archive that no metadata
+  lists is not put in, since nothing says which channels it was in. A package taken out this way
+  was not yanked: it leaves no record, and can be published again.
+- **Collecting garbage** (`gc`) in a platform deletes each archive in its directory that its metadata does not
+  list and that was last written before a given time. The time is to be long enough ago that no
+  publisher is still at work: an archive is written before the metadata that lists it.
+
+### Reading a repository
+
+- **Refreshing** brings the copy of a platform's metadata that a reader keeps up to date, with
+  every header in it verified. It takes the publisher's trust and a policy, as verifying does.
+  - **Nothing is fetched** when the repository's metadata is still the version of the copy, and
+    the trust is the one the copy was verified against. The reader keeps both beside the copy.
+    Which trust it is, is a digest of the trust without the times it was fetched and runs out:
+    the same keys and certificates fetched again are the same trust.
+  - **Trust that is not fresh,** by the policy, is opki's `trust-expired` or `trust-too-old`, and
+    trust of another publisher is `not-of-repository`. Nothing is fetched and the copy stays.
+  - **What is fetched is checked** before it takes the place of the copy: it unpacks to no more
+    than 1 GiB, it is this repository's and this platform's, and every row keeps the rules. If
+    not, it is `invalid-metadata` and the copy stays as it was.
+  - **Each header is then verified** with its signatures, as under Signatures. A package whose
+    header does not verify is left out of the copy, and the refresh says which and why. The rest
+    are kept: one package that cannot be verified does not hide the others.
+  - **A package the copy already had,** with the same header and signatures, verified against
+    the same trust, is not verified again.
+  - **While a package is left out,** every refresh fetches the metadata and tries it again: what
+    did not verify may have been dated ahead of a clock that was wrong.
+  - If the repository has no metadata for the platform, the copy is deleted. If it has no
+    `.ops` either, that is `no-such-repository`.
+
+  So what a reader keeps has only packages whose headers are their publisher's, and nothing that
+  uses the copy has to verify one.
+- **Fetching a package** takes what the metadata lists and gets its archive. The archive must be
+  that package: of the size the metadata says, and with the header it says, as JSON. Another is
+  `invalid-archive`, and is not kept. An archive that the reader has already, and that is that
+  package, is not fetched again. If the repository has no archive under the package's key, that
+  is `no-such-package`.

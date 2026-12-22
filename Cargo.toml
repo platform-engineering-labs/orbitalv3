@@ -7,10 +7,13 @@ description = "A developer-friendly packaging system: signed archives and metada
 repository = "https://github.com/platform-engineering-labs/orbitalv3"
 
 [features]
-default = ["archive", "pkl", "solve"]
+default = ["archive", "pkl", "repository", "solve"]
 # The `.opkg` archive: reading, checking, extracting, building and signing.
 # Without it the crate is the model alone, which does no I/O.
 archive = ["dep:tempfile", "dep:zstd"]
+# Repositories: their metadata, which is a SQLite database, and what is in
+# which channel.
+repository = ["archive", "dep:rusqlite"]
 # Solving: which packages to install and remove, found with osat.
 solve = ["dep:osat"]
 # Opkgfiles, which are written in Pkl and evaluated in process.
@@ -39,6 +42,9 @@ thiserror = "2.0.21"
 time = "0.3.55"
 # The compression of a manifest and of each file in a payload.
 zstd = { version = "0.14.5", optional = true }
+# A repository's metadata is a SQLite database. SQLite itself is built in, so
+# that the Go implementation's files and these are read by the same code.
+rusqlite = { version = "0.44", features = ["bundled"], optional = true }
 
 [dev-dependencies]
 pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.0", features = ["testing"] }

@@ -88,6 +88,38 @@ pub enum Error {
     /// The search for a set of packages was stopped at its limit.
     #[error("the request is too hard to resolve: the search was stopped after {0} decisions")]
     TooHard(u64),
+    /// A channel's name breaks a rule, or no channel is named where one is
+    /// needed.
+    #[error("invalid channel: {0}")]
+    InvalidChannel(String),
+    /// A file is not a repository's metadata, or a row of it breaks a rule.
+    #[error("invalid metadata: {0}")]
+    InvalidMetadata(String),
+    /// A package is another publisher's, or for another platform, than the
+    /// repository's metadata it is put in.
+    #[error("{0}")]
+    NotOfRepository(String),
+    /// A repository's metadata does not have a package that is named.
+    #[error("the repository has no package {0}")]
+    NoSuchPackage(String),
+    /// There is no repository where one is looked for.
+    #[error("there is no repository at {0}")]
+    NoSuchRepository(String),
+    /// A package is published under the name and version of another that is
+    /// not the same.
+    #[error("{0} is published already, and is not this package")]
+    Conflict(String),
+    /// A package is published under the name and version of one that was
+    /// yanked.
+    #[error("{0} was yanked, and is not published again")]
+    Yanked(String),
+    /// A repository was changed by others each time a change to it was
+    /// tried.
+    #[error("{0} was changed by others each time: try again")]
+    Busy(String),
+    /// A database could not be read or written.
+    #[error("database: {0}")]
+    Database(String),
     /// A publisher, digest or envelope is not what opki accepts, or signing failed.
     #[error(transparent)]
     Opki(#[from] opki::Error),
@@ -166,6 +198,15 @@ impl Code for Error {
             Error::Frozen(_) => "frozen",
             Error::Unsolvable { .. } => "unsolvable",
             Error::TooHard(_) => "too-hard",
+            Error::InvalidChannel(_) => "invalid-channel",
+            Error::InvalidMetadata(_) => "invalid-metadata",
+            Error::NotOfRepository(_) => "not-of-repository",
+            Error::NoSuchPackage(_) => "no-such-package",
+            Error::NoSuchRepository(_) => "no-such-repository",
+            Error::Conflict(_) => "conflict",
+            Error::Yanked(_) => "yanked",
+            Error::Busy(_) => "busy",
+            Error::Database(_) => "database",
             Error::Opki(err) => err.code(),
         }
     }

@@ -52,6 +52,8 @@ mod name;
 #[cfg(feature = "pkl")]
 pub mod opkgfile;
 mod platform;
+#[cfg(feature = "repository")]
+pub mod repository;
 mod requirement;
 #[cfg(feature = "solve")]
 pub mod solve;

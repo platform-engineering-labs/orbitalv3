@@ -1,0 +1,450 @@
+//! Where a repository is kept.
+//!
+//! A store holds objects under keys: paths from the repository's root, with
+//! `/` between their parts.
+//!
+//! Most objects are written once and never again: an archive has its
+//! version and build time in its name, and the marker is empty. Those are
+//! read and written plainly. Metadata is the one object that changes, and
+//! for it a store says which version it has, as a [`Tag`], so that metadata
+//! that has not changed is not fetched again, and so that it is written only
+//! if it is as it was read. That is what lets two publishers change a
+//! repository without a lock that both must hold.
+
+use crate::{Error, Result, error::io_at};
+use opki::Digest;
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{self, Read, Seek, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::SystemTime,
+};
+
+/// Which version of an object a store has. Two tags of one object are equal
+/// only if its contents are the same.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tag(pub String);
+
+/// What getting an object gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Got {
+    /// There is no object under the key.
+    Missing,
+    /// The object is the version that is known, and was not read.
+    Unchanged,
+    /// The object was read, and this is its version.
+    Found(Tag),
+}
+
+/// The condition an object that changes is written on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum When {
+    /// Only if there is no object under the key.
+    Absent,
+    /// Only if the object under the key is this version.
+    Is(Tag),
+}
+
+/// An object as a listing has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Object {
+    pub key: String,
+    pub size: u64,
+    /// When it was last written.
+    pub modified: SystemTime,
+}
+
+/// A store that is read.
+pub trait Source {
+    /// Write the object under `key` to `to`. Returns whether there is one.
+    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool>;
+
+    /// Write the object under `key` to `to`, and say which version it is.
+    /// With `known`, an object that is that version is not read. This is for
+    /// an object that changes: metadata.
+    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got>;
+
+    /// The size of the object under `key`, if there is one.
+    fn size(&self, key: &str) -> Result<Option<u64>>;
+}
+
+/// A store that is read and written.
+pub trait Store: Source {
+    /// Write the file at `from` under `key`, whatever is there.
+    fn write(&self, key: &str, from: &Path) -> Result<()>;
+
+    /// Write the file at `from` under `key` if `when` holds. Returns the
+    /// version it now is, or `None` if it was not written. This is for an
+    /// object that changes: metadata.
+    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>>;
+
+    /// Delete the object under `key`. One that is not there is no error.
+    fn delete(&self, key: &str) -> Result<()>;
+
+    /// The objects whose keys start with `prefix`, in the order of their
+    /// keys.
+    fn list(&self, prefix: &str) -> Result<Vec<Object>>;
+}
+
+impl<S: Source + ?Sized> Source for &S {
+    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
+        (**self).read(key, to)
+    }
+
+    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+        (**self).get(key, known, to)
+    }
+
+    fn size(&self, key: &str) -> Result<Option<u64>> {
+        (**self).size(key)
+    }
+}
+
+impl<S: Store + ?Sized> Store for &S {
+    fn write(&self, key: &str, from: &Path) -> Result<()> {
+        (**self).write(key, from)
+    }
+
+    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>> {
+        (**self).put(key, from, when)
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        (**self).delete(key)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<Object>> {
+        (**self).list(prefix)
+    }
+}
+
+/// A key is parts with `/` between them, none of them empty, `.` or `..`.
+fn check_key(key: &str) -> Result<()> {
+    let sound = !key.is_empty()
+        && !key.contains(['\\', '\0'])
+        && key
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..");
+    match sound {
+        true => Ok(()),
+        false => Err(Error::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{key:?} is not a key of a store"),
+        ))),
+    }
+}
+
+/// The name of the file a directory's writers lock. It is never an object.
+const LOCK: &str = ".lock";
+
+/// A repository in a directory.
+///
+/// The version of an object that changes is the digest of its contents, and
+/// it is written while a lock on its directory is held, so that the
+/// condition it is written on holds when it is written. Reading takes no
+/// lock: an object is put in place whole, by renaming it.
+#[derive(Clone, Debug)]
+pub struct FsStore {
+    root: PathBuf,
+}
+
+impl FsStore {
+    /// A store in the directory `root`, which need not be there yet.
+    pub fn new(root: impl Into<PathBuf>) -> FsStore {
+        FsStore { root: root.into() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn path(&self, key: &str) -> Result<PathBuf> {
+        check_key(key)?;
+        Ok(self.root.join(key))
+    }
+
+    /// The version of the file at `path`, if there is one.
+    fn tag(path: &Path) -> Result<Option<Tag>> {
+        match File::open(path) {
+            Ok(file) => Ok(Some(tag_of(file).map_err(io_at(path))?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(io_at(path)(error)),
+        }
+    }
+}
+
+fn tag_of(file: impl Read) -> io::Result<Tag> {
+    let digest = Digest::from_reader(file).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(Tag(digest.to_string()))
+}
+
+impl FsStore {
+    /// Put a copy of the file at `from` at `path`, whole or not at all, and
+    /// return the copy, at its start.
+    fn place(from: &Path, path: &Path, dir: &Path) -> Result<File> {
+        let mut source = File::open(from).map_err(io_at(from))?;
+        let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(io_at(dir))?;
+        io::copy(&mut source, &mut staged).map_err(io_at(path))?;
+        staged.as_file().sync_all().map_err(io_at(path))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(staged.path(), fs::Permissions::from_mode(0o644))
+                .map_err(io_at(path))?;
+        }
+        let mut placed = staged
+            .persist(path)
+            .map_err(|error| io_at(path)(error.error))?;
+        placed.rewind().map_err(io_at(path))?;
+        Ok(placed)
+    }
+}
+
+impl Source for FsStore {
+    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
+        let path = self.path(key)?;
+        match File::open(&path) {
+            Ok(mut file) => {
+                io::copy(&mut file, to).map_err(io_at(&path))?;
+                Ok(true)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(io_at(&path)(error)),
+        }
+    }
+
+    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+        let path = self.path(key)?;
+        let mut file = match File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Got::Missing),
+            Err(error) => return Err(io_at(&path)(error)),
+        };
+        // The file that was opened is read twice, whatever is put under its
+        // name meanwhile.
+        let tag = tag_of(&mut file).map_err(io_at(&path))?;
+        if known == Some(&tag) {
+            return Ok(Got::Unchanged);
+        }
+        file.rewind().map_err(io_at(&path))?;
+        io::copy(&mut file, to).map_err(io_at(&path))?;
+        Ok(Got::Found(tag))
+    }
+
+    fn size(&self, key: &str) -> Result<Option<u64>> {
+        let path = self.path(key)?;
+        match fs::metadata(&path) {
+            Ok(found) if found.is_file() => Ok(Some(found.len())),
+            Ok(_) => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(io_at(&path)(error)),
+        }
+    }
+}
+
+impl Store for FsStore {
+    fn write(&self, key: &str, from: &Path) -> Result<()> {
+        let path = self.path(key)?;
+        let dir = path.parent().unwrap_or(&self.root);
+        fs::create_dir_all(dir).map_err(io_at(dir))?;
+        FsStore::place(from, &path, dir)?;
+        Ok(())
+    }
+
+    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>> {
+        let path = self.path(key)?;
+        let dir = path.parent().unwrap_or(&self.root);
+        fs::create_dir_all(dir).map_err(io_at(dir))?;
+
+        // Held until this returns: the lock is what makes the check and the
+        // write one step.
+        let at = dir.join(LOCK);
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&at)
+            .map_err(io_at(&at))?;
+        lock.lock().map_err(io_at(&at))?;
+        let holds = match when {
+            When::Absent => path.symlink_metadata().is_err(),
+            When::Is(tag) => FsStore::tag(&path)?.as_ref() == Some(tag),
+        };
+        if !holds {
+            return Ok(None);
+        }
+
+        let placed = FsStore::place(from, &path, dir)?;
+        Ok(Some(tag_of(placed).map_err(io_at(&path))?))
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        let path = self.path(key)?;
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(io_at(&path)(error)),
+        }
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<Object>> {
+        fn walk(dir: &Path, key: &str, found: &mut Vec<Object>) -> Result<()> {
+            let entries = match fs::read_dir(dir) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(io_at(dir)(error)),
+            };
+            for entry in entries {
+                let entry = entry.map_err(io_at(dir))?;
+                let path = entry.path();
+                let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                let key = match key.is_empty() {
+                    true => name.clone(),
+                    false => format!("{key}/{name}"),
+                };
+                let kind = entry.file_type().map_err(io_at(&path))?;
+                if kind.is_dir() {
+                    walk(&path, &key, found)?;
+                } else if kind.is_file() && name != LOCK {
+                    let about = entry.metadata().map_err(io_at(&path))?;
+                    found.push(Object {
+                        key,
+                        size: about.len(),
+                        modified: about.modified().map_err(io_at(&path))?,
+                    });
+                }
+            }
+            Ok(())
+        }
+        let mut found = Vec::new();
+        walk(&self.root, "", &mut found)?;
+        found.retain(|object| object.key.starts_with(prefix));
+        found.sort_by(|a, b| a.key.cmp(&b.key));
+        Ok(found)
+    }
+}
+
+/// A repository in memory, for tests and for trying things out. An object's
+/// version is a count of the writes the store has had.
+#[derive(Debug, Default)]
+pub struct MemoryStore {
+    objects: Mutex<Objects>,
+}
+
+#[derive(Debug, Default)]
+struct Objects {
+    writes: u64,
+    held: BTreeMap<String, (Vec<u8>, u64, SystemTime)>,
+}
+
+impl MemoryStore {
+    pub fn new() -> MemoryStore {
+        MemoryStore::default()
+    }
+
+    /// Set when the object under `key` was last written, if there is one.
+    pub fn set_modified(&self, key: &str, modified: SystemTime) {
+        if let Some(object) = self.objects.lock().unwrap().held.get_mut(key) {
+            object.2 = modified;
+        }
+    }
+}
+
+impl Source for MemoryStore {
+    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
+        check_key(key)?;
+        let objects = self.objects.lock().unwrap();
+        match objects.held.get(key) {
+            Some((bytes, _, _)) => {
+                to.write_all(bytes)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+        check_key(key)?;
+        let objects = self.objects.lock().unwrap();
+        let Some((bytes, version, _)) = objects.held.get(key) else {
+            return Ok(Got::Missing);
+        };
+        let tag = Tag(version.to_string());
+        if known == Some(&tag) {
+            return Ok(Got::Unchanged);
+        }
+        to.write_all(bytes)?;
+        Ok(Got::Found(tag))
+    }
+
+    fn size(&self, key: &str) -> Result<Option<u64>> {
+        check_key(key)?;
+        let objects = self.objects.lock().unwrap();
+        Ok(objects
+            .held
+            .get(key)
+            .map(|(bytes, _, _)| bytes.len() as u64))
+    }
+}
+
+impl MemoryStore {
+    fn store(objects: &mut Objects, key: &str, bytes: Vec<u8>) -> Tag {
+        objects.writes += 1;
+        let version = objects.writes;
+        objects
+            .held
+            .insert(key.to_string(), (bytes, version, SystemTime::now()));
+        Tag(version.to_string())
+    }
+}
+
+impl Store for MemoryStore {
+    fn write(&self, key: &str, from: &Path) -> Result<()> {
+        check_key(key)?;
+        let bytes = fs::read(from).map_err(io_at(from))?;
+        MemoryStore::store(&mut self.objects.lock().unwrap(), key, bytes);
+        Ok(())
+    }
+
+    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>> {
+        check_key(key)?;
+        let bytes = fs::read(from).map_err(io_at(from))?;
+        let mut objects = self.objects.lock().unwrap();
+        let held = objects
+            .held
+            .get(key)
+            .map(|(_, version, _)| version.to_string());
+        let holds = match when {
+            When::Absent => held.is_none(),
+            When::Is(tag) => held.as_ref() == Some(&tag.0),
+        };
+        if !holds {
+            return Ok(None);
+        }
+        Ok(Some(MemoryStore::store(&mut objects, key, bytes)))
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        check_key(key)?;
+        self.objects.lock().unwrap().held.remove(key);
+        Ok(())
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<Object>> {
+        let objects = self.objects.lock().unwrap();
+        Ok(objects
+            .held
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(key, (bytes, _, modified))| Object {
+                key: key.clone(),
+                size: bytes.len() as u64,
+                modified: *modified,
+            })
+            .collect())
+    }
+}

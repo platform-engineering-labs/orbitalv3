@@ -33,7 +33,13 @@ version before it. There is no command line yet.
   the second, and the second's when the first's cannot be installed. What is installed stays
   unless it is removed, and a frozen package stays as it is. When there is no solution, the error
   says which of the things asked for and held cannot go together.
-- Features: `archive`, `pkl` and `solve`, all on by default. Without them the crate is the model
+- Repositories, so far in a directory: a publisher's packages by platform, each in one or more
+  channels, with metadata that is a SQLite database and is not trusted. Publishing, putting a
+  package in a channel and taking it from one, yanking, pruning, `repair`, `gc` and `check`.
+  Two publishers at once lose nothing of either, with no lock held between them. A reader's
+  copy of the metadata is fetched only when it has changed, and has only packages whose headers
+  verify against the publisher's keys.
+- Features: `archive`, `pkl`, `repository` and `solve`, all on by default. Without them the crate is the model
   alone.
 
 - Package names with their publisher, `platform.engineering/formae`, and the references and

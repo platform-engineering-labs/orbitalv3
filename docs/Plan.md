@@ -76,8 +76,9 @@ and osat already followed:
 | 4 | Solve: pool and the osat encoding | `orbital` | `orbital-go` |
 | 5 | Repository: metadata, layered channels, discovery, fetch and publish | `orbital` | `orbital-go` |
 | 6 | Tree: state, trust, cache, lock, providers, transactions | `orbital` | `orbital-go` |
-| 7 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` |
-| 8 | CLI, bootstrap, retiring pel-manager, migration from v2 | `ops` binary | none |
+| 7 | Credentials: where a repository's secrets are kept, and the backends they come from | `orbital` | `orbital-go` |
+| 8 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` |
+| 9 | CLI, bootstrap, retiring pel-manager, migration from v2 | `ops` binary | none |
 
 Layers 1 and 4 do no I/O. Layer 2 comes after layer 1 because the bootstrap record describes the
 signature action, which layer 1 defines.
@@ -92,13 +93,10 @@ These are decided.
 - **SQLite replaces storm and bbolt everywhere:** tree state, the tree registry, the trust store and
   repository metadata. One schema file is shared by Rust and Go, and vectors include databases
   written by one side and read by the other.
-  - **In Rust: [Turso](https://github.com/tursodatabase/turso),** the rewrite of SQLite in Rust,
-    provided the files it writes are SQLite files. Its project states file-format compatibility as
-    a goal, but I could not confirm from its documentation how complete that is, and reports on its
-    maturity differ. So a check comes first, before layer 5, which is the first layer to use a
-    database: write files with Turso and read them with SQLite, and the reverse, using the schema
-    and the journal mode orbital will use. If the check fails, the fallback is `rusqlite` with
-    bundled SQLite.
+  - **In Rust: `rusqlite`, with SQLite built in** (decided 2026-12-22, for now).
+    [Turso](https://github.com/tursodatabase/turso), the rewrite of SQLite in Rust, was the
+    first choice and was checked: its files are SQLite's, but a Turso process and a SQLite one
+    on a database at once destroy it, and Go uses SQLite. What was found is under layer 5.
   - **In Go:** `modernc.org/sqlite`, which needs no cgo.
 - **Pkl is evaluated in-process, with no `pkl` binary shipped.**
   - **In Rust:** `pklr`, which opki uses, from
@@ -370,7 +368,7 @@ Work in opki and opki-go, not in orbital (change 4).
 - **Left to orbital:**
   - **Layer 5:** that a repository URI ends in `/<publisher>/<reponame>`, matching the publisher
     looked up and the record's `n`.
-  - **Layer 8:** the `ver`, `os` and `arch` tags, picking the latest build, and `setup.sh`.
+  - **Layer 9:** the `ver`, `os` and `arch` tags, picking the latest build, and `setup.sh`.
 
 ### Layer 3: archive
 
@@ -600,10 +598,128 @@ Work in opki and opki-go, not in orbital (change 4).
     - **Repository servers** (`ops://`): no metadata is generated locally. The server keeps it. The publisher
       uploads packages and the fetcher asks the server's query interface.
 - **Finishes:**
-  - **The `ops://` repository type.** The fetcher and publisher are stubs today.
+  - **The `ops://` repository type is not in this layer** (decided 2026-12-22). The fetcher and
+    publisher are stubs in the Go orbital, which succeed and do nothing. The server they would
+    talk to reads the old archive, does not answer signatures with its headers, and is to be
+    rewritten in Rust once orbital is done: its client is written with it. Until then an
+    `ops://` repository is refused, and says so. This layer keeps the two kinds of repository
+    apart from what uses them: a refresh ends in the same metadata, by platform, whichever
+    kind it came from. The rules for metadata are written so that the server can use them.
   - **Refresh** reports every failure as "no metadata" and returns success.
 - **Vectors:** metadata files written by each side and read by the other; publish, prune and yank
   sequences; what a given list of channels makes visible.
+- **Built in Rust so far** (2026-12-22): the metadata, with 37 cases in `metadata.json`; the
+  store, in a directory and in memory; and a repository in a store: initialising, publishing,
+  channels, yanking, pruning, `repair`, `gc`, `check`, refreshing and fetching, with tests of two
+  publishers at once. **Still to build:** reading over HTTPS, S3, finding a repository from
+  its shorthand, and all of it in Go.
+  - **Only metadata has a version** (decided 2026-12-22). An archive is written once, under a
+    name with its version and build time, and `.ops` is empty, so neither is ever fetched
+    again or written on a condition. In a directory, the metadata's version is the digest of
+    the file, worked out when it is asked for. A reader keeps it beside its copy.
+  - **A refresh verifies** (decided 2026-12-22). It is given the publisher's trust, as this
+    layer is given a credential, and a header that does not verify is left out of the copy
+    and reported, so that nothing above has to verify. What was verified against the same
+    trust is not verified again, and a copy with something left out is tried again each time.
+  - **`repair`** (decided 2026-12-22) takes out of the metadata every package whose archive is
+    gone, or is another size. It goes one way: a lost archive is not looked for, and an
+    unlisted one is not put in.
+  - **`gc` and `check`** (named 2026-12-22). `gc` deletes the archives the metadata does not
+    list, and only those last written before a time it is given, since an archive is written
+    before the metadata that lists it and may be a publisher's that has not finished. `check`
+    says what is not listed and what is listed and missing, and changes nothing.
+- **Layout** (decided 2026-12-22):
+  - `<root>/<os>-<arch>/metadata.db.zst`, and beside it the packages, as
+    `<name>@<version>-<os>-<arch>.opkg`.
+  - **The metadata is per platform, and not one file,** so that publishing for one platform does
+    not wait on publishing for another. It is published compressed.
+  - **A repository holds its publisher's packages only.** The URI ends in
+    `/<publisher>/<reponame>`, a file name has no publisher in it, and publishing another
+    publisher's package is refused.
+  - **A row holds** the header, the signatures over it and the size of the archive. The header
+    is verified at refresh, without the package, and a fetched package must carry that header.
+- **Nothing takes the platform from the machine** (decided 2026-12-22), as in the Go orbital. A
+  tree has a platform of its own, stated in `tree.pkl`, and `fetch` and `opkg build` take
+  `--os` and `--arch`. So every operation on a repository is given a platform, the client's
+  cache is by repository and platform, and metadata can be had for any platform. A platform
+  given by flags is a valid pair, or an error: the Go orbital ignores one flag without the
+  other.
+- **Channels** (decided 2026-12-22):
+  - **There is no "every package".** A trust list entry names at least one channel and so does
+    a publish. The Go orbital shows everything to an entry without a channel, which gives a
+    tree development builds by leaving something out.
+  - A package is in a repository for as long as it is in a channel.
+  - Membership is by platform: a release can be in `stable` for one platform before another.
+  - A package can be added to a channel and removed from one. Removed from its last, it is
+    gone, with its file.
+  - A channel a repository does not have is reported at refresh, and is not an error.
+  - The prune count is one number for a repository: each channel keeps the newest of that many
+    builds of a name. Publishing a build older than those is not refused, as it is in the Go
+    orbital.
+  - A channel's name follows the rules of a package's name.
+- **S3** (decided 2026-12-22):
+  - **The client is AWS's own,** behind a feature, `s3`, since it is large and brings a
+    runtime. It has the whole chain of credentials: the environment, profiles, SSO and roles.
+  - **Nothing about the bucket is configured** (decided 2026-12-22). The URI is
+    `s3://bucket/prefix/<publisher>/<reponame>`, and the region is found from the bucket each
+    time. There is no region and no endpoint to set, so a store that only speaks S3 is not
+    supported: this is for AWS. A URI with a query is refused. The Go orbital starts from
+    `us-west-2`, which is dropped.
+  - **Without a credential,** reading is anonymous and publishing is an error. That is only
+    when the machine has none at all. One that has run out, or cannot be used, is an error,
+    and is not taken for none.
+  - **How it is used:** what is public is published to S3 by those who may, and fetched over
+    HTTPS by everyone. What is private may be published and fetched over S3 alone. So the
+    metadata is stored to be checked again each time and a package to be kept, for what
+    serves a bucket over HTTPS.
+  - **No lock.** The metadata is written only if it is as it was read, or only if there is
+    none. A publisher that loses reads it again and does its work over, a few times at most.
+  - **Publishing:** read the metadata, upload the packages that are not there already, write
+    the metadata, and only then delete the files of what was pruned. What a failure leaves is
+    files the metadata does not list, which harm no reader, and which `gc` deletes.
+  - **Tested** against a bucket of our own, in CI, with the role the other libraries' workflows
+    use, extended to it.
+- **A repository is initialised** (decided 2026-12-22): its path is made, and if there is one
+  there already it is emptied, of every platform. The Go orbital deletes at most 200 objects
+  of an S3 repository when it does this, which is put right.
+  - **What says a repository is there** is an empty file at its root, `.ops`. The publisher and
+    the name are in the URI, so it holds nothing. S3 has no directories, and without the file
+    nothing could tell a repository from a path that was mistyped: publishing where there is
+    no `.ops` is refused. The Go orbital writes an empty object named for the directory.
+  - **A credential is given to this layer** for each thing it does. Where one comes from is
+    layer 7.
+- **Yank and refresh** (decided 2026-12-22):
+  - Yanking takes a package from every channel, which removes it and its file, and leaves a
+    record: the name and version are not published again, and a tree that has the package can
+    be told. A package removed by pruning, or taken from its last channel, leaves none.
+  - A refresh fetches a platform's metadata only if it has changed: by ETag over HTTPS and S3,
+    by size and time on a file system. The Go orbital fetches all of it every time.
+  - It is for the tree's three platforms unless others are asked for.
+  - Which headers have been verified is remembered, so one new package is one signature to
+    check.
+- **Carried over, with what was wrong put right** (decided 2026-12-22):
+  - Packages are uploaded before the metadata that lists them.
+  - A refresh that fails is an error. The Go orbital logs "no metadata" and returns success.
+  - There is no publishing over HTTPS.
+- **Turso, checked 2026-12-22** (0.8.4, with SQLite 3.54): each reads the files the other
+  writes, and a read-only open leaves a file as it was. Against it: it writes WAL only, it
+  fails at once on a database another process has locked where SQLite waits, its use of one
+  database by several processes is marked experimental, as are `VACUUM`, `STRICT` and
+  `WITHOUT ROWID`, and it brings 233 crates and an async API, where `rusqlite` with SQLite
+  built in brings about 23. Not checked: the Go driver against Turso's files. **Decided
+  2026-12-22: `rusqlite`, with SQLite built in, for now,** because of what follows.
+  - **Several processes, checked the same day.** Without `experimental_multiprocess_wal` a
+    second process cannot open a database another has open. With it, Turso processes share one
+    correctly: eight writing at once lost nothing, a reader is not held up by a writer, a
+    writer waits its turn, and a writer killed inside a transaction or between them, five times
+    over, left a sound database.
+  - **Turso and SQLite at once on one database destroy it.** Turso keeps its own file beside
+    the database, `-tshm`, and does not take SQLite's locks. Two of each writing at once gave
+    "invalid page type" and "file is not a database", and a file that fails its integrity
+    check, in three runs of three. Eight SQLite processes doing the same lose nothing. One
+    after the other, each closing first, is sound. So with Turso in Rust and SQLite in Go, a
+    Go program and `ops` must never have a tree's database open together, and nothing in
+    either would stop them.
 
 ### Layer 6: tree
 
@@ -630,7 +746,30 @@ Work in opki and opki-go, not in orbital (change 4).
   - **Provider switching.** Marked as needed in the provider factory.
   - **Installing files:** written in place, checked afterwards, and symlinks are chowned through.
 
-### Layer 7: engine
+### Layer 7: credentials
+
+Added 2026-12-22. zps took a repository's credentials from its URI: `https://user:password@host`
+was basic authentication and `s3://KEY:SECRET@bucket` was a pair of keys, with one URI to fetch
+from and another to publish to. The Go orbital dropped that: it sends nothing over HTTPS, and
+for S3 uses what the machine has, or nothing.
+
+- **Scope:** where the secrets of a repository are kept and how one is found, with more than one
+  backend. Layer 5 is given a credential for each thing it does and never looks one up: this
+  layer is what looks.
+- **Decided 2026-12-22:**
+  - **A secret is not in a URI.** A URI is in `tree.pkl`, in what is logged and in the name of a
+    cache file. A URI with a user in it is refused.
+  - **A trust list entry names a credential and does not hold one:** one to fetch with and one
+    to publish with. Without a name, what the machine has is used.
+  - **The kinds:** for S3, what the machine has (the default), a named AWS profile, or keys; for
+    HTTPS, and later `ops://`, basic or bearer.
+  - **A value that is a secret** is written as redacted, and is in no error and no cache key.
+- **To design:** the backends. The first is a file of the user's, `~/.config/ops/credentials.pkl`,
+  refused unless only its owner can read it, in which a value may be read from the environment,
+  which is how CI gives one. Others, such as the keychain of the operating system, come after.
+  Also to decide: whether `tree.pkl` may hold a credential, and what `ops login` stores.
+
+### Layer 8: engine
 
 - **Scope:** the public embedding API, which replaces `orbital.go`, `options.go` and `mgr`.
 - **Design changes:**
@@ -657,7 +796,7 @@ Work in opki and opki-go, not in orbital (change 4).
     mode. This is configuration and does not go in the database. Its list of repositories is what
     moves out.
 
-### Layer 8: CLI, bootstrap and migration
+### Layer 9: CLI, bootstrap and migration
 
 - **Scope:** the `ops` binary in Rust, packaging it with itself, the release pipeline, and moving
   existing trees and repositories from v2. No Go counterpart.
@@ -735,7 +874,7 @@ Work in opki and opki-go, not in orbital (change 4).
   has to say which pelz-go it follows.
 - **opki is on the critical path twice:** once to adopt pelz and once for the two new records.
 - **Consumers of the Go orbital.** formae and others import it today, and nineteen formae plugins
-  carry it as an indirect dependency. They stay on v2 until layer 7 is done in Go.
+  carry it as an indirect dependency. They stay on v2 until layer 8 is done in Go.
 - **Two SQLite implementations.** Turso in Rust and a SQLite driver in Go must agree on every file.
   Cross-read vectors are the check. Turso is the younger of the two and is not SQLite's own code.
 - **The existing behaviour is untested.** The Go orbital has four unit tests and runs none in CI.

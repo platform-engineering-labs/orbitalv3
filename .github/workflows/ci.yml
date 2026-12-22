@@ -53,6 +53,7 @@ jobs:
       - run: cargo test --no-default-features
       - run: cargo test --no-default-features --features archive
       - run: cargo test --no-default-features --features solve
+      - run: cargo test --no-default-features --features repository
 
   audit:
     runs-on: ubuntu-latest
