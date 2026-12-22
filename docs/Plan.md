@@ -619,7 +619,10 @@ Work in opki and opki-go, not in orbital (change 4).
   feature `s3`, which takes the crates from 166 to 276. Its tests that reach S3
   pass against the test bucket, `orbital-repo-test` in us-west-2, and are run by `live.yml`
   each night with the role the other libraries' workflows use. Checked by hand as well: with
-  no credentials at all, a bucket is read as anybody may read it and is not written. **Still to build:** finding a repository from its shorthand, and all of it in Go.
+  no credentials at all, a bucket is read as anybody may read it and is not written. A repository's address, and finding one from its shorthand with the
+  records opki looks up, with 45 cases in `addresses.json`. The lookup itself is opki's and
+  is not done here: this layer is given the records, as it is given trust and credentials.
+  For the record type, orbital now uses opki v0.2.0. **Still to build:** all of it in Go.
   - **Only metadata has a version** (decided 2026-12-22). An archive is written once, under a
     name with its version and build time, and `.ops` is empty, so neither is ever fetched
     again or written on a condition. In a directory, the metadata's version is the digest of

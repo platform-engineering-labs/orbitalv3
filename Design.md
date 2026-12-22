@@ -715,6 +715,29 @@ directory, over HTTPS and in an S3 bucket.
   Nothing takes the platform from the machine it runs on: what reads or writes a repository is
   told the platform.
 
+### Where a repository is, and how one is named
+
+- **A repository's address** is a URI whose path ends in `/<publisher>/<reponame>`. A `/` at its
+  end is left off. The publisher has a `.` in it, here and in a shorthand: a domain may be one
+  label, and a path that only happens to end in two words, like `/repos/main`, is not a
+  repository's. Its scheme says what the repository is kept in:
+  - `file://`, with no host or `localhost`: a directory.
+  - `https://`: a server, which is read. `http://` is taken for `localhost`, `127.0.0.1` and
+    `::1` alone.
+  - `s3://`: a bucket.
+- **Anything else is `invalid-repository`:** another scheme, no host or bucket, a directory on
+  another machine, a user, a query, a fragment, a space or a control character, or a path that
+  does not end in a publisher and a name. So is `ops://`, a repository server's, which cannot be
+  used yet. A URI that has a user in it is not written back in the error, since the user may be
+  a secret.
+- **A repository is added to a tree by its address or by its shorthand,** `publisher/reponame`.
+  What has `://` in it is read as an address, and anything else as a shorthand.
+- **A shorthand is resolved** by the records the publisher has in DNS, which opki looks up: one
+  for each repository, with a name and a URI. The repository is where the record of its name
+  says. No record of that name is `no-such-repository`. A record whose URI is not an address, or
+  is the address of another publisher's repository or of one with another name, is
+  `invalid-repository`: a publisher's records say where its own repositories are, and no others.
+
 ### Channels
 
 - **A channel** is a name for some of the packages of a repository: `stable`, `dev`. Its name

@@ -1,0 +1,191 @@
+//! Where a repository is, and how one is named.
+//!
+//! A repository is added to a tree in one of two ways: by where it is, a
+//! URI, or by its shorthand, `publisher/reponame`, which the publisher's
+//! records in DNS resolve to a URI. The records are looked up with opki and
+//! given to [`find`]; nothing here reaches the network.
+
+use crate::{Error, Name, Result};
+use opki::{Domain, dns::Repo};
+use std::{fmt, path::PathBuf, str::FromStr};
+
+/// What kind of store a repository is in, which its URI's scheme says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A directory: `file:///srv/repos/a.example/main`.
+    File,
+    /// Read over HTTPS: `https://hub.example/repos/a.example/main`.
+    Https,
+    /// A bucket: `s3://bucket/repos/a.example/main`.
+    S3,
+}
+
+/// Where a repository is: a URI whose path ends in the repository's
+/// publisher and name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Address {
+    kind: Kind,
+    uri: String,
+    publisher: Domain,
+    name: Name,
+}
+
+impl Address {
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    /// The URI, without a `/` at its end. It is the root of the repository:
+    /// what a store of its kind is made with.
+    pub fn uri(&self) -> &str {
+        &self.uri
+    }
+
+    /// The publisher whose repository it is.
+    pub fn publisher(&self) -> &Domain {
+        &self.publisher
+    }
+
+    /// The repository's name, without its publisher.
+    pub fn name(&self) -> &Name {
+        &self.name
+    }
+
+    /// The directory of a repository that is in one.
+    pub fn path(&self) -> Option<PathBuf> {
+        let rest = self.uri.strip_prefix("file://")?;
+        Some(PathBuf::from(
+            rest.strip_prefix("localhost").unwrap_or(rest),
+        ))
+    }
+}
+
+impl fmt::Display for Address {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.uri)
+    }
+}
+
+impl FromStr for Address {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Address> {
+        let (scheme, rest) = text
+            .split_once("://")
+            .ok_or_else(|| Error::InvalidRepository(format!("{text:?} is not a URI")))?;
+        let (authority, path) = match rest.find('/') {
+            Some(at) => rest.split_at(at),
+            None => (rest, ""),
+        };
+        // what is said of a URI is said without the user in it, which may
+        // be a secret
+        let shown = match authority.rsplit_once('@') {
+            Some((_, host)) => format!("{scheme}://{host}{path}"),
+            None => text.to_string(),
+        };
+        let bad = |why: &str| Error::InvalidRepository(format!("{shown:?} {why}"));
+        if authority.contains('@') {
+            return Err(bad("has a user in it: a credential is not given in a URI"));
+        }
+        if rest.contains(['?', '#']) {
+            return Err(bad("has a query or a fragment"));
+        }
+        if text.chars().any(|c| c.is_control() || c == ' ') {
+            return Err(bad("has a space or a control character"));
+        }
+        let host = match authority.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or_default(),
+            None => authority
+                .rsplit_once(':')
+                .map_or(authority, |(host, _)| host),
+        };
+        let kind = match scheme {
+            "file" if matches!(authority, "" | "localhost") => Kind::File,
+            "file" => return Err(bad("names a directory on another machine")),
+            "https" | "s3" if authority.is_empty() => return Err(bad("has no host")),
+            "https" => Kind::Https,
+            "http" if matches!(host, "localhost" | "127.0.0.1" | "::1") => Kind::Https,
+            "http" => return Err(bad("is not https")),
+            "s3" => Kind::S3,
+            "ops" => return Err(bad("is a repository server's, which cannot be used yet")),
+            _ => return Err(bad("is not a file, https or s3 URI")),
+        };
+        let uri = text.trim_end_matches('/');
+        let mut parts = uri[scheme.len() + 3 + authority.len()..].rsplit('/');
+        let (name, publisher) = (parts.next(), parts.next());
+        let ends = || bad("does not end in a publisher and a repository's name");
+        let name: Name = name.unwrap_or_default().parse().map_err(|_| ends())?;
+        let publisher = publisher_of(publisher.unwrap_or_default()).ok_or_else(ends)?;
+        Ok(Address {
+            kind,
+            uri: uri.to_string(),
+            publisher,
+            name,
+        })
+    }
+}
+
+/// The publisher of a repository, as its address or its shorthand has it: a
+/// domain with a `.` in it. A domain may be one label, and a publisher's is
+/// not, so that a path that only happens to end in two words, like
+/// `/repos/main`, is not read as a repository's.
+fn publisher_of(text: &str) -> Option<Domain> {
+    text.contains('.').then(|| text.parse().ok()).flatten()
+}
+
+/// How a repository is named when it is added to a tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Named {
+    /// `publisher/reponame`, which the publisher's records resolve.
+    Shorthand { publisher: Domain, name: Name },
+    /// Where it is.
+    Address(Address),
+}
+
+impl FromStr for Named {
+    type Err = Error;
+
+    /// What has `://` in it is a URI, and anything else a shorthand.
+    fn from_str(text: &str) -> Result<Named> {
+        if text.contains("://") {
+            return Ok(Named::Address(text.parse()?));
+        }
+        let bad = || {
+            Error::InvalidRepository(format!(
+                "{text:?} is neither a URI nor a publisher and a repository's name"
+            ))
+        };
+        let (publisher, name) = text.split_once('/').ok_or_else(bad)?;
+        Ok(Named::Shorthand {
+            publisher: publisher_of(publisher).ok_or_else(bad)?,
+            name: name.parse().map_err(|_| bad())?,
+        })
+    }
+}
+
+/// Where the repository `publisher/name` is, by the records the publisher
+/// has in DNS, which opki looks up.
+///
+/// # Errors
+///
+/// - [`Error::NoSuchRepository`] if no record has the name.
+/// - [`Error::InvalidRepository`] if the record's URI is not where a
+///   repository can be, or does not end in the publisher and the name: a
+///   publisher's records say where its own repositories are, and no
+///   others.
+pub fn find(publisher: &Domain, name: &Name, records: &[Repo]) -> Result<Address> {
+    let record = records
+        .iter()
+        .find(|record| record.name == name.as_str())
+        .ok_or_else(|| Error::NoSuchRepository(format!("{publisher}/{name}")))?;
+    let address: Address = record.uri.parse()?;
+    if address.publisher() != publisher || address.name() != name {
+        return Err(Error::InvalidRepository(format!(
+            "the record of {publisher}/{name} says it is at {address}, which is the repository \
+             {}/{}",
+            address.publisher(),
+            address.name()
+        )));
+    }
+    Ok(address)
+}

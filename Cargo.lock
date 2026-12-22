@@ -1531,8 +1531,8 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "opki"
-version = "0.1.2"
-source = "git+https://github.com/platform-engineering-labs/opki?tag=v0.1.2#ad233a4a6f97ab752fc5fa1b4fd0a151e60f0a23"
+version = "0.2.0"
+source = "git+https://github.com/platform-engineering-labs/opki?tag=v0.2.0#cb1b938fda4f573607ad079d6e33d8c6b3a69c8d"
 dependencies = [
  "aws-lc-rs",
  "base64",

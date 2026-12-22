@@ -9,6 +9,7 @@
 //!
 //! The rules are in `Design.md`, under Repositories.
 
+mod address;
 #[cfg(feature = "https")]
 mod https;
 mod metadata;
@@ -17,6 +18,7 @@ mod repo;
 mod s3;
 mod store;
 
+pub use address::{Address, Kind, Named, find};
 #[cfg(feature = "https")]
 pub use https::{HttpAuth, HttpSource};
 pub use metadata::{APPLICATION_ID, Channel, Entry, METADATA_VERSION, Metadata, SCHEMA};
