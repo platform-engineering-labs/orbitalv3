@@ -173,6 +173,12 @@ impl Tree {
         staged
             .persist(&file)
             .map_err(|error| io_at(&file)(error.error))?;
+        // the database is there from the start, so that what only reads
+        // the tree finds one
+        drop(super::state::State::open(
+            &data.join(STATE_FILE),
+            Access::Writable,
+        )?);
         Tree::open(root, Access::Writable)
     }
 

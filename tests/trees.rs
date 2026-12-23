@@ -92,7 +92,8 @@ fn a_tree_is_made_with_what_everybody_may_read() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     made.sort();
-    assert_eq!(made, [".lock", "cache", "tree.pkl"]);
+    assert_eq!(mode(".ops/state.db"), 0o644);
+    assert_eq!(made, [".lock", "cache", "state.db", "tree.pkl"]);
 
     // a tree is made once
     assert_eq!(code(Tree::init(&root, &config())), "tree-exists");
@@ -219,6 +220,7 @@ fn root_becomes_the_owner_of_a_users_tree() {
     }
     give(&users.join(".ops/tree.pkl"));
     give(&users.join(".ops/.lock"));
+    give(&users.join(".ops/state.db"));
     // root does not change it as root
     assert_eq!(code(Tree::open(&users, Access::Writable)), "not-owner");
 

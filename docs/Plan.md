@@ -757,7 +757,9 @@ Work in opki and opki-go, not in orbital (change 4).
   only lets a tree's owner change it, has the function for that and does not call it. **Built since:** what is installed, in `state.db`, the paths that two packages
   cannot both have, and the record of transactions. Putting a package's files in a tree and taking
   them out. The trust list and the trust
-  snapshots, in `state.db`. **Still to build:** doing a whole transaction, retrying and reversing a transaction, the cache, and refreshing across the trust list.
+  snapshots, in `state.db`. Beginning a
+  transaction on a tree, doing it, taking it up again and abandoning it. **Still to build:**
+  reversing a transaction, the cache, and refreshing across the trust list.
 - **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
   needed before this layer is planned.
 - **Finishes, and does not** (decided 2026-12-22):

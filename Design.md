@@ -315,6 +315,8 @@ Every failure has a code, shared with the Go implementation.
 | `invalid-repository` | where a repository is said to be is not somewhere one can be |
 | `access-denied` | a store refused what was asked of it: there is no credential, or not one that may |
 | `invalid-transaction-id` | text is not the id of a transaction |
+| `clash` | two packages would have one path in a tree |
+| `read-only` | a tree that was opened to read is to be changed |
 | `repository-exists` | a repository is in a tree's trust list already |
 | `no-such-owner` | a package names a user or a group that the machine does not have |
 | `in-the-way` | what is in a tree where a package's file is to go cannot be replaced |
@@ -1186,6 +1188,44 @@ writing of files into one step. The transactions are in the tree's database.
   installed. Either on a transaction that is not open is `invalid-transaction`, and so is
   finishing one with an operation that is not done.
 - Transactions are listed oldest first, which is the order of their ids.
+
+### Doing a transaction on a tree
+
+A transaction is begun, and then done. Both are of a tree that was opened to be changed:
+on one that was opened to read they are `read-only`. The packages a transaction installs are
+handed in, each a manifest and the contents of its files, and are taken as they are: whether a
+package is its publisher's is looked at where it is fetched.
+
+- **Beginning looks for what would stop the transaction, and writes nothing to the tree but its
+  record.** It is refused, and nothing is recorded:
+  - while another transaction is open: `unfinished-transaction`;
+  - where a package to install is not handed in, with the error of whoever hands them in, and
+    where what is handed in for it is another package: `invalid-transaction`;
+  - where two packages would have one path, among those that are coming and those that are
+    installed and stay: `clash`, with each clash;
+  - where what is in the tree is in the way of a package, or a package names a user or a group
+    the machine does not have: `in-the-way` and `no-such-owner`;
+  - where a package has a path in the tree's own directory, `.ops`: `in-the-way`.
+- **Doing it does each operation that is not done, in order, and then closes it.** That is how
+  a transaction is done the first time, and how one that did not finish is taken up again. One
+  that is not open is `invalid-transaction`, said before anything is written.
+  - **Installing** puts the package's files in the tree, and then records the package. Where
+    another version of the package is installed, what only that one had is taken out once the
+    new one's files are in, and before the package is recorded.
+  - **Removing** takes the package's files out, apart from every path that a package which
+    stays has something at or beneath, and then takes the package out of what is installed.
+    Where the package is not installed in that version any more, there is nothing to take out.
+  - An operation's files are written before it is recorded as done. One that is done again,
+    because the record was not written, writes the same files.
+- **An operation that fails stops the transaction where it is.** What was done before it is
+  done and recorded, what the failed operation wrote stays in the tree, and the transaction
+  stays open.
+- **Abandoning** closes an open transaction as it stands. The tree is left as it is: what a
+  failed operation wrote is then no package's.
+- **Owners are applied by who owns the tree:** in a tree that root owns, the machine's users
+  and groups, and in any other, none.
+
+A tree's database is made with the tree, so that what only reads a new tree finds one.
 
 ### The trust list
 

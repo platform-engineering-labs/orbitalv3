@@ -3,6 +3,8 @@
 //! So far this is the id of a transaction. The rules are in `Design.md`,
 //! under Trees.
 
+#[cfg(unix)]
+mod change;
 mod config;
 #[cfg(unix)]
 mod files;
@@ -13,6 +15,8 @@ mod registry;
 mod state;
 mod trust;
 
+#[cfg(unix)]
+pub use change::Packages;
 pub use config::{Security, TreeConfig};
 #[cfg(unix)]
 pub use files::{

@@ -169,6 +169,12 @@ pub enum Error {
     /// Something is asked of a transaction that it cannot do as it stands.
     #[error("the transaction {0}: {1}")]
     InvalidTransaction(String, String),
+    /// Two packages would have one path in a tree.
+    #[error("two packages cannot both have a path: {0}")]
+    Clash(String),
+    /// A tree that was opened to read is to be changed.
+    #[error("{0} was opened to read, and not to change")]
+    ReadOnly(String),
     /// A repository is in a tree's trust list already.
     #[error("{0} is in the trust list already")]
     RepositoryExists(String),
@@ -270,6 +276,8 @@ impl Code for Error {
             Error::AccessDenied(_) => "access-denied",
             Error::InvalidRepository(_) => "invalid-repository",
             Error::InvalidTransactionId(..) => "invalid-transaction-id",
+            Error::Clash(_) => "clash",
+            Error::ReadOnly(_) => "read-only",
             Error::RepositoryExists(_) => "repository-exists",
             Error::NoSuchOwner(_) => "no-such-owner",
             Error::InTheWay(_) => "in-the-way",
