@@ -80,3 +80,35 @@ jobs:
             --title "$VERSION" \
             --generate-notes \
             "${flags[@]}"
+      # The script is a release artifact too: a copy that is not on the host
+      # the packages come from, to compare the published one with.
+      - name: Attach setup.sh to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$VERSION" ops/setup.sh
+
+  # The script that gets `ops`, where a person is told to run it from:
+  #   curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
+  # It is published last, and only for a release that is not a pre-release:
+  # what it installs is whatever the publisher's records say is newest.
+  setup-script:
+    needs: release
+    if: ${{ !contains(inputs.version, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # to assume the AWS role through OIDC
+    steps:
+      - uses: actions/checkout@v7
+      - name: The script is one a shell takes
+        run: sh -n ops/setup.sh
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          # a role that may write this one object, and no more
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_RELEASE_REGION }}
+      - name: Publish setup.sh
+        run: |
+          aws s3 cp ops/setup.sh s3://hub.platform.engineering/get/orbital.sh \
+            --content-type text/x-shellscript \
+            --cache-control "no-cache"
