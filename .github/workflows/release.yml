@@ -41,10 +41,9 @@ env:
   # replaced by each release
   BINARIES: s3://hub.platform.engineering/get/binaries
   BINARIES_URL: https://hub.platform.engineering/get/binaries
-  # who publishes, and the opki that publishes the program's signatures: a
-  # commit, until an opki that has `sig publish` is released
+  # who publishes, and the opki that publishes the program's signatures
   PUBLISHER: platform.engineering
-  OPKI_REV: ead2916ffe7a31da2c4effad6cf50de40a04ef44
+  OPKI_VERSION: v0.3.0
 
 jobs:
   # Nothing is built, tagged or published unless every check here passes.
@@ -196,9 +195,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: opki-${{ env.OPKI_REV }}
+          key: opki-${{ env.OPKI_VERSION }}
       - name: Install opki
-        run: cargo install --locked --git https://github.com/platform-engineering-labs/opki --rev "$OPKI_REV"
+        run: cargo install --locked --git https://github.com/platform-engineering-labs/opki --tag "$OPKI_VERSION"
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}

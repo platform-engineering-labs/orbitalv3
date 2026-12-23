@@ -1328,8 +1328,8 @@ for S3 uses what the machine has, or nothing.
     `s3://hub.platform.engineering/get/binaries/<platform>/ops`, replacing the one before, and
     publishes its signature at `ops._sig._opki.platform.engineering` with `opki sig publish`,
     which needs the signer's key and nothing else of the PKI, and changes that one record set.
-    Not for a pre-release. It needs an opki that has `sig publish`, which is written and not
-    released: the workflow builds opki from the commit that has it, until one is.
+    Not for a pre-release. It needs an opki that has `sig publish`: v0.3.0, released
+    2026-12-23, which the workflow builds from source.
   - **TODO: opki as a package** (asked for 2026-12-23). Once there is a repository that works,
     opki is packaged and published to it as `ops` is, and whatever needs it installs it with
     `ops` and does not build it. There is a circle in it: the release of `ops` needs opki, to
