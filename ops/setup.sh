@@ -1,7 +1,7 @@
 #!/bin/sh
 # setup.sh: get `ops`, and make a tree with it.
 #
-#   curl -fsSL <where this is> | sh
+#   curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
 #   sh setup.sh [--yes] [--name NAME] [--path PATH] [--repo ADDRESS] [--channel CHANNEL]
 #
 # What it does:

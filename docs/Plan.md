@@ -1321,9 +1321,11 @@ for S3 uses what the machine has, or nothing.
   `s3://hub.platform.engineering/get/orbital.sh`, which is where it is fetched from to be run:
   `https://hub.platform.engineering/get/orbital.sh`. It is a step of the release pipeline, and
   is done with the rest of it.
-  - **It is still a release artifact on GitHub too.** The script is the root of trust, and the
-    bucket is the host the packages come from: see above. Which of the two a person is told to
-    run it from is to be said when the release is written.
+  - **That is where a person is told to run it from** (decided 2026-12-23):
+    `curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh`.
+  - **It is a release artifact on GitHub too,** so that it can be had, and compared, from
+    somewhere that is not the host the packages come from: the script is the root of trust.
+    See above.
 - **Finishes:** `tree init --os` and `--arch`, which are declared and never take effect; a `--json`
   output mode.
 
