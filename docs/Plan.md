@@ -1340,8 +1340,10 @@ for S3 uses what the machine has, or nothing.
     built on the oldest Ubuntu that still gets security updates, so it runs where the C
     library is as new as its. The Go `ops` needed none. Building against musl would give one that needs none,
     and is to be tried: the cryptography and SQLite are built from C.
-  - **A bucket whose name has dots** has not been published to by Orbital. It is believed to
-    work, and is to be tried.
+  - **The first default repository is there** (2026-12-23). It was made with `ops repo init`
+    and its `s3://` address, in a bucket whose name has dots, which works. A tree that was
+    given its `https://` address refreshed from it, with the publisher's trust looked up in
+    DNS: it has no packages yet. Publishing a package to it is still to be tried.
 - **The release publishes `setup.sh`** (asked for and written 2026-12-23) to
   `s3://hub.platform.engineering/get/orbital.sh`, which is where it is fetched from to be run:
   `https://hub.platform.engineering/get/orbital.sh`. It is the last job of the release
