@@ -1623,6 +1623,28 @@ address says.
   for one.
 - **The time** a snapshot was fetched is the machine's.
 
+### Saying what is being done
+
+What opens a tree may give it something that listens. It is told each thing as it happens, in
+the order it happens, by whatever does it: so a program that embeds the library and `ops` can
+both show it.
+
+- **What is said:**
+
+  | Of | Said |
+  |---|---|
+  | A refresh | each repository as it is about to be refreshed, and then what refreshing it gave, or why it could not be |
+  | Getting a package | that it was in the cache, once it verified; or that it is being fetched, and then that it verified |
+  | A transaction | each operation as it is about to be done, and once it is done and recorded, with its place among the transaction's operations, from 1, and how many there are |
+
+- **A package that is fetched** is said first with nothing fetched, then as its bytes come, with
+  how many have come and the size of its archive, and last with all of them. Between the first
+  and the last it is said no more often than every 64 KiB.
+- **What listens only hears.** It cannot stop what is being done, nothing waits on it, and
+  with nothing listening everything is done the same.
+- **More may be said later,** and what listens takes no notice of what it does not know.
+- **An operation that was done before** a transaction is taken up again is not said again.
+
 ### Treefiles
 
 A Treefile says what a tree is to be: its platform, how it verifies, its repositories and its

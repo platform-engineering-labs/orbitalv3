@@ -11,8 +11,8 @@ use crate::{
     Error, Header, Manifest, Platform, Request, Result,
     solve::Installed,
     tree::{
-        Access, Cleaned, Refreshed, Registry, Remote, State, Status, Transaction, TransactionId,
-        Tree, TreeConfig, TrustEntry, become_owner, is_tree, tree_of, user_dir,
+        Access, Cleaned, Progress, Refreshed, Registry, Remote, State, Status, Transaction,
+        TransactionId, Tree, TreeConfig, TrustEntry, become_owner, is_tree, tree_of, user_dir,
     },
 };
 use opki::Domain;
@@ -60,6 +60,7 @@ pub struct Open {
     switch_user: bool,
     sudo: Option<PathBuf>,
     chooser: Option<Box<dyn Chooser>>,
+    progress: Option<Box<dyn Progress>>,
     remote: Box<dyn Remote>,
     clock: fn() -> OffsetDateTime,
 }
@@ -74,6 +75,7 @@ impl Open {
             switch_user: false,
             sudo: None,
             chooser: None,
+            progress: None,
             remote,
             clock: OffsetDateTime::now_utc,
         }
@@ -112,6 +114,14 @@ impl Open {
     /// package.
     pub fn chooser(mut self, chooser: Box<dyn Chooser>) -> Open {
         self.chooser = Some(chooser);
+        self
+    }
+
+    /// What listens to what is done to the tree: a refresh, getting
+    /// packages, and a transaction. It only hears, and cannot stop any of
+    /// it.
+    pub fn progress(mut self, progress: Box<dyn Progress>) -> Open {
+        self.progress = Some(progress);
         self
     }
 
@@ -281,7 +291,8 @@ impl Open {
         sudo_command(&sudo, &program, &arguments).exec().into()
     }
 
-    fn orbital(self, tree: Tree) -> Orbital {
+    fn orbital(self, mut tree: Tree) -> Orbital {
+        tree.set_progress(self.progress);
         Orbital {
             tree,
             remote: self.remote,

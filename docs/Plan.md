@@ -1155,6 +1155,15 @@ Work in opki and opki-go, not in orbital (change 4).
   up at all; a short name for a package; and what a Treefile did to the trust list and the
   configuration is not recorded and is not reversed.
 
+  **Saying what is being done** (2026-12-23). What opens a tree may give something that
+  listens, and it is told each thing as it happens: a repository about to be refreshed and
+  how that went; a package that was in the cache, one being fetched with its bytes as they
+  come, and one that verified; and each operation of a transaction about to be done and done.
+  Decided the same day: **what listens only hears.** It cannot stop what is being done; in Go
+  that is what a context is for, and in Rust nothing stops a change yet. **Not done:** each
+  file as a package is put in a tree or taken out, which is wanted and is in the TODO at the
+  end of this plan.
+
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.
 
@@ -1258,6 +1267,11 @@ through it, and each says only what its file may read.
   program that is run, for a system that has `doas` or `run0` and no `sudo`. To change a tree
   that root owns with no terminal to ask in, from a desktop program or an agent, would take a
   service that runs as root and is asked to do the work, which is a design of its own.
+
+- **Saying each file as a package is extracted** (asked for 2026-12-23). What listens to a
+  tree is told of packages and operations, and not of the files of one. It is to be told of
+  each file as it is put in the tree and as it is taken out, so that `ops` can show them. The
+  events can have more kinds added without breaking what listens.
 
 ## Still to decide
 

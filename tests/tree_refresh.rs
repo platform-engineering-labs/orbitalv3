@@ -471,7 +471,7 @@ mod obtaining {
             resolve_installed, retry, status, sudo_command, update_jobs,
         },
         solve::{Job, Policy},
-        tree::{Operation, Status},
+        tree::{Event, Operation, Progress, Status},
     };
 
     fn id(short: &str) -> Id {
@@ -1370,6 +1370,133 @@ mod obtaining {
         );
         orbital.apply(&proposal).unwrap().unwrap();
         assert!(orbital.installed().unwrap().is_empty());
+    }
+
+    /// What was said of what was done, each event as a line.
+    struct Heard(std::rc::Rc<RefCell<Vec<String>>>);
+
+    impl Progress for Heard {
+        fn event(&mut self, event: &Event<'_>) {
+            let short = |id: &Id| {
+                let version = id.version.to_string();
+                format!(
+                    "{}@{}",
+                    id.name.name,
+                    version.replace(&format!("_{BUILT}"), "")
+                )
+            };
+            let line = match event {
+                Event::Refreshing { repository } => format!("refreshing {repository}"),
+                Event::Refreshed(refreshed) => format!(
+                    "refreshed {} {}",
+                    refreshed.repository,
+                    match &refreshed.platforms {
+                        Ok(_) => "ok",
+                        Err(error) => error.code(),
+                    }
+                ),
+                Event::Cached { id } => format!("cached {}", short(id)),
+                Event::Fetching { id, fetched, size } => {
+                    let how = match *fetched {
+                        0 => "none",
+                        all if all == *size => "all",
+                        _ => "some",
+                    };
+                    format!("fetching {} {how}", short(id))
+                }
+                Event::Verified { id } => format!("verified {}", short(id)),
+                Event::Doing {
+                    operation,
+                    place,
+                    of,
+                } => format!(
+                    "doing {} {place}/{of}",
+                    written(std::slice::from_ref(operation))[0]
+                ),
+                Event::Done {
+                    operation,
+                    place,
+                    of,
+                } => format!(
+                    "done {} {place}/{of}",
+                    written(std::slice::from_ref(operation))[0]
+                ),
+                _ => "something else".to_string(),
+            };
+            self.0.borrow_mut().push(line);
+        }
+    }
+
+    #[test]
+    fn what_is_done_to_a_tree_is_said_as_it_is_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let heard = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let mut orbital = Open::new(Which::At(root), Box::new(publisher_only()))
+            .clock(now)
+            .progress(Box::new(Heard(heard.clone())))
+            .with_treefile(&treefile(dir.path(), &["app"], ""))
+            .unwrap();
+        let take = || std::mem::take(&mut *heard.borrow_mut());
+        assert!(take().is_empty());
+
+        // a refresh, the packages fetched, and the transaction
+        orbital
+            .apply_treefile(&treefile(dir.path(), &["app"], ""))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            take(),
+            [
+                "refreshing a.example/main",
+                "refreshed a.example/main ok",
+                "fetching lib@1.0.0 none",
+                "fetching lib@1.0.0 all",
+                "verified lib@1.0.0",
+                "fetching app@1.0.0 none",
+                "fetching app@1.0.0 all",
+                "verified app@1.0.0",
+                "doing +lib@1.0.0 1/2",
+                "done +lib@1.0.0 1/2",
+                "doing +app@1.0.0! 2/2",
+                "done +app@1.0.0! 2/2",
+            ]
+        );
+
+        // what is removed, and then what is in the cache already
+        orbital.remove(&[request("lib")], true).unwrap().unwrap();
+        assert_eq!(
+            take(),
+            [
+                "doing -app@1.0.0! 1/2",
+                "done -app@1.0.0! 1/2",
+                "doing -lib@1.0.0 2/2",
+                "done -lib@1.0.0 2/2",
+            ]
+        );
+        orbital.install(&[request("lib")]).unwrap().unwrap();
+        assert_eq!(
+            take(),
+            [
+                "cached lib@1.0.0",
+                "doing +lib@1.0.0! 1/1",
+                "done +lib@1.0.0! 1/1"
+            ]
+        );
+        // a repository that cannot be refreshed is said too
+        let mut entry = entry("b.example");
+        entry.priority = 1;
+        orbital.add_repository(&entry).unwrap();
+        orbital.refresh().unwrap();
+        assert_eq!(
+            take(),
+            [
+                "refreshing a.example/main",
+                "refreshed a.example/main ok",
+                "refreshing b.example/main",
+                "refreshed b.example/main trust-lookup",
+            ]
+        );
     }
 
     #[test]

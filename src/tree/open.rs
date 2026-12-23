@@ -8,6 +8,7 @@
 
 use super::{
     config::TreeConfig,
+    progress::{Event, Listener, Progress},
     registry::{DATA_DIR, TREE_FILE, is_tree},
     state::State,
 };
@@ -136,6 +137,8 @@ pub struct Tree {
     root: PathBuf,
     config: TreeConfig,
     access: Access,
+    /// What listens to what is done to the tree.
+    listener: Listener,
     /// The lock, which is held for as long as this is.
     _lock: Option<File>,
 }
@@ -229,6 +232,7 @@ impl Tree {
             root: root.to_path_buf(),
             config,
             access,
+            listener: Listener::default(),
             _lock: lock,
         })
     }
@@ -262,6 +266,18 @@ impl Tree {
             .map_err(|error| io_at(&file)(error.error))?;
         self.config = *config;
         Ok(())
+    }
+
+    /// Say what listens to what is done to the tree from here on: a
+    /// refresh, getting packages, and a transaction. With `None`, nothing
+    /// does.
+    pub fn set_progress(&mut self, progress: Option<Box<dyn Progress>>) {
+        self.listener.set(progress);
+    }
+
+    /// Say something that happened to what listens, if anything does.
+    pub(crate) fn report(&self, event: &Event<'_>) {
+        self.listener.report(event);
     }
 
     /// The directory the tree is in.

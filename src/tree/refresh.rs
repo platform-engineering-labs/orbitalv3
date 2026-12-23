@@ -1,7 +1,7 @@
 //! Refreshing a tree: bringing its publishers' trust snapshots and the
 //! copies of its repositories' metadata up to date.
 
-use super::{config::Security, open::Tree, state::State, trust::TrustEntry};
+use super::{config::Security, open::Tree, progress::Event, state::State, trust::TrustEntry};
 use crate::{
     Error, Platform, Result,
     repository::{self, Repository, Source},
@@ -228,6 +228,10 @@ impl Tree {
                 continue;
             }
             let publisher = entry.address.publisher();
+            let repository = entry.repository();
+            self.report(&Event::Refreshing {
+                repository: &repository,
+            });
             let trust = match trusts.remove(publisher) {
                 Some(trust) => Ok(trust),
                 None => self.trust_of(&mut state, remote, publisher, now),
@@ -237,10 +241,12 @@ impl Tree {
                 trusts.insert(publisher.clone(), trust);
                 refreshed
             });
-            all.push(Refreshed {
-                repository: entry.repository(),
+            let refreshed = Refreshed {
+                repository,
                 platforms,
-            });
+            };
+            self.report(&Event::Refreshed(&refreshed));
+            all.push(refreshed);
         }
         Ok(all)
     }

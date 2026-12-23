@@ -5,13 +5,14 @@ use crate::{
     Error, Id, Result,
     archive::Archive,
     error::io_at,
-    repository::{Metadata, Repository},
-    tree::{Remote, Tree},
+    repository::{Got, Metadata, Repository, Source, Tag},
+    tree::{Event, Remote, Tree},
 };
 use opki::{Domain, DomainTrust, KeyId, VerifyPolicy};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
+    io::Write,
     path::{Path, PathBuf},
 };
 use time::OffsetDateTime;
@@ -127,6 +128,7 @@ pub fn obtain(
                 continue;
             }
             if check(&path, id, trust, &policy, &mut cover).is_ok() {
+                tree.report(&Event::Cached { id });
                 all.push(Obtained {
                     id: id.clone(),
                     path,
@@ -157,13 +159,25 @@ pub fn obtain(
                     continue;
                 }
                 let source = remote.source(entry)?;
+                let counted = Counted {
+                    source: &*source,
+                    tree,
+                    id,
+                    size: listed.size,
+                };
                 let repository =
-                    Repository::new(&*source, publisher.clone(), entry.address.name().clone());
+                    Repository::new(&counted, publisher.clone(), entry.address.name().clone());
+                tree.report(&Event::Fetching {
+                    id,
+                    fetched: 0,
+                    size: listed.size,
+                });
                 let path = repository.fetch(&listed, &dir)?;
                 if let Err(error) = check(&path, id, trust, &policy, &mut cover) {
                     discard(&path)?;
                     return Err(error);
                 }
+                tree.report(&Event::Verified { id });
                 all.push(Obtained {
                     id: id.clone(),
                     path,
@@ -175,6 +189,66 @@ pub fn obtain(
         return Err(Error::NoSuchPackage(id.to_string()));
     }
     Ok(all)
+}
+
+/// How many bytes come between one saying of how a fetch stands and the
+/// next.
+const SAID_EVERY: u64 = 64 * 1024;
+
+/// A repository's store, with what is read of a package said as it comes.
+struct Counted<'a> {
+    source: &'a dyn Source,
+    tree: &'a Tree,
+    id: &'a Id,
+    size: u64,
+}
+
+impl Source for Counted<'_> {
+    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
+        let mut counting = Counting {
+            to,
+            of: self,
+            fetched: 0,
+            said: 0,
+        };
+        self.source.read(key, &mut counting)
+    }
+
+    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+        self.source.get(key, known, to)
+    }
+
+    fn size(&self, key: &str) -> Result<Option<u64>> {
+        self.source.size(key)
+    }
+}
+
+struct Counting<'a> {
+    to: &'a mut dyn Write,
+    of: &'a Counted<'a>,
+    fetched: u64,
+    said: u64,
+}
+
+impl Write for Counting<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.to.write(bytes)?;
+        self.fetched += written as u64;
+        let all = self.fetched == self.of.size && self.said != self.fetched;
+        if self.fetched - self.said >= SAID_EVERY || all {
+            self.said = self.fetched;
+            self.of.tree.report(&Event::Fetching {
+                id: self.of.id,
+                fetched: self.fetched,
+                size: self.of.size,
+            });
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.to.flush()
+    }
 }
 
 /// The packages that were got, as what a transaction installs from.

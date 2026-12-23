@@ -5,6 +5,7 @@ use super::{
     files::{Contents, MachineOwners, Owners, check_files, install_files, remove_files},
     id::TransactionId,
     open::Tree,
+    progress::Event,
     registry::DATA_DIR,
     reverse::Reversal,
     state::{Change, Operation, State, Status},
@@ -156,10 +157,17 @@ impl Tree {
         }
         let owners = self.owners()?;
         let owners = owners.as_ref().map(|owners| owners as &dyn Owners);
+        let of = transaction.operations.len();
         for (index, operation) in transaction.operations.iter().enumerate() {
             if operation.done {
                 continue;
             }
+            let place = index + 1;
+            self.report(&Event::Doing {
+                operation,
+                place,
+                of,
+            });
             let name = &operation.package.name;
             let apart = [name.clone()];
             let installed = state.get(name)?;
@@ -188,6 +196,11 @@ impl Tree {
                     state.complete(id, index, None)?;
                 }
             }
+            self.report(&Event::Done {
+                operation,
+                place,
+                of,
+            });
         }
         state.finish(id)
     }
