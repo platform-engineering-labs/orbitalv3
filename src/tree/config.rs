@@ -37,7 +37,8 @@ pub struct TreeConfig {
     /// and need not be that of the machine the tree is on.
     pub platform: Platform,
     pub security: Security,
-    /// How many of the last transactions can be reversed.
+    /// How many of the last transactions can be reversed without fetching:
+    /// cleaning the cache keeps the archives of what they removed.
     pub reversible: u16,
 }
 

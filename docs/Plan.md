@@ -759,8 +759,12 @@ Work in opki and opki-go, not in orbital (change 4).
   them out. The trust list and the trust
   snapshots, in `state.db`. Beginning a
   transaction on a tree, doing it, taking it up again and abandoning it. The cache: where
-  metadata and archives are kept in it, cleaning it and clearing it, with 11 cases. **Still to
-  build:** reversing a transaction, and refreshing across the trust list.
+  metadata and archives are kept in it, cleaning it and clearing it, with 11 cases. Reversing a
+  transaction (decided 2026-12-22): one is reversed only while every package it changed is as
+  it left it, and the reversal changes no other package, so the solver says whether the rest
+  allow it and does not choose. That takes the place of "a request like another" below. Any
+  transaction can be reversed, and `reversible` is how many can be without fetching. **Still
+  to build:** refreshing across the trust list.
 - **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
   needed before this layer is planned.
 - **Finishes, and does not** (decided 2026-12-22):

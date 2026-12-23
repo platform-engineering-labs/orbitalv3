@@ -323,6 +323,7 @@ Every failure has a code, shared with the Go implementation.
 | `unfinished-transaction` | a tree has a transaction that did not finish, and is not changed until it is finished or abandoned |
 | `no-such-transaction` | a tree has no transaction of an id |
 | `invalid-transaction` | something is asked of a transaction that it cannot do as it stands |
+| `not-reversible` | a transaction cannot be reversed as the tree stands |
 | `invalid-key` | a key and a certificate do not go together or the certificate is not a signer's, or a key store is not one, or others can read it |
 | `key-exists` | the key store has a key for a publisher already |
 | `no-such-key` | the key store has no key for a publisher |
@@ -1171,6 +1172,9 @@ writing of files into one step. The transactions are in the tree's database.
   `not-installed` if an operation removes a package that is not installed in that version, with
   `no-such-transaction` if the one it reverses is not there, and with `invalid-transaction` if
   the id is used already.
+- **What is installed in place of another version says that it takes that one out.** A
+  transaction that installs a package of a name that is installed, and has no operation that
+  removes the one that is, is `invalid-transaction`. So the record has what there was before.
 - **A tree has one open transaction at most.** While one is open, beginning another is
   `unfinished-transaction`, and so is freezing, thawing, and saying whether a package was asked
   for.
@@ -1226,6 +1230,36 @@ package is its publisher's is looked at where it is fetched.
   and groups, and in any other, none.
 
 A tree's database is made with the tree, so that what only reads a new tree finds one.
+
+### Reversing a transaction
+
+Reversing a transaction puts back the packages it changed, as they were before it. It is a
+transaction of its own, which says which one it reverses.
+
+- **What a transaction did to a name** is the build that was installed before it, or none, and
+  the build it left, or none. Only its operations that are done count, so one that was
+  abandoned is reversed as far as it went. A name it left as it found it is not reversed.
+- **A transaction is reversed only while every package it changed is as it left it:** what it
+  installed is installed in that build, and what it took out is not installed in any. Where a
+  package was changed since, it is `not-reversible`, which names the last transaction that
+  changed it: that one is reversed first. So the last transaction can always be tried, then
+  the one before it, and one that has nothing to do with those after it at any time.
+- **Nothing is reversed in part.** One that is open is `invalid-transaction`, and one that
+  changed nothing is `not-reversible`.
+- **The reversal** asks, for each name, for the build there was before, exactly, or that the
+  name not be installed. Its operations install what is put back, in the order of the names,
+  and then remove what the transaction left. A package that is put back is as it was, asked
+  for and frozen.
+- **It changes no package the transaction did not.** The solver is asked, with nothing to
+  choose from but what is put back, and it says whether the packages that stay allow it:
+  - `frozen` where a package that would be taken out is frozen;
+  - `unsolvable`, with why, where a package that stays would not have what it needs, or
+    cannot be beside what is put back;
+  - `not-reversible` where the only way would change another package.
+- **Then it begins as any transaction does,** with the same checks, and is done the same way.
+  The packages it installs are handed in. Any transaction can be reversed, a reversal too,
+  however long ago it was: how many transactions' archives the cache keeps is how many can be
+  reversed without fetching.
 
 ### The trust list
 

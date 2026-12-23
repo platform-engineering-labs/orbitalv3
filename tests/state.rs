@@ -1119,10 +1119,17 @@ fn package_cases() -> Vec<Case> {
                 "nothing-else-changes-a-tree-while-one-is-open",
                 vec![
                     record("app@1.0.0", app),
+                    // what takes the place of an installed version says that
+                    // it takes it out
                     begin(
                         TX,
                         &["upgrade".to_string()],
                         &[does("install", "app@2.0.0")],
+                    ),
+                    begin(
+                        TX,
+                        &["upgrade".to_string()],
+                        &[does("install", "app@2.0.0"), does("remove", "app@1.0.0")],
                     ),
                     begin(LATER, &["upgrade".to_string()], &[]),
                     of("freeze", "app"),
@@ -1140,6 +1147,7 @@ fn package_cases() -> Vec<Case> {
                 ],
                 &[
                     "ok",
+                    "invalid-transaction",
                     "ok",
                     "unfinished-transaction",
                     "unfinished-transaction",
@@ -1163,7 +1171,7 @@ fn package_cases() -> Vec<Case> {
                     TX,
                     "abandoned",
                     &["upgrade".to_string()],
-                    &[does("install", "app@2.0.0")],
+                    &[does("install", "app@2.0.0"), does("remove", "app@1.0.0")],
                 ),
                 log(LATER, "done", &["upgrade".to_string()], &[]),
             ],

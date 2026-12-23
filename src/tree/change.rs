@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     Action, Error, Id, Manifest, Result,
-    solve::{Job, Policy},
+    solve::{Job, Options, Policy, Pool, solve},
 };
 use std::collections::BTreeSet;
 
@@ -189,6 +189,77 @@ impl Tree {
             }
         }
         state.finish(id)
+    }
+
+    /// Begin the transaction `id`, which reverses the transaction
+    /// `reversed`: it puts back the packages that one changed, as they were
+    /// before it, and changes no other. [`Tree::resume`] does it.
+    ///
+    /// The packages it installs are had from `packages`, as for any
+    /// transaction.
+    ///
+    /// # Errors
+    ///
+    /// Before anything is recorded:
+    ///
+    /// - [`Error::ReadOnly`] and [`Error::UnfinishedTransaction`].
+    /// - What [`State::reversal`](super::State::reversal) gives.
+    /// - [`Error::Frozen`] if a package it would take out is frozen, and
+    ///   [`Error::Unsolvable`] with why, if the packages that stay would not
+    ///   have what they need or could not be beside what is put back.
+    /// - [`Error::NotReversible`] if doing it would change a package the
+    ///   reversed transaction did not.
+    /// - What [`Tree::begin`] gives.
+    pub fn reverse(
+        &mut self,
+        id: &TransactionId,
+        reversed: &TransactionId,
+        packages: &mut dyn Packages,
+    ) -> Result<()> {
+        self.writable()?;
+        let state = self.state()?;
+        if let Some(open) = state.unfinished()? {
+            return Err(Error::UnfinishedTransaction(open.to_string()));
+        }
+        let reversal = state.reversal(reversed)?;
+        // The solver is asked with nothing to choose from but what is put
+        // back, so that it says whether the rest allow it, and why not.
+        let mut pool = Pool::new(self.config().platform)?;
+        for operation in &reversal.operations {
+            if operation.change == Change::Install {
+                let manifest = manifest_of(packages, id, &operation.package)?;
+                pool.add(manifest.header().clone(), 0)?;
+            }
+        }
+        let options = Options {
+            policy: Policy::Installed,
+            ..Options::default()
+        };
+        let solution = solve(&pool, &state.installed()?, &reversal.jobs, &options)?;
+        drop(state);
+        let of = |change: Change| -> BTreeSet<&Id> {
+            let wanted = reversal.operations.iter();
+            wanted
+                .filter(|operation| operation.change == change)
+                .map(|operation| &operation.package)
+                .collect()
+        };
+        if solution.install.iter().collect::<BTreeSet<_>>() != of(Change::Install)
+            || solution.remove.iter().collect::<BTreeSet<_>>() != of(Change::Remove)
+        {
+            return Err(Error::NotReversible(
+                reversed.to_string(),
+                "the packages that are installed now do not allow it alone".to_string(),
+            ));
+        }
+        self.begin(
+            id,
+            &reversal.jobs,
+            Policy::Installed,
+            Some(reversed),
+            &reversal.operations,
+            packages,
+        )
     }
 
     /// Close the open transaction `id` as it stands. The tree is left as it

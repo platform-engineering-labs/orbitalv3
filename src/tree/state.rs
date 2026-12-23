@@ -706,7 +706,9 @@ impl State {
     /// - [`Error::NoSuchTransaction`] if the one it reverses is not there.
     /// - [`Error::NotInstalled`] for an operation that removes a package
     ///   which is not installed in that version.
-    /// - [`Error::InvalidTransaction`] if the id is used already.
+    /// - [`Error::InvalidTransaction`] if the id is used already, or an
+    ///   operation installs a package of a name that is installed and none
+    ///   removes the one that is.
     pub fn begin(
         &mut self,
         id: &TransactionId,
@@ -729,6 +731,37 @@ impl State {
                 text,
                 "there is one of this id already".to_string(),
             ));
+        }
+        // What is installed in place of another version says that it takes
+        // that one out, so that the record has what there was before.
+        for operation in operations {
+            if operation.change != Change::Install {
+                continue;
+            }
+            let name = &operation.package.name;
+            let held: Option<String> = tx
+                .query_row(
+                    "SELECT version FROM package WHERE publisher = ?1 AND name = ?2",
+                    params![name.publisher.as_str(), name.name.as_str()],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(db)?;
+            let Some(held) = held else { continue };
+            let removed = operations.iter().any(|other| {
+                other.change == Change::Remove
+                    && other.package.name == *name
+                    && other.package.version.to_string() == held
+            });
+            if !removed {
+                return Err(Error::InvalidTransaction(
+                    text,
+                    format!(
+                        "it installs {} and does not remove {name}@{held}, which is installed",
+                        operation.package
+                    ),
+                ));
+            }
         }
         let reverses = reverses.map(ToString::to_string);
         if let Some(reversed) = &reverses

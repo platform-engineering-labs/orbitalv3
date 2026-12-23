@@ -32,6 +32,8 @@ const DIGEST: &str = "sha512:cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f
 const FIRST: &str = "3NnzQ7g1lKPBDW6SDpUWZGSOIGd";
 const SECOND: &str = "3NnzQ7hukquUC5KuGBoKjcxB2D9";
 const THIRD: &str = "3NnzQ7jnkquUC5KuGBoKjcxB2D9";
+const FOURTH: &str = "3NnzQ7kzkquUC5KuGBoKjcxB2D9";
+const FIFTH: &str = "3NnzQ7mzkquUC5KuGBoKjcxB2D9";
 
 /// A package that can be installed: its manifest, and the text of each of
 /// its files, by path.
@@ -55,6 +57,9 @@ struct Step {
     ///   `packages` to install from. With `fail`, the contents of the file
     ///   at that path cannot be had.
     /// - `abandon`: the transaction `by` is closed as it stands.
+    /// - `reverse`: the transaction `by` begins, which reverses the
+    ///   transaction `of`, with `packages` to install from.
+    /// - `freeze`: the packages named in `things` are frozen.
     op: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     things: Vec<String>,
@@ -66,6 +71,8 @@ struct Step {
     packages: Vec<Package>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    of: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,7 +86,8 @@ struct Outcome {
     /// What is installed, in order: the id, then ` asked` if it was asked
     /// for, and ` by <transaction>`.
     installed: Vec<String>,
-    /// The transactions, oldest first: the id and how it stands, and then
+    /// The transactions, oldest first: the id and how it stands, with
+    /// ` reversing <id>` after one that reverses another, and then
     /// each operation as it was given, with ` done` after one that is done.
     transactions: Vec<String>,
 }
@@ -182,6 +190,16 @@ impl Step {
             }
             "resume" => tree.resume(&by()?, &mut given)?,
             "abandon" => tree.abandon(&by()?)?,
+            "reverse" => {
+                let of = self.of.as_deref().unwrap().parse()?;
+                tree.reverse(&by()?, &of, &mut given)?;
+            }
+            "freeze" => {
+                let mut state = tree.state()?;
+                for name in &self.things {
+                    state.set_frozen(&name.parse()?, true)?;
+                }
+            }
             other => panic!("unknown step {other}"),
         }
         Ok(())
@@ -254,6 +272,9 @@ impl Case {
             .map(|(id, status)| {
                 let transaction = state.transaction(id).unwrap().unwrap();
                 let mut line = format!("{id} {}", status.as_str());
+                if let Some(reversed) = &transaction.reverses {
+                    line.push_str(&format!(" reversing {reversed}"));
+                }
                 for operation in &transaction.operations {
                     line.push_str(&format!(
                         "; {} {}{}{}",
@@ -286,9 +307,19 @@ fn id(short: &str) -> String {
 /// `l:<path>><target>`, with `@<mode>` after a path whose mode is not 0755
 /// for a directory or 0644 for a file.
 fn package(short: &str, contents: &[&str]) -> Package {
+    needing(short, contents, &[])
+}
+
+/// A package that needs the packages `needs`, in any version.
+fn needing(short: &str, contents: &[&str], needs: &[&str]) -> Package {
     let (name, version) = short.split_once('@').unwrap();
+    let needs: Vec<String> = needs
+        .iter()
+        .map(|name| format!(r#"{{"name":"a.example/{name}","method":"depends","operator":"ANY"}}"#))
+        .collect();
     let header = format!(
-        r#""v":1,"name":"{name}","version":"{version}_{BUILT}","publisher":"a.example","arch":"arm64","os":"linux","summary":"","description":"","requirements":[],"metadata":{{}}"#
+        r#""v":1,"name":"{name}","version":"{version}_{BUILT}","publisher":"a.example","arch":"arm64","os":"linux","summary":"","description":"","requirements":[{}],"metadata":{{}}"#,
+        needs.join(",")
     );
     let mut texts = BTreeMap::new();
     let mut actions = Vec::new();
@@ -368,6 +399,27 @@ fn abandon(by: &str) -> Step {
     }
 }
 
+fn reverse(by: &str, of: &str, packages: &[&Package]) -> Step {
+    Step {
+        op: "reverse".to_string(),
+        by: Some(by.to_string()),
+        of: Some(of.to_string()),
+        packages: packages.iter().map(|package| (*package).clone()).collect(),
+        ..Step::default()
+    }
+}
+
+fn freeze(names: &[&str]) -> Step {
+    Step {
+        op: "freeze".to_string(),
+        things: names
+            .iter()
+            .map(|name| format!("a.example/{name}"))
+            .collect(),
+        ..Step::default()
+    }
+}
+
 fn install(short: &str) -> String {
     format!("install {}", id(short))
 }
@@ -411,6 +463,7 @@ fn cases() -> Vec<Case> {
         "app@2.0.0",
         &["f:bin/app@0755=app two", "f:bin/new=new", "d:lib@0700"],
     );
+    let tool = needing("tool@1.0.0", &["f:bin/tool=t"], &["lib"]);
     let both = [install("lib@1.0.0"), install("app@1.0.0") + " asked"];
     let app_tree = [
         "dir 0755 bin",
@@ -687,6 +740,215 @@ fn cases() -> Vec<Case> {
                     install("app@1.0.0")
                 ),
                 format!("{SECOND} done; {} done", remove("lib@1.0.0")),
+            ],
+        ),
+        case(
+            "a-transaction-is-reversed",
+            vec![
+                begin(FIRST, &both, &[&lib, &app]),
+                resume(FIRST, &[&lib, &app]),
+                reverse(SECOND, FIRST, &[]),
+                resume(SECOND, &[]),
+            ],
+            &["ok", "ok", "ok", "ok"],
+            &[],
+            &[],
+            &[
+                format!(
+                    "{FIRST} done; {} done; {} asked done",
+                    install("lib@1.0.0"),
+                    install("app@1.0.0")
+                ),
+                format!(
+                    "{SECOND} done reversing {FIRST}; {} asked done; {} done",
+                    remove("app@1.0.0"),
+                    remove("lib@1.0.0")
+                ),
+            ],
+        ),
+        case(
+            "reversing-puts-back-the-build-there-was-as-it-was",
+            vec![
+                begin(FIRST, &[install("app@1.0.0") + " asked"], &[&app]),
+                resume(FIRST, &[&app]),
+                begin(
+                    SECOND,
+                    &[install("app@2.0.0") + " asked", remove("app@1.0.0")],
+                    &[&app2],
+                ),
+                resume(SECOND, &[&app2]),
+                reverse(THIRD, SECOND, &[&app]),
+                resume(THIRD, &[&app]),
+            ],
+            &["ok", "ok", "ok", "ok", "ok", "ok"],
+            &[
+                "dir 0755 bin",
+                "file 0644 bin/aaa first",
+                "file 0755 bin/app app one",
+                "file 0644 bin/old old",
+                "dir 0755 lib",
+            ],
+            &[format!("{} asked by {THIRD}", id("app@1.0.0"))],
+            &[
+                format!("{FIRST} done; {} asked done", install("app@1.0.0")),
+                format!(
+                    "{SECOND} done; {} asked done; {} asked done",
+                    install("app@2.0.0"),
+                    remove("app@1.0.0")
+                ),
+                format!(
+                    "{THIRD} done reversing {SECOND}; {} asked done; {} asked done",
+                    install("app@1.0.0"),
+                    remove("app@2.0.0")
+                ),
+            ],
+        ),
+        case(
+            "one-whose-packages-were-changed-since-is-not-reversed",
+            vec![
+                begin(FIRST, &[install("app@1.0.0")], &[&app]),
+                resume(FIRST, &[&app]),
+                begin(
+                    SECOND,
+                    &[install("app@2.0.0"), remove("app@1.0.0")],
+                    &[&app2],
+                ),
+                resume(SECOND, &[&app2]),
+                // the first left one build, and another is there now
+                reverse(THIRD, FIRST, &[]),
+                // the later one is reversed first, and then it can be
+                reverse(THIRD, SECOND, &[&app]),
+                resume(THIRD, &[&app]),
+                reverse(FOURTH, FIRST, &[]),
+                resume(FOURTH, &[]),
+                // and not a second time
+                reverse(FIFTH, FIRST, &[]),
+                reverse(FIFTH, FIFTH, &[]),
+            ],
+            &[
+                "ok",
+                "ok",
+                "ok",
+                "ok",
+                "not-reversible",
+                "ok",
+                "ok",
+                "ok",
+                "ok",
+                "not-reversible",
+                "no-such-transaction",
+            ],
+            &[],
+            &[],
+            &[
+                format!("{FIRST} done; {} done", install("app@1.0.0")),
+                format!(
+                    "{SECOND} done; {} done; {} done",
+                    install("app@2.0.0"),
+                    remove("app@1.0.0")
+                ),
+                format!(
+                    "{THIRD} done reversing {SECOND}; {} done; {} done",
+                    install("app@1.0.0"),
+                    remove("app@2.0.0")
+                ),
+                format!(
+                    "{FOURTH} done reversing {FIRST}; {} done",
+                    remove("app@1.0.0")
+                ),
+            ],
+        ),
+        case(
+            "what-a-package-that-stays-needs-is-not-taken-out",
+            vec![
+                begin(FIRST, &[install("lib@1.0.0")], &[&lib]),
+                resume(FIRST, &[&lib]),
+                begin(SECOND, &[install("tool@1.0.0")], &[&tool]),
+                resume(SECOND, &[&tool]),
+                reverse(THIRD, FIRST, &[]),
+                // nor what is frozen
+                freeze(&["tool"]),
+                reverse(THIRD, SECOND, &[]),
+            ],
+            &["ok", "ok", "ok", "ok", "unsolvable", "ok", "frozen"],
+            &[
+                "dir 0755 bin",
+                "file 0644 bin/tool t",
+                "dir 0755 lib",
+                "file 0644 lib/a liba",
+            ],
+            &[
+                format!("{} by {FIRST}", id("lib@1.0.0")),
+                format!("{} by {SECOND}", id("tool@1.0.0")),
+            ],
+            &[
+                format!("{FIRST} done; {} done", install("lib@1.0.0")),
+                format!("{SECOND} done; {} done", install("tool@1.0.0")),
+            ],
+        ),
+        case(
+            "one-that-was-abandoned-is-reversed-as-far-as-it-went",
+            vec![
+                begin(FIRST, &both, &[&lib, &app]),
+                failing(resume(FIRST, &[&lib, &app]), "bin/app"),
+                // not while it is open
+                reverse(SECOND, FIRST, &[]),
+                abandon(FIRST),
+                reverse(SECOND, FIRST, &[]),
+                resume(SECOND, &[]),
+            ],
+            &["ok", "io", "unfinished-transaction", "ok", "ok", "ok"],
+            &["dir 0755 bin", "file 0644 bin/aaa first"],
+            &[],
+            &[
+                format!(
+                    "{FIRST} abandoned; {} done; {} asked",
+                    install("lib@1.0.0"),
+                    install("app@1.0.0")
+                ),
+                format!(
+                    "{SECOND} done reversing {FIRST}; {} done",
+                    remove("lib@1.0.0")
+                ),
+            ],
+        ),
+        case(
+            "one-that-changed-nothing-is-not-reversed",
+            vec![
+                begin(FIRST, &[install("lib@1.0.0")], &[&lib]),
+                abandon(FIRST),
+                reverse(SECOND, FIRST, &[]),
+            ],
+            &["ok", "ok", "not-reversible"],
+            &[],
+            &[],
+            &[format!("{FIRST} abandoned; {}", install("lib@1.0.0"))],
+        ),
+        case(
+            "a-reversal-is-reversed",
+            vec![
+                begin(FIRST, &[install("lib@1.0.0")], &[&lib]),
+                resume(FIRST, &[&lib]),
+                reverse(SECOND, FIRST, &[]),
+                resume(SECOND, &[]),
+                // what it puts back has to be had
+                reverse(THIRD, SECOND, &[]),
+                reverse(THIRD, SECOND, &[&lib]),
+                resume(THIRD, &[&lib]),
+            ],
+            &["ok", "ok", "ok", "ok", "no-such-package", "ok", "ok"],
+            &["dir 0755 lib", "file 0644 lib/a liba"],
+            &[format!("{} by {THIRD}", id("lib@1.0.0"))],
+            &[
+                format!("{FIRST} done; {} done", install("lib@1.0.0")),
+                format!(
+                    "{SECOND} done reversing {FIRST}; {} done",
+                    remove("lib@1.0.0")
+                ),
+                format!(
+                    "{THIRD} done reversing {SECOND}; {} done",
+                    install("lib@1.0.0")
+                ),
             ],
         ),
     ]

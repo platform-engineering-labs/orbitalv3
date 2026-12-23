@@ -169,6 +169,9 @@ pub enum Error {
     /// Something is asked of a transaction that it cannot do as it stands.
     #[error("the transaction {0}: {1}")]
     InvalidTransaction(String, String),
+    /// A transaction cannot be reversed as the tree stands.
+    #[error("the transaction {0} cannot be reversed: {1}")]
+    NotReversible(String, String),
     /// Two packages would have one path in a tree.
     #[error("two packages cannot both have a path: {0}")]
     Clash(String),
@@ -284,6 +287,7 @@ impl Code for Error {
             Error::UnfinishedTransaction(_) => "unfinished-transaction",
             Error::NoSuchTransaction(_) => "no-such-transaction",
             Error::InvalidTransaction(..) => "invalid-transaction",
+            Error::NotReversible(..) => "not-reversible",
             Error::InvalidKey(_) => "invalid-key",
             Error::KeyExists(_) => "key-exists",
             Error::NoSuchKey(_) => "no-such-key",
