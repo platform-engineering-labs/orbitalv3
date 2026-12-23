@@ -1713,6 +1713,17 @@ address says.
   repository in a bucket is `invalid-repository` in a program that was built without the store
   for one.
 - **The time** a snapshot was fetched is the machine's.
+- **What reaches outside is three things, and each can be given apart:** what looks up a
+  publisher's trust, by its name and by a key; what opens the stores that repositories are in,
+  to read and to change; and what fetches a file by its URL. Whatever is all three reaches
+  outside a tree, and one is put together from three that are apart, so that a program gives
+  its own of one, a resolver of its own or stores of its own, and keeps the standard ones of
+  the rest.
+- **A client is made once for a place and used again.** The standard one keeps the clients it
+  makes, each by where it reaches and whose credentials it has, and what is asked of that place
+  afterwards uses the one there is: two refreshes and a fetch of one repository are one client.
+  A web server is only read, and a directory and a bucket are read and changed through the same
+  client.
 
 ### Packages that are given as files
 

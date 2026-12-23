@@ -51,7 +51,10 @@ pub use repos::{Listed, TrustedRepository, View};
 pub use treefile::Treefile;
 
 // what a program gives the engine, and what it hears, which are a tree's
-pub use crate::tree::{Event, Progress, RefreshReport, Remote, RepositoryRefresh};
+pub use crate::tree::{
+    Backends, Event, Fetcher, Progress, Provided, RefreshReport, Remote, RepositoryRefresh,
+    TrustLookup,
+};
 
 /// What [`Orbital`] is made of: each step on its own, on a tree that is
 /// open, for a program that puts them together another way. Nothing here is

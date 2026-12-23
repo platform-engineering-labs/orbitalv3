@@ -94,7 +94,7 @@ fn discard(path: &Path) -> Result<()> {
 /// - [`Error::InvalidArchive`], [`Error::NoSignature`],
 ///   [`Error::NoValidSignature`] and what checking an archive's contents
 ///   gives, for what was fetched.
-/// - What [`Remote::source`] and reading a repository give.
+/// - What [`Backends::source`](crate::tree::Backends::source) and reading a repository give.
 pub fn obtain(
     tree: &Tree,
     remote: &dyn Remote,

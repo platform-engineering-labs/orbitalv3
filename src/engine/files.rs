@@ -82,7 +82,7 @@ pub fn is_file(given: &str) -> bool {
 ///
 /// # Errors
 ///
-/// [`Error::Io`] for a file that cannot be read, what [`Remote::fetch`]
+/// [`Error::Io`] for a file that cannot be read, what [`Fetcher::fetch`](crate::tree::Fetcher::fetch)
 /// gives, and [`Error::InvalidArchive`] for what is not a package.
 pub fn bring(remote: &dyn Remote, given: &str, dir: &Path) -> Result<Brought> {
     let path = match given.split_once("://") {

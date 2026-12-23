@@ -3,13 +3,14 @@
 
 use crate::{
     Error, Result,
-    repository::{FsStore, HttpAuth, HttpSource, Kind, Source},
-    tree::{Remote, TrustEntry},
+    repository::{FsStore, HttpAuth, HttpSource, Source, Store},
+    tree::{Backends, Fetcher, TrustEntry, TrustLookup},
 };
 use opki::{
     Domain, DomainTrust, KeyId,
     dns::{self, Lookup, Resolver},
 };
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use time::OffsetDateTime;
 use tokio::runtime::Runtime;
 
@@ -22,7 +23,22 @@ use tokio::runtime::Runtime;
 pub struct Online<L = Resolver> {
     lookup: L,
     runtime: Runtime,
+    /// The clients that were made, each by where it reaches and whose
+    /// credentials it has: one is made once and used for whatever is asked
+    /// of that place after.
+    clients: RefCell<BTreeMap<String, Client>>,
 }
+
+/// A client that was made: a web server is only read.
+#[derive(Clone)]
+enum Client {
+    Read(Rc<dyn Source>),
+    Write(Rc<dyn Store>),
+}
+
+/// Whose credentials a client has. Until credentials are designed there is
+/// one answer: what the machine has.
+const AMBIENT: &str = "ambient";
 
 fn runtime() -> Result<Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
@@ -44,7 +60,11 @@ impl Online<Resolver> {
             let _inside = runtime.enter();
             Resolver::new()?
         };
-        Ok(Online { lookup, runtime })
+        Ok(Online {
+            lookup,
+            runtime,
+            clients: RefCell::default(),
+        })
     }
 }
 
@@ -54,6 +74,7 @@ impl<L: Lookup> Online<L> {
         Ok(Online {
             lookup,
             runtime: runtime()?,
+            clients: RefCell::default(),
         })
     }
 }
@@ -77,30 +98,7 @@ fn parted(url: &str) -> Result<(&str, &str)> {
     }
 }
 
-impl<L: Lookup> Remote for Online<L> {
-    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
-        let (base, key) = parted(url)?;
-        let key = &crate::repository::ObjectKey::new(key)?;
-        let found = match url.split_once("://").map(|(scheme, _)| scheme) {
-            Some("https" | "http") => HttpSource::new(base, HttpAuth::None)?.read(key, to)?,
-            #[cfg(feature = "s3")]
-            Some("s3") => {
-                crate::repository::S3Store::new(base, crate::repository::S3Credentials::Ambient)?
-                    .read(key, to)?
-            }
-            _ => {
-                return Err(Error::InvalidRequest(
-                    url.to_string(),
-                    "it is not a URL a package can be fetched from",
-                ));
-            }
-        };
-        match found {
-            true => Ok(()),
-            false => Err(Error::NoSuchPackage(url.to_string())),
-        }
-    }
-
+impl<L: Lookup> TrustLookup for Online<L> {
     fn trust(&self, publisher: &Domain, held: Option<&DomainTrust>) -> Result<DomainTrust> {
         let now = OffsetDateTime::now_utc();
         Ok(self.runtime.block_on(async {
@@ -117,51 +115,82 @@ impl<L: Lookup> Remote for Online<L> {
             .runtime
             .block_on(dns::resolve_chain(&self.lookup, publisher, signer, now))?)
     }
+}
 
-    fn store(&self, entry: &TrustEntry) -> Result<Box<dyn crate::repository::Store + '_>> {
-        let address = entry.publish.as_ref().unwrap_or(&entry.address);
-        match address.kind() {
-            Kind::File => {
-                let path = address.path().ok_or_else(|| {
-                    Error::InvalidRepository(format!("{address} names no directory"))
-                })?;
-                Ok(Box::new(FsStore::new(path)))
+impl<L> Online<L> {
+    /// How many clients have been made: one for each place that was
+    /// reached, with each set of credentials.
+    pub fn clients(&self) -> usize {
+        self.clients.borrow().len()
+    }
+
+    /// The client for what is at `uri`, made if there is none yet.
+    fn client(&self, uri: &str) -> Result<Client> {
+        let key = format!("{uri} {AMBIENT}");
+        if let Some(client) = self.clients.borrow().get(&key) {
+            return Ok(client.clone());
+        }
+        let bad = |why: &str| Error::InvalidRepository(format!("{uri} {why}"));
+        let client = match uri.split_once("://").map(|(scheme, _)| scheme) {
+            Some("file") => {
+                let rest = uri.strip_prefix("file://").unwrap_or(uri);
+                let path = rest.strip_prefix("localhost").unwrap_or(rest);
+                Client::Write(Rc::new(FsStore::new(path)))
             }
-            Kind::Https => Err(Error::InvalidRepository(format!(
+            Some("https" | "http") => Client::Read(Rc::new(HttpSource::new(uri, HttpAuth::None)?)),
+            #[cfg(feature = "s3")]
+            Some("s3") => Client::Write(Rc::new(crate::repository::S3Store::new(
+                uri,
+                crate::repository::S3Credentials::Ambient,
+            )?)),
+            #[cfg(not(feature = "s3"))]
+            Some("s3") => return Err(bad("is in a bucket, and this was built without `s3`")),
+            _ => return Err(bad("is in no kind of store that is known")),
+        };
+        self.clients.borrow_mut().insert(key, client.clone());
+        Ok(client)
+    }
+}
+
+impl<L: Lookup> Backends for Online<L> {
+    fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>> {
+        Ok(match self.client(entry.address.uri())? {
+            Client::Read(source) => Box::new(source),
+            Client::Write(store) => Box::new(store),
+        })
+    }
+
+    fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>> {
+        let address = entry.publish.as_ref().unwrap_or(&entry.address);
+        match self.client(address.uri())? {
+            Client::Write(store) => Ok(Box::new(store)),
+            Client::Read(_) => Err(Error::InvalidRepository(format!(
                 "{address} is read over HTTPS, which nothing is published over: the entry says \
                  where it is published to"
             ))),
-            #[cfg(feature = "s3")]
-            Kind::S3 => Ok(Box::new(crate::repository::S3Store::new(
-                address.uri(),
-                crate::repository::S3Credentials::Ambient,
-            )?)),
-            #[cfg(not(feature = "s3"))]
-            Kind::S3 => Err(Error::InvalidRepository(format!(
-                "{address} is in a bucket, and this was built without `s3`"
-            ))),
         }
     }
+}
 
-    fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>> {
-        let address = &entry.address;
-        match address.kind() {
-            Kind::File => {
-                let path = address.path().ok_or_else(|| {
-                    Error::InvalidRepository(format!("{address} names no directory"))
-                })?;
-                Ok(Box::new(FsStore::new(path)))
+impl<L: Lookup> Fetcher for Online<L> {
+    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
+        let (base, key) = parted(url)?;
+        let key = &crate::repository::ObjectKey::new(key)?;
+        let found = match url.split_once("://").map(|(scheme, _)| scheme) {
+            Some("https" | "http" | "s3") => match self.client(base)? {
+                Client::Read(source) => source.read(key, to)?,
+                Client::Write(store) => store.read(key, to)?,
+            },
+            _ => {
+                return Err(Error::InvalidRequest(
+                    url.to_string(),
+                    "it is not a URL a package can be fetched from",
+                ));
             }
-            Kind::Https => Ok(Box::new(HttpSource::new(address.uri(), HttpAuth::None)?)),
-            #[cfg(feature = "s3")]
-            Kind::S3 => Ok(Box::new(crate::repository::S3Store::new(
-                address.uri(),
-                crate::repository::S3Credentials::Ambient,
-            )?)),
-            #[cfg(not(feature = "s3"))]
-            Kind::S3 => Err(Error::InvalidRepository(format!(
-                "{address} is in a bucket, and this was built without `s3`"
-            ))),
+        };
+        match found {
+            true => Ok(()),
+            false => Err(Error::NoSuchPackage(url.to_string())),
         }
     }
 }

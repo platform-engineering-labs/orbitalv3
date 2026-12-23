@@ -4,7 +4,7 @@
 use crate::{
     Result,
     repository::{Source, Store},
-    tree::{Remote, TrustEntry},
+    tree::{Backends, Fetcher, Remote, TrustEntry, TrustLookup},
 };
 use opki::{Domain, DomainTrust, KeyId};
 use std::cell::OnceCell;
@@ -14,7 +14,7 @@ use std::cell::OnceCell;
 /// removing a package, is done with none.
 pub(crate) struct Lazy<'a>(pub(crate) &'a OnceCell<Box<dyn Remote>>);
 
-impl Remote for Lazy<'_> {
+impl TrustLookup for Lazy<'_> {
     fn trust(&self, publisher: &Domain, held: Option<&DomainTrust>) -> Result<DomainTrust> {
         reach(self.0)?.trust(publisher, held)
     }
@@ -22,7 +22,9 @@ impl Remote for Lazy<'_> {
     fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
         reach(self.0)?.chain(publisher, signer)
     }
+}
 
+impl Backends for Lazy<'_> {
     fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>> {
         reach(self.0)?.source(entry)
     }
@@ -30,7 +32,9 @@ impl Remote for Lazy<'_> {
     fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>> {
         reach(self.0)?.store(entry)
     }
+}
 
+impl Fetcher for Lazy<'_> {
     fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
         reach(self.0)?.fetch(url, to)
     }

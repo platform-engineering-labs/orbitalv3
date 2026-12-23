@@ -191,6 +191,43 @@ impl<S: Store + ?Sized> Store for Box<S> {
     }
 }
 
+impl<S: Source + ?Sized> Source for std::rc::Rc<S> {
+    fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> Result<bool> {
+        (**self).read(key, to)
+    }
+
+    fn read_versioned(
+        &self,
+        key: &ObjectKey,
+        known: Option<&Tag>,
+        to: &mut dyn Write,
+    ) -> Result<Got> {
+        (**self).read_versioned(key, known, to)
+    }
+
+    fn size(&self, key: &ObjectKey) -> Result<Size> {
+        (**self).size(key)
+    }
+}
+
+impl<S: Store + ?Sized> Store for std::rc::Rc<S> {
+    fn write(&self, key: &ObjectKey, from: &Path) -> Result<()> {
+        (**self).write(key, from)
+    }
+
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> Result<Wrote> {
+        (**self).write_if(key, from, when)
+    }
+
+    fn delete(&self, key: &ObjectKey) -> Result<()> {
+        (**self).delete(key)
+    }
+
+    fn list(&self, prefix: &Prefix) -> Result<Vec<Object>> {
+        (**self).list(prefix)
+    }
+}
+
 /// The name of the file a directory's writers lock. It is never an object.
 const LOCK: &str = ".lock";
 

@@ -11,7 +11,10 @@ use orbital::{
     repository::{
         Channel, MemoryStore, Metadata, Refresh, Repository, RepositoryName, Source, Store,
     },
-    tree::{Access, Remote, RepositoryRefresh, Security, Tree, TreeConfig, TrustEntry},
+    tree::{
+        Access, Backends, Fetcher, RepositoryRefresh, Security, Tree, TreeConfig, TrustEntry,
+        TrustLookup,
+    },
 };
 use pelz::Code;
 use std::{
@@ -174,7 +177,7 @@ impl Outside {
 
 /// What a publisher has is found as it is in DNS: its roots by its name,
 /// and the certificates of a key that signs by the key.
-impl Remote for Outside {
+impl TrustLookup for Outside {
     fn trust(
         &self,
         publisher: &Domain,
@@ -204,7 +207,9 @@ impl Remote for Outside {
             None => Err(std::io::Error::other("the name servers cannot be reached").into()),
         }
     }
+}
 
+impl Backends for Outside {
     fn source(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Source + '_>> {
         self.reached
             .borrow_mut()
@@ -225,7 +230,9 @@ impl Remote for Outside {
             )),
         }
     }
+}
 
+impl Fetcher for Outside {
     fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> orbital::Result<()> {
         match self.at.get(url) {
             Some(path) => Ok(to.write_all(&std::fs::read(path)?)?),
@@ -498,7 +505,7 @@ mod obtaining {
             },
         },
         solve::{Job, Policy},
-        tree::{Event, Operation, Progress, Status},
+        tree::{Event, Operation, Progress, Provided, Status},
     };
 
     fn id(short: &str) -> Id {
@@ -1319,7 +1326,7 @@ mod obtaining {
     /// What is outside, for more than one opening of a tree.
     struct Shared(std::rc::Rc<Outside>);
 
-    impl Remote for Shared {
+    impl TrustLookup for Shared {
         fn trust(
             &self,
             publisher: &Domain,
@@ -1331,17 +1338,21 @@ mod obtaining {
         fn chain(&self, publisher: &Domain, signer: &KeyId) -> orbital::Result<DomainTrust> {
             self.0.chain(publisher, signer)
         }
+    }
 
+    impl Backends for Shared {
         fn source(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Source + '_>> {
             self.0.source(entry)
         }
 
-        fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> orbital::Result<()> {
-            self.0.fetch(url, to)
-        }
-
         fn store(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Store + '_>> {
             self.0.store(entry)
+        }
+    }
+
+    impl Fetcher for Shared {
+        fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> orbital::Result<()> {
+            self.0.fetch(url, to)
         }
     }
 
@@ -2390,6 +2401,53 @@ mod obtaining {
         assert!(report[0].platforms.is_ok());
     }
 
+    /// What looks up trust, counting what it is asked: a program's own, in
+    /// the place of the standard one.
+    struct Counting(std::rc::Rc<Outside>, std::rc::Rc<std::cell::Cell<usize>>);
+
+    impl TrustLookup for Counting {
+        fn trust(
+            &self,
+            publisher: &Domain,
+            held: Option<&DomainTrust>,
+        ) -> orbital::Result<DomainTrust> {
+            self.1.set(self.1.get() + 1);
+            self.0.trust(publisher, held)
+        }
+
+        fn chain(&self, publisher: &Domain, signer: &KeyId) -> orbital::Result<DomainTrust> {
+            self.1.set(self.1.get() + 1);
+            self.0.chain(publisher, signer)
+        }
+    }
+
+    #[test]
+    fn what_reaches_outside_is_put_together_from_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = std::rc::Rc::new(publisher_only());
+        let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+        // a program's own lookup of trust, with the stores and the fetching
+        // that there were
+        let remote = Provided {
+            trust: Counting(outside.clone(), asked.clone()),
+            backends: Shared(outside.clone()),
+            fetcher: Shared(outside.clone()),
+        };
+        let mut orbital = Orbital::at(dir.path().join("tree"))
+            .remote(Box::new(remote))
+            .managed_repositories(vec![entry("a.example")])
+            .clock(now)
+            .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
+            .unwrap();
+        assert!(orbital.refresh().unwrap().is_complete());
+        orbital.install(&[package("app")]).unwrap();
+        assert_eq!(installed(orbital.tree()), ["app@1.0.0!", "lib@1.0.0"]);
+        // the trust was looked up through the program's own
+        assert!(asked.get() > 0);
+        // and the repositories were reached through the others
+        assert!(!outside.reached.borrow().is_empty());
+    }
+
     #[test]
     fn the_trust_list_is_made_to_be_what_a_program_says() {
         let dir = tempfile::tempdir().unwrap();
@@ -2579,6 +2637,9 @@ mod online {
             .unwrap();
         let text = std::fs::read_to_string(tree.root().join("bin/lib")).unwrap();
         assert_eq!(text, "lib 1.0.0");
+        // the repository was reached two refreshes and a fetch over, with
+        // the one client that was made for it
+        assert_eq!(online.clients(), 1);
     }
 
     fn online_asked(online: &Online<Zone>) -> Vec<String> {

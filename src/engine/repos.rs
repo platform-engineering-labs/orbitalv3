@@ -7,7 +7,7 @@ use crate::{
         Changed, Channel, Check, Entry, Metadata, Published, Refresh, Repository, RepositoryName,
         Store, platforms,
     },
-    tree::{Remote, Tree, TrustEntry, covering, looked_up},
+    tree::{Backends, Remote, Tree, TrustEntry, covering, looked_up},
 };
 use opki::{Domain, DomainTrust, VerifyPolicy};
 use std::{

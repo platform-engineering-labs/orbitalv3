@@ -11,13 +11,10 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use time::{Duration, OffsetDateTime};
 
-/// What is outside a tree, which a refresh reaches: the publishers' trust,
-/// and the repositories. Whoever refreshes a tree says how each is reached.
-///
-/// A publisher's trust is in two parts, as it is published. Its roots are
-/// found by its name. The certificate of a key that signs, and of the key
-/// that issued that one, are found by the key, which a signature names.
-pub trait Remote {
+/// What looks up a publisher's trust. A publisher's roots are found by its
+/// name. The certificate of a key that signs, and of the key that issued
+/// that one, are found by the key, which a signature names.
+pub trait TrustLookup {
     /// The trust of a publisher, looked up now: its roots, and everything
     /// `held`, the snapshot there is of it, has, looked up again. What is
     /// no longer published is not in what is given.
@@ -31,17 +28,68 @@ pub trait Remote {
     /// opki's `certificate-not-found` where the publisher has no
     /// certificate for the key: that is not a failure to look it up.
     fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust>;
+}
 
+/// What opens the stores that repositories are in.
+pub trait Backends {
     /// The store that the repository of a trust list entry is in, to read.
     fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>>;
 
     /// The store that the repository of a trust list entry is published
     /// to, to change: where the entry says it publishes, or where it is.
     fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>>;
+}
 
+/// What fetches a file that is in no repository, by where it is.
+pub trait Fetcher {
     /// Write the file at a URL to `to`: a package that was given by where
-    /// it is, and is in no repository.
+    /// it is.
     fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()>;
+}
+
+/// What reaches outside a tree: all three of what looks up trust, what
+/// opens the stores of repositories, and what fetches a file by its URL.
+/// Whatever is all three is this, and [`Provided`] makes one of three that
+/// are apart, so that a program can give its own of one and keep the
+/// standard ones of the rest.
+pub trait Remote: TrustLookup + Backends + Fetcher {}
+
+impl<T: TrustLookup + Backends + Fetcher + ?Sized> Remote for T {}
+
+/// What reaches outside a tree, put together from three that are apart.
+pub struct Provided<T, B, F> {
+    /// What looks up a publisher's trust.
+    pub trust: T,
+    /// What opens the stores that repositories are in.
+    pub backends: B,
+    /// What fetches a file by its URL.
+    pub fetcher: F,
+}
+
+impl<T: TrustLookup, B, F> TrustLookup for Provided<T, B, F> {
+    fn trust(&self, publisher: &Domain, held: Option<&DomainTrust>) -> Result<DomainTrust> {
+        self.trust.trust(publisher, held)
+    }
+
+    fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
+        self.trust.chain(publisher, signer)
+    }
+}
+
+impl<T, B: Backends, F> Backends for Provided<T, B, F> {
+    fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>> {
+        self.backends.source(entry)
+    }
+
+    fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>> {
+        self.backends.store(entry)
+    }
+}
+
+impl<T, B, F: Fetcher> Fetcher for Provided<T, B, F> {
+    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
+        self.fetcher.fetch(url, to)
+    }
 }
 
 /// A trust that has the certificates of more of `signers` than `trust` has,
@@ -307,7 +355,7 @@ impl Tree {
     /// - [`Error::NoTrust`] where the security is `offline` and the tree has
     ///   no snapshot of the publisher.
     /// - [`Error::TrustLookup`] where the trust could not be looked up.
-    /// - What [`Remote::source`] and [`Repository::refresh`] give.
+    /// - What [`Backends::source`](crate::tree::Backends::source) and [`Repository::refresh`] give.
     pub fn refresh(&mut self, remote: &dyn Remote, now: OffsetDateTime) -> Result<RefreshReport> {
         self.writable()?;
         let mut state = self.state()?;
