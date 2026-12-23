@@ -108,6 +108,18 @@ repository.publish(&["./formae.opkg".into()], &["stable".parse()?])?;
 
 What `Orbital` is made of, each step on its own, is in `orbital::engine::foundation`.
 
+What reaches outside a tree is three things, and a program may give its own of any one and keep
+the standard ones of the rest:
+
+```rust
+let remote = Provided {
+    trust: MyResolver::new(),  // TrustLookup: a publisher's trust
+    backends: Online::new()?,  // Backends: the stores of repositories
+    fetcher: Online::new()?,   // Fetcher: a file by its URL
+};
+let orbital = Orbital::at("/opt/pel").remote(Box::new(remote)).open()?;
+```
+
 ### Moving from the names before the review of December 2026
 
 Nothing was released under the old names, so they are gone and not deprecated.
@@ -131,6 +143,11 @@ Nothing was released under the old names, so they are gone and not deprecated.
 | a repository named by text, or by a publisher and a name apart | `RepositoryName`, parsed from `publisher/reponame` |
 | `engine::{obtain, propose, apply, retry, resolve, fetch, validate, bring, find_sudo, ..}` | `engine::foundation::{..}` |
 | `Repository::init()` emptied a store | `init()` deletes nothing; `reset()` empties a repository |
+| `Source::get`, `Store::put` | `Source::read_versioned` gives `Got::{Missing, Unchanged, Found}`; `Store::write_if` gives `Wrote::{Written, Conflict}`; `size` gives `Size::{Missing, Known, Unknown}` |
+| a key was a `&str`, checked by each store | `ObjectKey`, checked once when made: `ObjectKey::marker()`, `::metadata(platform)`, `::archive(id, platform)`; a listing takes a `Prefix` |
+| `impl Remote for ..` | implement `TrustLookup`, `Backends` and `Fetcher`, which together are a `Remote`; `Provided { trust, backends, fetcher }` makes one of three that are apart |
+| a repository was changed through its store only | `Backends::operations(entry)` gives its `repository::Operations`, which is the repository in the store unless said otherwise |
+| each name read the tree's metadata | `Catalog::of(&tree)` once, and `resolve_in`, `install_jobs_in`, `propose_from` |
 
 ## Archives
 
