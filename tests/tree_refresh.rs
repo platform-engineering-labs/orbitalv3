@@ -1894,6 +1894,65 @@ mod obtaining {
         orbital.nuke().unwrap();
         assert!(!root.exists());
 
+        // a tree that the registry has is forgotten there when it is
+        // destroyed
+        let kept = dir.path().join("registry");
+        let name: orbital::Name = "mine".parse().unwrap();
+        let other: orbital::Name = "other".parse().unwrap();
+        let second = dir.path().join("second");
+        drop(
+            Open::new(Which::At(second.clone()), Box::new(publisher_only()))
+                .init(&config)
+                .unwrap(),
+        );
+        let listed = |kept: &Path| -> (usize, Option<String>) {
+            let registry = orbital::tree::Registry::open(kept).unwrap().unwrap();
+            let current = registry.current().unwrap();
+            (
+                registry.list().unwrap().len(),
+                current.map(|tree| tree.name.to_string()),
+            )
+        };
+        let mut registry = orbital::tree::Registry::open_or_create(&kept).unwrap();
+
+        // the current tree that is the only one is not destroyed, and
+        // nothing of it is deleted
+        let orbital = open().registry(&kept).init(&config).unwrap();
+        registry.add(&name, &root).unwrap();
+        registry.switch(&name).unwrap();
+        let current = Open::new(Which::Current, Box::new(publisher_only())).registry(&kept);
+        assert_eq!(
+            current.root().unwrap(),
+            std::fs::canonicalize(&root).unwrap()
+        );
+        assert_eq!(orbital.destroy().unwrap_err().code(), "invalid-request");
+        assert!(open().ready());
+        assert_eq!(listed(&kept), (1, Some("mine".to_string())));
+
+        // with another, it is destroyed and forgotten, and the first of the
+        // rest is the current tree
+        registry.add(&other, &second).unwrap();
+        for whole in [false, true] {
+            let orbital = open().registry(&kept).writable().open().unwrap();
+            match whole {
+                true => orbital.nuke().unwrap(),
+                false => orbital.destroy().unwrap(),
+            }
+            assert!(!open().ready());
+            assert_eq!(listed(&kept), (1, Some("other".to_string())));
+            // and one that is not the current tree is destroyed as it is
+            drop(open().init(&config).unwrap());
+            registry.add(&name, &root).unwrap();
+            let orbital = open().registry(&kept).writable().open().unwrap();
+            orbital.destroy().unwrap();
+            assert_eq!(listed(&kept), (1, Some("other".to_string())));
+            drop(open().init(&config).unwrap());
+            registry.add(&name, &root).unwrap();
+            registry.switch(&name).unwrap();
+        }
+        drop(registry);
+        open().writable().open().unwrap().nuke().unwrap();
+
         // one that was opened to read is not destroyed
         drop(open().init(&config).unwrap());
         assert_eq!(

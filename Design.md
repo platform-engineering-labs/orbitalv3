@@ -1053,7 +1053,13 @@ written as it is built.
   - A tree that is gone from its path is `invalid-tree`.
 - **Registering a tree** does not make it current. **Making a tree current** needs it to be at
   its path: a tree that is gone is `invalid-tree`. **Forgetting a tree** takes it out of the
-  registry and leaves its files, and if it is the current tree, takes the symlink away.
+  registry and leaves its files.
+  - **The current tree is not forgotten while it is the only one the registry has:** that is
+    `invalid-request`. So there is a current tree for as long as there was one.
+  - **Where the current tree is forgotten, the first of the rest is made current:** the first,
+    in the order of their names, that is at its path. Where none of the rest is at its path,
+    the symlink is taken away and no tree is current.
+  - A tree that is not the current one is forgotten whether it is the only one or not.
 - **A tree that is gone stays in the registry,** is listed as missing, and is not acted on. If it
   comes back to its path, it is used again.
 - **Trees are listed** in the order of their names, as text, each with whether it is current and
@@ -1703,8 +1709,12 @@ publisher did not make it, and `trust-lookup` where the trust cannot be looked u
 - **Destroying a tree** takes out the files of every package that is installed, and then the
   tree's own directory, with its database and its cache. What is in the tree's directory that
   no package put there is left, and the directory itself goes only if it is then empty. It is
-  of a tree that was opened to be changed. The registry is not touched: a tree that is in it is
-  forgotten there by whoever keeps it.
+  of a tree that was opened to be changed.
+- **A tree that is destroyed is forgotten.** Orbital on a tree takes it out of the registry
+  before it is destroyed, where the registry has it, as a tree is forgotten: where it is the
+  current tree, the first of the rest is made current, and the current tree that is the only
+  one is not destroyed, which is `invalid-request`, with nothing deleted. The registry is the user's, or the one that was said when the tree was
+  opened. Destroying a tree beneath that, as a tree alone, does not touch the registry.
 - **Destroying a tree with everything in it** deletes the tree's directory whole, whoever put
   what is in it there. It is asked for apart, and is never the default. A tree whose directory
   is `/` is not destroyed so: that is `invalid-request`, with nothing deleted.

@@ -65,6 +65,7 @@ pub struct Open {
     repositories: Option<Vec<TrustEntry>>,
     switch_user: bool,
     force: bool,
+    registry: Option<PathBuf>,
     sudo: Option<PathBuf>,
     chooser: Option<Box<dyn Chooser>>,
     progress: Option<Box<dyn Progress>>,
@@ -81,6 +82,7 @@ impl Open {
             repositories: None,
             switch_user: false,
             force: false,
+            registry: None,
             sudo: None,
             chooser: None,
             progress: None,
@@ -116,6 +118,14 @@ impl Open {
     /// destroyed first, as [`Tree::destroy`] does it.
     pub fn force(mut self) -> Open {
         self.force = true;
+        self
+    }
+
+    /// Where the registry of trees is, where it is not the user's: it says
+    /// which tree is current, and a tree that is destroyed is forgotten
+    /// there.
+    pub fn registry(mut self, dir: impl Into<PathBuf>) -> Open {
+        self.registry = Some(dir.into());
         self
     }
 
@@ -156,7 +166,7 @@ impl Open {
         match &self.which {
             Which::At(path) => Ok(path.clone()),
             Which::Current => {
-                let current = match Registry::open(&user_dir()?)? {
+                let current = match Registry::open(&registry_dir(&self.registry)?)? {
                     Some(registry) => registry.current()?,
                     None => None,
                 };
@@ -318,6 +328,7 @@ impl Open {
             remote: self.remote,
             chooser: self.chooser,
             clock: self.clock,
+            registry: self.registry,
             fetched: None,
         }
     }
@@ -386,6 +397,8 @@ pub struct Orbital {
     remote: Box<dyn Remote>,
     chooser: Option<Box<dyn Chooser>>,
     clock: fn() -> OffsetDateTime,
+    /// Where the registry of trees is, where it is not the user's.
+    registry: Option<PathBuf>,
     /// Where packages that were given by a URL are fetched to: it goes
     /// when this does.
     fetched: Option<tempfile::TempDir>,
@@ -637,14 +650,21 @@ impl Orbital {
         self.tree.state()?.remove_repository(publisher, name)
     }
 
-    /// Destroy the tree: see [`Tree::destroy`].
+    /// Destroy the tree: see [`Tree::destroy`]. A tree that the registry
+    /// has is first forgotten there, as [`Registry::forget`] does it: where
+    /// it is the current tree, the first of the rest is made current, and
+    /// the current tree that is the only one is not destroyed, which is
+    /// [`Error::InvalidRequest`], with nothing deleted.
     pub fn destroy(self) -> Result<()> {
+        forget(registered(&self.registry, self.tree.root())?)?;
         self.tree.destroy()
     }
 
     /// Destroy the tree and everything in its directory: see
-    /// [`Tree::nuke`].
+    /// [`Tree::nuke`]. It is forgotten in the registry as
+    /// [`Orbital::destroy`] forgets it.
     pub fn nuke(self) -> Result<()> {
+        forget(registered(&self.registry, self.tree.root())?)?;
         self.tree.nuke()
     }
 
@@ -718,6 +738,38 @@ impl Orbital {
         let entry = repository_named(&self.tree, named)?;
         set_channel(&*self.remote, &entry, id, channel, add)
     }
+}
+
+/// Where the registry of trees is: where it was said to be, or the user's.
+fn registry_dir(said: &Option<PathBuf>) -> Result<PathBuf> {
+    match said {
+        Some(dir) => Ok(dir.clone()),
+        None => user_dir(),
+    }
+}
+
+/// The registry, and the name it has the tree at `root` under, where it has
+/// it and may forget it.
+fn registered(said: &Option<PathBuf>, root: &Path) -> Result<Option<(Registry, crate::Name)>> {
+    let Some(registry) = Registry::open(&registry_dir(said)?)? else {
+        return Ok(None);
+    };
+    let Some(found) = registry.find(root)? else {
+        return Ok(None);
+    };
+    // said before anything is deleted
+    registry.may_forget(&found.name)?;
+    Ok(Some((registry, found.name)))
+}
+
+/// Forget a tree that is about to be destroyed: while it is there, so that
+/// which tree is current is known and another can be made current.
+fn forget(registered: Option<(Registry, crate::Name)>) -> Result<()> {
+    if let Some((mut registry, name)) = registered {
+        registry.forget(&name)?;
+        log::info!("forgot the tree {name}");
+    }
+    Ok(())
 }
 
 /// The chooser, to ask.

@@ -258,21 +258,59 @@ impl Registry {
         tx.commit().map_err(db)
     }
 
-    /// Take a tree out of the registry, and leave its files. If it is the
-    /// current tree, no tree is current afterwards.
+    /// Whether the tree of a name may be forgotten: the current tree may
+    /// not while it is the only one the registry has, so that there is a
+    /// current tree for as long as there was one.
     ///
     /// # Errors
     ///
-    /// [`Error::NoSuchTree`] if the registry has no tree of the name.
-    pub fn forget(&mut self, name: &Name) -> Result<Registered> {
+    /// [`Error::NoSuchTree`] if the registry has no tree of the name, and
+    /// [`Error::InvalidRequest`] for the current tree where there is no
+    /// other.
+    pub fn may_forget(&self, name: &Name) -> Result<()> {
         let tree = self.get(name)?;
-        if self.current()?.as_ref() == Some(&tree) {
-            let link = self.dir.join(CURRENT);
-            fs::remove_file(&link).map_err(io_at(&link))?;
+        if self.current()?.as_ref() != Some(&tree) {
+            return Ok(());
         }
+        let trees: u32 = self
+            .conn
+            .query_row("SELECT count(*) FROM tree", [], |row| row.get(0))
+            .map_err(db)?;
+        match trees {
+            1 => Err(Error::InvalidRequest(
+                name.to_string(),
+                "it is the current tree, and the only one: there is no other to make current",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Take a tree out of the registry, and leave its files. Where it is
+    /// the current tree, the first of the rest, in the order of their
+    /// names, that is at its path is made current, and where none is, no
+    /// tree is current afterwards.
+    ///
+    /// # Errors
+    ///
+    /// As [`Registry::may_forget`]: the current tree is not forgotten while
+    /// it is the only one.
+    pub fn forget(&mut self, name: &Name) -> Result<Registered> {
+        self.may_forget(name)?;
+        let tree = self.get(name)?;
+        let was_current = self.current()?.as_ref() == Some(&tree);
         self.conn
             .execute("DELETE FROM tree WHERE name = ?1", params![name.as_str()])
             .map_err(db)?;
+        if was_current {
+            let next = self.list()?.into_iter().find(|listed| !listed.missing);
+            match next {
+                Some(next) => self.switch(&next.tree.name)?,
+                None => {
+                    let link = self.dir.join(CURRENT);
+                    fs::remove_file(&link).map_err(io_at(&link))?;
+                }
+            }
+        }
         Ok(tree)
     }
 
