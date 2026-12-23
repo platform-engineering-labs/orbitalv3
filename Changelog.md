@@ -3,7 +3,24 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
-## Unreleased
+## v0.2.0 - 2026-12-23
+
+- `ops bootstrap publish`, `list` and `remove` publish a program that is fetched before there is
+  an `ops`: where it is fetched from, and its signature in the publisher's DNS. Which platform a
+  program is for is read from it. The release of `ops` uses it.
+- `ops version` says which `ops` this is. `--version` is no longer a flag of every command.
+- `ops repo init` takes the address a repository is to be made at, and needs no tree.
+- Every argument a command takes by its place is described in its help.
+- Where there is no solution, what cannot be done is said in words, and not by a job's place.
+- opki is v0.3.0.
+
+## v0.1.0 - 2026-12-23
+
+The first release: the library, in every layer but credentials, and `ops`, the command line, with
+`setup.sh`, which gets it. `ops` is packaged with itself and published to
+`platform.engineering/pel`.
+
+What follows is what was written of the first layers as they were built.
 
 Orbital is released when every layer is done. So far there are the model and the archive, as a Rust
 library. They are the first layers of the rewrite of
