@@ -10,6 +10,8 @@ mod change;
 #[cfg(unix)]
 mod names;
 mod obtain;
+#[cfg(feature = "dns")]
+mod online;
 #[cfg(unix)]
 mod read;
 
@@ -20,5 +22,7 @@ pub use names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, 
 #[cfg(unix)]
 pub use obtain::Archives;
 pub use obtain::{Obtained, obtain};
+#[cfg(feature = "dns")]
+pub use online::Online;
 #[cfg(unix)]
 pub use read::{PackageStatus, available, contents, info, status};

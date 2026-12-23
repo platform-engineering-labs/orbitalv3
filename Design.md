@@ -1579,3 +1579,21 @@ A package is named with its publisher, `a.example/formae`. A name that is given 
   version, a release or a build as the request says; to remove, the name, and whether what
   needs it goes too; to update, the name. To update with no names is the one job that updates
   every installed package.
+
+### What is outside a tree
+
+What a refresh and a change reach outside a tree is handed to them, and this is what is handed
+in where nothing else is: a publisher's trust read from DNS, and a repository reached where its
+address says.
+
+- **A publisher's trust** is read with opki, which answers only with what DNSSEC validates: its
+  roots by its name, everything a snapshot holds again, and the certificates of a key by the
+  key. What it is read through can be given, which is how it is tested without a network.
+- **A repository** is reached by the kind its address is: a directory, HTTPS, or a bucket. It
+  is reached with what the machine has for credentials, and no more, until credentials are
+  built.
+- **It is apart from the rest of the engine,** so that a program which looks nothing up does not
+  carry a resolver: in Rust behind the feature `dns`, and in Go in a package of its own. A
+  repository in a bucket is `invalid-repository` in a program that was built without the store
+  for one.
+- **The time** a snapshot was fetched is the machine's.

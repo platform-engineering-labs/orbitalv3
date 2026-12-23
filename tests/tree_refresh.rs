@@ -1108,3 +1108,118 @@ mod obtaining {
         );
     }
 }
+
+/// What is outside a tree as it really is, with DNS answered from memory in
+/// the records opki publishes, and a repository in a directory.
+#[cfg(all(feature = "dns", unix))]
+mod online {
+    use super::*;
+    use orbital::{
+        engine::{Online, apply, propose},
+        opki::dns::{Lookup, TxtAnswer, TxtRrset, desired_records},
+        repository::FsStore,
+        solve::Job,
+    };
+    use std::{future::Future, pin::Pin, sync::Mutex};
+
+    /// A zone: the record sets there are, and the names that were asked.
+    struct Zone {
+        sets: BTreeMap<String, TxtRrset>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl Lookup for Zone {
+        fn txt<'a>(
+            &'a self,
+            name: &'a str,
+        ) -> Pin<Box<dyn Future<Output = orbital::opki::Result<TxtAnswer>> + Send + 'a>> {
+            Box::pin(async move {
+                self.asked.lock().unwrap().push(name.to_string());
+                Ok(match self.sets.get(name) {
+                    Some(set) => TxtAnswer::Records {
+                        values: set.values.clone(),
+                        ttl: set.ttl,
+                    },
+                    None => TxtAnswer::Absent { ttl: 300 },
+                })
+            })
+        }
+    }
+
+    #[test]
+    fn a_tree_is_refreshed_and_changed_from_dns_and_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let publisher: Domain = "a.example".parse().unwrap();
+        let (key, trust) = signer("a.example", NOW);
+        // the publisher's records, as opki publishes them
+        let records = desired_records(&publisher, &trust.certs, 300, 255).unwrap();
+        let zone = Zone {
+            sets: records
+                .into_iter()
+                .map(|set| (set.name.clone(), set))
+                .collect(),
+            asked: Mutex::new(Vec::new()),
+        };
+        // and its repository, in a directory
+        let root = dir.path().join("repos/a.example/main");
+        let store = FsStore::new(&root);
+        let repository = Repository::new(&store, publisher.clone(), "main".parse().unwrap());
+        repository.init().unwrap();
+        let archive = build(dir.path(), "a.example", "lib@1.0.0", "linux-arm64", &key);
+        repository.publish(&[archive], &[stable()], 0).unwrap();
+
+        let config = TreeConfig::new(platform("linux-arm64")).unwrap();
+        let mut tree = Tree::init(&dir.path().join("tree"), &config).unwrap();
+        let mut state = tree.state().unwrap();
+        for address in [
+            format!("file://{}", root.display()),
+            // a publisher that has nothing in DNS
+            format!("file://{}/repos/b.example/main", dir.path().display()),
+        ] {
+            let entry = TrustEntry::new(address.parse().unwrap(), [stable()].into());
+            state.add_repository(&entry).unwrap();
+        }
+        drop(state);
+
+        let online = Online::with_lookup(zone).unwrap();
+        let now = OffsetDateTime::now_utc();
+        let refreshed = tree.refresh(&online, now).unwrap();
+        assert_eq!(
+            said(&refreshed),
+            [
+                "a.example/main: linux-arm64 changed, linux-all absent, all-all absent",
+                "b.example/main: trust-lookup",
+            ]
+        );
+        // the roots by the publisher's name, and then the key that signed
+        let snapshot = tree.snapshot(&publisher, now).unwrap().unwrap();
+        assert_eq!(snapshot.trust.roots, trust.roots);
+        assert_eq!(snapshot.trust.certs.len(), 3);
+        assert!(!snapshot.stale);
+        assert_eq!(kept(&tree, "a.example", "linux-arm64"), ["lib@1.0.0"]);
+
+        // a second refresh looks nothing up: the snapshot has not run out
+        let asked = online_asked(&online);
+        tree.refresh(&online, now).unwrap();
+        // but for the publisher that has nothing, which is tried again
+        let again: Vec<String> = online_asked(&online)[asked.len()..].to_vec();
+        assert!(
+            again.iter().all(|name| name.contains("b.example")),
+            "{again:?}"
+        );
+
+        let name = "a.example/lib".parse().unwrap();
+        let jobs = [Job::Install(orbital::Requirement::any(
+            name,
+            orbital::Method::Depends,
+        ))];
+        let proposal = propose(&tree, &jobs).unwrap();
+        apply(&mut tree, &online, &proposal, now).unwrap().unwrap();
+        let text = std::fs::read_to_string(tree.root().join("bin/lib")).unwrap();
+        assert_eq!(text, "lib 1.0.0");
+    }
+
+    fn online_asked(online: &Online<Zone>) -> Vec<String> {
+        online.lookup().asked.lock().unwrap().clone()
+    }
+}

@@ -1124,7 +1124,16 @@ Work in opki and opki-go, not in orbital (change 4).
   did. Now a refresh is told the keys that signed what a repository lists before it verifies
   any of it, looks up the ones the snapshot lacks, and verifies once; getting a package does
   the same for the keys that signed it. What stands in for DNS in the tests gives roots by
-  name and a key's certificates by key, as DNS does. `install`, `remove` and `update` by name wait for the object they are calls of.
+  name and a key's certificates by key, as DNS does.
+  **The fifth, what is outside a tree as it really is** (2026-12-22): a publisher's trust read
+  from DNS with opki's resolver, and a repository reached where its address says, in a
+  directory, over HTTPS or in a bucket, with what the machine has for credentials. In Rust
+  it is behind the feature `dns`, which is not on unless asked for, as `s3` is not; in Go the
+  resolver is in a package of its own, `engine/dns`, and a bucket's store is handed in. It is
+  tested with DNS answered from memory in the records opki publishes, and not against DNS
+  itself. **Not done:** a repository that was added by its shorthand is reached at the
+  address the tree has for it, and is not looked up again. `install`, `remove` and `update`
+  by name wait for the object they are calls of.
 
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.
