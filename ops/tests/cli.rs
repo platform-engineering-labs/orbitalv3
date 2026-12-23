@@ -176,6 +176,18 @@ fn what_goes_wrong_is_said_with_its_code() {
     assert!(!root.join("x").exists());
     // what clap refuses ends as clap ends it
     assert_eq!(ops(home.path(), &["install"]).code, 2);
+    // the version is a command, and no flag of every command
+    let version = ops(home.path(), &["version"]);
+    assert_eq!(
+        version.out.trim(),
+        concat!("ops ", env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(
+        json(&ops(home.path(), &["--json", "version"]))["version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(ops(home.path(), &["--version"]).code, 2);
+    assert_eq!(ops(home.path(), &["list", "--version"]).code, 2);
 }
 
 #[test]
@@ -329,4 +341,87 @@ fn a_package_is_built_signed_and_published() {
         json(&ops(home.path(), &["--json", "repo", "check"]))["sound"],
         true
     );
+}
+
+#[cfg(feature = "bootstrap")]
+#[test]
+fn a_program_is_placed_by_what_it_is_for() {
+    let home = tempfile::tempdir().unwrap();
+    let to = format!("file://{}", home.path().join("get").display());
+    // this program, which is for the machine the test runs on
+    let program = env!("CARGO_BIN_EXE_ops");
+    let (os, arch) = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => ("darwin", "arm64"),
+        ("linux", "aarch64") => ("linux", "arm64"),
+        ("linux", "x86_64") => ("linux", "x8664"),
+        other => panic!("there is no ops for {other:?}"),
+    };
+
+    // where it would go is said, and nothing is published: the version is
+    // the environment's, with or without its v
+    let said = Command::new(program)
+        .args([
+            "--json",
+            "bootstrap",
+            "publish",
+            "--name",
+            "ops",
+            "--to",
+            &to,
+        ])
+        .args(["--url", "https://hub.example/get/", "--dry-run", program])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env("VERSION", "v1.4.0")
+        .output()
+        .unwrap();
+    assert!(
+        said.status.success(),
+        "{}",
+        String::from_utf8_lossy(&said.stderr)
+    );
+    let said: Value = serde_json::from_slice(&said.stdout).unwrap();
+    assert_eq!(said["version"], "1.4.0");
+    assert_eq!(said["would_publish"][0]["platform"], format!("{os}-{arch}"));
+    assert_eq!(
+        said["would_publish"][0]["uri"],
+        format!("https://hub.example/get/{os}-{arch}/ops@1.4.0")
+    );
+    assert!(!home.path().join("get").exists());
+
+    // a version that a script could not compare, a file that is no program,
+    // and publishing with no key to sign with, are refused
+    let refused = |args: &[String]| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let ran = ops(home.path(), &args);
+        assert_eq!(ran.code, 1, "{args:?}");
+        ran.err
+    };
+    let publish = ["bootstrap", "publish", "--name", "ops", "--to", &to];
+    fn joined<'a>(first: &[&'a str], more: &[&'a str]) -> Vec<&'a str> {
+        [first, more].concat()
+    }
+    let with = |more: &[&str]| -> Vec<String> {
+        joined(&publish, more)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    assert!(
+        refused(&with(&["--version", "1.4.0-rc.1", "--dry-run", program]))
+            .contains("major.minor.patch")
+    );
+    let script = home.path().join("script");
+    std::fs::write(&script, "#!/bin/sh\n").unwrap();
+    assert!(
+        refused(&with(&[
+            "--version",
+            "1.4.0",
+            "--dry-run",
+            script.to_str().unwrap()
+        ]))
+        .contains("--platform")
+    );
+    assert!(refused(&with(&["--version", "1.4.0", program])).contains("keypair import"));
+    assert!(!home.path().join("get").exists());
 }

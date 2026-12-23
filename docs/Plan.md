@@ -1328,6 +1328,18 @@ for S3 uses what the machine has, or nothing.
   program in DNS, checked it, made a tree and installed the package into it, on
   `darwin-arm64`. **Not tried:** any of it on Linux, withdrawing old versions, and a tree
   that root owns.
+- **`ops bootstrap`** (asked for and built 2026-12-23) publishes a program that is fetched
+  before there is an `ops`: `bootstrap publish`, `list` and `remove`. It took the place, in
+  the release, of building opki, copying to the bucket by hand and a script that withdrew old
+  versions. Which platform a program is for is read from it, where it goes and where it is
+  fetched from follow from that, and its version is the environment's. Its rules are in
+  `Design.md`. It is in the `ops` crate, behind the feature `bootstrap`, which is on: it adds
+  about 5 MB to the program, for a DNS provider's client.
+  - **Tried:** listing what is published, from DNS, and a dry run over the three programs of
+    v0.1.0, which lands where they are. **Not tried:** publishing and withdrawing through it,
+    which the next release does.
+  - opki is now v0.3.0 in the library too. opki-go is as it was: nothing the library uses
+    changed.
 - **What a release that `setup.sh` can install took:**
   - **The program alone and its signature records** (written 2026-12-23, not run). The
     workflow puts each platform's program at

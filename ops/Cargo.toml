@@ -10,7 +10,17 @@ repository = "https://github.com/platform-engineering-labs/orbitalv3"
 name = "ops"
 path = "src/main.rs"
 
+[features]
+default = ["bootstrap"]
+# Publishing a program that is fetched before there is an `ops` to open a
+# package: its upload, and its signature in DNS. Only a publisher uses it, and
+# it brings a DNS provider's client.
+bootstrap = ["dep:opki", "dep:tokio"]
+
 [dependencies]
+# The same opki the library has, with what publishes to a DNS provider.
+opki = { git = "https://github.com/platform-engineering-labs/opki", tag = "v0.3.0", default-features = false, features = ["dns", "route53"], optional = true }
+tokio = { version = "1.55.0", default-features = false, features = ["rt"], optional = true }
 charmed-lipgloss = "0.3.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 dialoguer = "0.12.1"

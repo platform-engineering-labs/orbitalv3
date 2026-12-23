@@ -41,10 +41,8 @@ env:
   # and a version, at <platform>/ops@<version>, so that what a signature in
   # DNS points at never changes under it
   BINARIES: s3://hub.platform.engineering/get/binaries
-  BINARIES_URL: https://hub.platform.engineering/get/binaries
-  # who publishes, and the opki that publishes the program's signatures
+  # who publishes
   PUBLISHER: platform.engineering
-  OPKI_VERSION: v0.3.0
   # how many versions of the program alone are kept: older ones are withdrawn
   KEEP_VERSIONS: 5
 
@@ -125,7 +123,7 @@ jobs:
         run: |
           mkdir -p ops/dist/bin out
           cp target/release/ops ops/dist/bin/ops
-          ops/dist/bin/ops --version
+          ops/dist/bin/ops version
       - name: Keep the signing key
         run: ops/dist/bin/ops keypair import --env OPS_PKG_CRT OPS_PKG_KEY
       - name: Package and sign
@@ -183,6 +181,11 @@ jobs:
   # The program alone, and its signatures in DNS: what setup.sh finds and
   # fetches before there is an ops to open a package. Not for a pre-release:
   # only plain versions are published, so that a script can compare them.
+  #
+  # `ops bootstrap publish` does all of it: which platform each program is for
+  # is read from the program, each is put at <platform>/ops@<version>, their
+  # signatures are published in one change, and versions older than the
+  # newest few are withdrawn.
   bootstrap:
     needs: publish
     if: ${{ !contains(inputs.version, '-') }}
@@ -190,71 +193,29 @@ jobs:
     permissions:
       contents: read
       id-token: write # to assume the AWS role through OIDC
+    env:
+      OPS_PKG_CRT: ${{ secrets.OPS_PKG_CRT }}
+      OPS_PKG_KEY: ${{ secrets.OPS_PKG_KEY }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: opki-${{ env.OPKI_VERSION }}
-      - name: Install opki
-        run: cargo install --locked --git https://github.com/platform-engineering-labs/opki --tag "$OPKI_VERSION"
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
           aws-region: ${{ vars.AWS_RELEASE_REGION }}
-      - name: Put the programs where they are fetched from
+      - name: Publish the programs and their signatures
         run: |
-          for platform in linux-x8664 linux-arm64 darwin-arm64; do
-            aws s3 cp "out/ops-${VERSION#v}-$platform" "$BINARIES/$platform/ops@${VERSION#v}" \
-              --content-type application/octet-stream \
-              --cache-control "public, max-age=31536000, immutable"
-          done
-      # Only the name's signature records are changed. A release adds its own
-      # beside the ones that are there: setup.sh takes the newest.
-      - name: Publish their signatures
-        env:
-          OPS_PKG_KEY: ${{ secrets.OPS_PKG_KEY }}
-        run: |
-          umask 077
-          key="$RUNNER_TEMP/signer.key.pem"
-          printf '%s\n' "$OPS_PKG_KEY" > "$key"
-          trap 'rm -f "$key"' EXIT
-          for platform in linux-x8664 linux-arm64 darwin-arm64; do
-            opki sig publish "out/ops-${VERSION#v}-$platform" \
-              --name ops \
-              --uri "$BINARIES_URL/$platform/ops@${VERSION#v}" \
-              --tag "ver=${VERSION#v}" --tag "os=${platform%-*}" --tag "arch=${platform#*-}" \
-              --key "$key" --domain "$PUBLISHER" --backend route53 --yes
-          done
-          opki sig list "$PUBLISHER" ops
-      # A record set holds only so many, and a bucket is not an archive: what
-      # is older than the newest few is withdrawn. Its record goes first, so
-      # that none points at a program that is not there. What DNS says may be
-      # a little behind what was just published, which only makes this keep
-      # one more for now.
-      - name: Withdraw the old ones
-        run: |
-          opki --json sig list "$PUBLISHER" ops > "$RUNNER_TEMP/sigs.json"
-          old=$(jq -r '[.signed[].tags.ver | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))]
-            | unique | sort_by(split(".") | map(tonumber)) | reverse
-            | .[(env.KEEP_VERSIONS | tonumber):] | .[]' "$RUNNER_TEMP/sigs.json")
-          for version in $old; do
-            [ "$version" != "${VERSION#v}" ] || continue
-            uris=$(jq -r --arg v "$version" '.signed[] | select(.tags.ver == $v) | .uri' "$RUNNER_TEMP/sigs.json")
-            withdrawn=()
-            for uri in $uris; do withdrawn+=(--uri "$uri"); done
-            echo "withdrawing ops $version"
-            opki sig remove --name ops "${withdrawn[@]}" --domain "$PUBLISHER" --backend route53 --yes
-            for uri in $uris; do
-              # only what is where the programs are put is deleted
-              case "$uri" in
-                "$BINARIES_URL"/*) aws s3 rm "$BINARIES${uri#"$BINARIES_URL"}" ;;
-              esac
-            done
-          done
+          ops="out/ops-${VERSION#v}-linux-x8664"
+          chmod 755 "$ops"
+          "$ops" keypair import --env OPS_PKG_CRT OPS_PKG_KEY
+          "$ops" bootstrap publish --name ops --to "$BINARIES" --keep "$KEEP_VERSIONS" \
+            out/ops-"${VERSION#v}"-*
+          "$ops" bootstrap list "$PUBLISHER" ops
+      - name: The signing key is not left behind
+        if: always()
+        run: rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/orbital"
 
   # The tag and the GitHub release, once everything is published.
   release:

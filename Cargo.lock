@@ -241,6 +241,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "aws-sdk-route53"
+version = "1.143.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8b90a5c9a24b6aa9fc94862a7771ff1dcdd8da446fe1b41ad9a320d463aae96"
+dependencies = [
+ "arc-swap",
+ "aws-credential-types",
+ "aws-runtime",
+ "aws-smithy-async",
+ "aws-smithy-http",
+ "aws-smithy-json",
+ "aws-smithy-observability",
+ "aws-smithy-runtime",
+ "aws-smithy-runtime-api",
+ "aws-smithy-schema",
+ "aws-smithy-types",
+ "aws-smithy-xml",
+ "aws-types",
+ "fastrand",
+ "regex-lite",
+ "tracing",
+]
+
+[[package]]
 name = "aws-sdk-s3"
 version = "1.166.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2081,10 +2105,12 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "opki"
-version = "0.2.0"
-source = "git+https://github.com/platform-engineering-labs/opki?tag=v0.2.0#cb1b938fda4f573607ad079d6e33d8c6b3a69c8d"
+version = "0.3.0"
+source = "git+https://github.com/platform-engineering-labs/opki?tag=v0.3.0#59d62d5b05618042a22a1e8438dc28e3e08c5cee"
 dependencies = [
+ "aws-config",
  "aws-lc-rs",
+ "aws-sdk-route53",
  "base64",
  "critical-section",
  "hex",
@@ -2109,12 +2135,14 @@ dependencies = [
  "dialoguer",
  "indicatif",
  "log",
+ "opki",
  "orbital",
  "pelz",
  "serde",
  "serde_json",
  "tempfile",
  "time",
+ "tokio",
 ]
 
 [[package]]

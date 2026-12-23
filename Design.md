@@ -2086,6 +2086,38 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
 - **What is built** takes what is in `dist` beside its Opkgfile, laid out as it is to be in a
   tree, unless it is said where.
 
+### Programs that are fetched before there is an `ops`
+
+A package is opened by `ops`. What gets `ops` itself, `setup.sh`, has no `ops` yet, so the
+program it fetches is published as a file on its own, with its signature in the publisher's DNS,
+where a script can find it and check it. `ops bootstrap` publishes such a program. It is for
+`ops`, and for any other program that has to be had the same way.
+
+- **Where a program is put.** Under a place that is said, at `<platform>/<name>@<version>`:
+  `linux-arm64/ops@1.4.0`. A release adds a program beside the ones that are there, and nothing
+  that is published is ever written over: what a signature points at does not change under it.
+- **Which platform a program is for is read from the program:** an ELF file is for Linux and a
+  Mach-O file for macOS, and each says its processor. A file that is neither, or is for more than
+  one processor, is refused unless its platform is said.
+- **Its version** is said, or is `VERSION` in the environment, as a build's is. It is a plain
+  `major.minor.patch`, with or without a `v` before it, so that a script can compare versions as
+  three numbers.
+- **Where it is fetched from** is said, or follows from where it is put: a bucket that is named
+  for the host that serves it, `s3://hub.example/get`, is fetched from `https://hub.example/get`.
+  What was taken for it is said before anything is published.
+- **Its signature** is made with the publisher's key in the user's key store, the key packages
+  are signed with, and published at `<name>._sig._opki.<publisher>` with opki, with where the
+  program is fetched from and the tags `ver`, `os` and `arch`. The publisher is the one whose
+  key is kept, where there is one, and is said otherwise.
+- **The order.** Every program is put where it is fetched from, and then the signatures of all
+  of them are published in one change. So a record never points at a program that is not there.
+- **Old versions are withdrawn** where a number to keep is said: every version older than the
+  newest that many. Their records go first, and then the programs.
+- **What is published is listed** from DNS, validated as every lookup is, and a version is
+  withdrawn by its name and version.
+- **Only Route 53** is published to, which is the one provider opki has. A publisher whose
+  domain delegates its records is not handled yet.
+
 The commands:
 
 | | |
@@ -2098,3 +2130,5 @@ The commands:
 | a repository | `repo init`, `reset`, `prune`, `check`, `repair`, `gc`, and `publish`, `yank`, `channel add`, `channel remove` |
 | archives | `opkg build`, `sign`, `info`, `contents`, `extract`, `validate` |
 | signing keys | `keypair import`, `list`, `remove` |
+| programs fetched before there is an `ops` | `bootstrap publish`, `list`, `remove` |
+| the program itself | `version`: which `ops` this is. It is a command, and no flag of every command |

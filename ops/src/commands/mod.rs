@@ -1,6 +1,8 @@
 //! What each command does.
 
 mod archives;
+#[cfg(feature = "bootstrap")]
+mod bootstrap;
 mod packages;
 mod repos;
 mod transactions;
@@ -22,6 +24,13 @@ use serde_json::{Value, json};
 /// Do what was asked.
 pub fn run(cli: &Cli, out: &Out) -> Result<()> {
     match &cli.command {
+        Command::Version => {
+            let version = env!("CARGO_PKG_VERSION");
+            out.say(serde_json::json!({"version": version}), |_| {
+                format!("ops {version}")
+            });
+            Ok(())
+        }
         Command::Install(_)
         | Command::Remove(_)
         | Command::Update(_)
@@ -44,6 +53,8 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         | Command::Channel { .. } => repos::run(cli, out),
         Command::Opkg { command } => archives::opkg(cli, out, command),
         Command::Keypair { command } => archives::keypair(cli, out, command),
+        #[cfg(feature = "bootstrap")]
+        Command::Bootstrap { command } => bootstrap::run(cli, out, command),
     }
 }
 

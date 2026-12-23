@@ -48,7 +48,7 @@ members = ["ops"]
 # Signing and verification, and the types they are written in: the publisher
 # is an opki domain, a file's digest an opki digest, a signature an opki
 # envelope. Without its features opki does no I/O.
-opki = { git = "https://github.com/platform-engineering-labs/opki", tag = "v0.2.0", default-features = false }
+opki = { git = "https://github.com/platform-engineering-labs/opki", tag = "v0.3.0", default-features = false }
 # The error-code convention.
 pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.0" }
 # The solver that solving is done with: one answer, the same in every implementation.

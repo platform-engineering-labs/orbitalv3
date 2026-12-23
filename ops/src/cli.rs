@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 /// The command line of Orbital, a packaging system.
 #[derive(Debug, Parser)]
-#[command(name = "ops", version, propagate_version = true)]
+#[command(name = "ops")]
 pub struct Cli {
     /// The tree to work on, where it is not the current one.
     #[arg(long, global = true, value_name = "PATH", env = "OPS_TREE")]
@@ -110,6 +110,77 @@ pub enum Command {
     Keypair {
         #[command(subcommand)]
         command: Keypair,
+    },
+    /// Programs that are fetched before there is an ops: what setup.sh finds in DNS.
+    #[cfg(feature = "bootstrap")]
+    Bootstrap {
+        #[command(subcommand)]
+        command: Bootstrap,
+    },
+    /// Say which version of ops this is.
+    Version,
+}
+
+#[cfg(feature = "bootstrap")]
+#[derive(Debug, Subcommand)]
+pub enum Bootstrap {
+    /// Put programs where they are fetched from, and publish their signatures in DNS.
+    ///
+    /// Each goes to <to>/<platform>/<name>@<version>, and which platform it is for is read
+    /// from the program. It is signed with the publisher's key, which the key store has.
+    Publish {
+        /// The programs: one to a platform.
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// The name they are published under.
+        #[arg(long)]
+        name: String,
+        /// Their version: major.minor.patch, with or without a v.
+        #[arg(long, env = "VERSION")]
+        version: String,
+        /// Where they are put: an s3 or file address.
+        #[arg(long, value_name = "ADDRESS")]
+        to: String,
+        /// Where they are fetched from [default: https://, for a bucket named for its host].
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// Withdraw every version older than the newest this many.
+        #[arg(long, value_name = "COUNT")]
+        keep: Option<usize>,
+        /// The publisher. The one whose key is kept, where there is one.
+        #[arg(long)]
+        publisher: Option<String>,
+        /// The platform of the one program, where it cannot be read from it.
+        #[arg(long, value_name = "OS-ARCH")]
+        platform: Option<String>,
+        /// Say where each would be published, and publish nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// List the programs a publisher publishes under a name, from DNS.
+    List {
+        /// The publisher: its domain.
+        publisher: String,
+        /// The name the programs are published under.
+        name: String,
+    },
+    /// Withdraw a version: its signatures, and with --to its programs.
+    Remove {
+        /// The name the programs are published under.
+        #[arg(long)]
+        name: String,
+        /// The version to withdraw.
+        #[arg(long)]
+        version: String,
+        /// Where its programs are, to delete them too.
+        #[arg(long, value_name = "ADDRESS")]
+        to: Option<String>,
+        /// Where they are fetched from, where that does not follow from --to.
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// The publisher. The one whose key is kept, where there is one.
+        #[arg(long)]
+        publisher: Option<String>,
     },
 }
 
