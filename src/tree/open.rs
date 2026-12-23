@@ -168,6 +168,12 @@ impl Tree {
         let lock = data.join(LOCK_FILE);
         File::create(&lock).map_err(io_at(&lock))?;
         readable(&lock, 0o644)?;
+        // the database is there from the start, so that what only reads
+        // the tree finds one
+        drop(super::state::State::open(
+            &data.join(STATE_FILE),
+            Access::Writable,
+        )?);
         // the configuration is what makes the directory a tree, and is
         // written last and whole
         let staged = tempfile::NamedTempFile::new_in(&data).map_err(io_at(&data))?;
@@ -177,12 +183,6 @@ impl Tree {
         staged
             .persist(&file)
             .map_err(|error| io_at(&file)(error.error))?;
-        // the database is there from the start, so that what only reads
-        // the tree finds one
-        drop(super::state::State::open(
-            &data.join(STATE_FILE),
-            Access::Writable,
-        )?);
         Tree::open(root, Access::Writable)
     }
 

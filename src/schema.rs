@@ -28,6 +28,9 @@ const MODULES: [(&str, &str); 6] = [
 /// What a file is evaluated with. The default lets a file read nothing.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Options {
+    /// What the file is, for what is said when it cannot be evaluated: "the
+    /// Opkgfile".
+    pub what: &'static str,
     /// What `read` may name, by scheme: `env:`, `prop:`, `file:`. With none,
     /// a file reads nothing.
     pub resources: Vec<&'static str>,
@@ -67,5 +70,5 @@ pub(crate) fn evaluate(path: &Path, options: Options) -> Result<Value> {
         .environment_variables(options.environment)
         .external_properties(options.properties)
         .eval_to_json(path)
-        .map_err(|err| Error::Pkl(err.to_string()))
+        .map_err(|err| Error::Pkl(format!("{} cannot be evaluated: {err}", options.what)))
 }

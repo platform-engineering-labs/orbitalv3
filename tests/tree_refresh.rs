@@ -2606,6 +2606,41 @@ mod obtaining {
     }
 
     #[test]
+    fn a_tree_is_not_made_with_repositories_it_cannot_have() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        // the same repository twice: nothing is made, and nothing is left
+        let made = Orbital::at(&root)
+            .remote(Box::new(publisher_only()))
+            .managed_repositories(vec![entry("a.example"), entry("a.example")])
+            .clock(now)
+            .init(&TreeConfig::new(platform("linux-arm64")).unwrap());
+        assert_eq!(made.err().unwrap().code(), "invalid-repository");
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn a_repository_with_nothing_left_in_it_is_listed_as_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut orbital = Orbital::at(dir.path().join("tree"))
+            .remote(Box::new(publisher_only()))
+            .managed_repositories(vec![entry("a.example")])
+            .clock(now)
+            .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
+            .unwrap();
+        orbital.refresh().unwrap();
+        let main: RepositoryName = "a.example/main".parse().unwrap();
+        let repository = orbital.repository(&main).unwrap();
+        let listed = repository.contents(View::All).unwrap();
+        assert!(!listed.is_empty());
+        // every platform's metadata is left there, with no package in it
+        for one in &listed {
+            repository.yank(&one.entry.header.id().unwrap()).unwrap();
+        }
+        assert!(repository.contents(View::All).unwrap().is_empty());
+    }
+
+    #[test]
     fn the_trust_list_is_made_to_be_what_a_program_says() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tree");

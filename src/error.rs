@@ -66,8 +66,9 @@ pub enum Error {
     /// A Treefile evaluated, and what it says breaks a rule.
     #[error("invalid Treefile: {0}")]
     InvalidTreefile(String),
-    /// An Opkgfile could not be evaluated.
-    #[error("the Opkgfile cannot be evaluated: {0}")]
+    /// A file that is written in Pkl could not be evaluated: an Opkgfile, a
+    /// Treefile or a tree's configuration. It says which.
+    #[error("{0}")]
     Pkl(String),
     /// A package has no file at a path.
     #[error("{0} is not a file of the package")]

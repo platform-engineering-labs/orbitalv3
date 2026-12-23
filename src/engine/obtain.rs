@@ -168,15 +168,24 @@ pub fn obtain_with(
         };
 
         if let Some(given) = files.get(id) {
-            check(given, id, trust, &policy, &mut cover)?;
-            let header = Archive::open(File::open(given).map_err(io_at(given))?)?
+            // it is copied and the copy is verified, so that what is kept
+            // is what was verified whatever becomes of the file meanwhile
+            fs::create_dir_all(&dir).map_err(io_at(&dir))?;
+            let staged = tempfile::NamedTempFile::new_in(&dir).map_err(io_at(&dir))?;
+            fs::copy(given, staged.path()).map_err(io_at(given))?;
+            let copy = staged.path();
+            check(copy, id, trust, &policy, &mut cover).map_err(|error| match error {
+                // what is said of it is said of the file that was given
+                Error::InvalidArchive(said) => Error::InvalidArchive(
+                    said.replace(&copy.display().to_string(), &given.display().to_string()),
+                ),
+                other => other,
+            })?;
+            let header = Archive::open(File::open(copy).map_err(io_at(given))?)?
                 .manifest()
                 .header()
                 .clone();
-            fs::create_dir_all(&dir).map_err(io_at(&dir))?;
             let path = dir.join(crate::archive::file_name(&header));
-            let staged = tempfile::NamedTempFile::new_in(&dir).map_err(io_at(&dir))?;
-            fs::copy(given, staged.path()).map_err(io_at(given))?;
             staged
                 .persist(&path)
                 .map_err(|error| io_at(&path)(error.error))?;

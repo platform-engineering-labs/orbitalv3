@@ -47,6 +47,8 @@ fn a_url_names_a_bucket_and_nothing_more() {
     ] {
         let error = S3Store::new(url, S3Credentials::Ambient).unwrap_err();
         assert_eq!(error.code(), "invalid-repository", "{url}");
+        // a user that was put in a URL is not said back
+        assert!(!error.to_string().contains("SECRET"), "{error}");
     }
     let keys = S3Credentials::Keys {
         access_key_id: "AKIDEXAMPLE".to_string(),

@@ -124,7 +124,7 @@ impl Step {
                 true => "added".to_string(),
                 false => "had".to_string(),
             },
-            "channel-remove" => removed(metadata.remove_from_channel(&id()?, &channel()?)?),
+            "channel-remove" => removed(metadata.remove_from_channel(&id()?, &channel()?)?.removed),
             "yank" => removed(metadata.yank(&id()?)?),
             "prune" => removed(metadata.prune(self.count.unwrap_or_default())?.removed),
             other => panic!("unknown step {other}"),

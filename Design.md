@@ -1843,13 +1843,15 @@ publisher did not make it, and `trust-lookup` where the trust cannot be looked u
   no package put there is left, and the directory itself goes only if it is then empty. It is
   of a tree that was opened to be changed.
 - **A tree that is destroyed is forgotten.** Orbital on a tree takes it out of the registry
-  before it is destroyed, where the registry has it, as a tree is forgotten: where it is the
+  once it is destroyed, where the registry has it, as a tree is forgotten: where it is the
   current tree, the first of the rest is made current, and the current tree that is the only
   one is not destroyed, which is `invalid-request`, with nothing deleted. The registry is the user's, or the one that was said when the tree was
   opened. Destroying a tree beneath that, as a tree alone, does not touch the registry.
   - **Whether the tree may be destroyed is said first:** that it was opened to be changed, and
     for one destroyed with everything in it, that its directory is not `/`. A tree that may not
     be is not forgotten, and the registry is as it was.
+  - **Whether it may be forgotten is said before anything is deleted, and it is forgotten
+    after:** a tree that could not be destroyed whole is still in the registry.
 - **Destroying a tree with everything in it** deletes the tree's directory whole, whoever put
   what is in it there. It is asked for apart, and is never the default. A tree whose directory
   is `/` is not destroyed so: that is `invalid-request`, with nothing deleted.

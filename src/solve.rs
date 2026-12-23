@@ -262,6 +262,8 @@ pub fn meets(candidate: &Header, requirement: &Requirement) -> bool {
 /// - [`Error::TooHard`] when the search is stopped at its limit.
 /// - [`Error::InvalidHeader`] when two installed packages have one name, and
 ///   whatever rule an installed header breaks.
+/// - [`Error::InvalidRequirement`] for a job to install whose operator and
+///   version do not go together.
 pub fn solve(
     pool: &Pool,
     installed: &[Installed],
@@ -276,6 +278,16 @@ pub fn solve(
             return Err(Error::InvalidHeader(format!(
                 "two installed packages have the name {name}"
             )));
+        }
+    }
+    for job in jobs {
+        if let Job::Install(requirement) = job {
+            // its method is not looked at, and the rest of it is
+            Requirement {
+                method: Method::Depends,
+                ..requirement.clone()
+            }
+            .validate()?;
         }
     }
     let world = World::new(pool, &held);

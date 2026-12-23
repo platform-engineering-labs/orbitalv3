@@ -533,8 +533,8 @@ impl State {
         let mut beneath = self
             .conn
             .prepare(
-                "SELECT p.publisher, p.name FROM object o JOIN package p ON p.id = o.package \
-                 WHERE o.path >= ?1 AND o.path < ?2 LIMIT 64",
+                "SELECT DISTINCT p.publisher, p.name FROM object o \
+                 JOIN package p ON p.id = o.package WHERE o.path >= ?1 AND o.path < ?2",
             )
             .map_err(db)?;
         for (name, has) in &coming {

@@ -502,12 +502,21 @@ fn channels_and_yanking_are_for_every_platform_or_the_ones_named() {
     let error = repo.yank(&app, Some(&none));
     assert_eq!(error.unwrap_err().code(), "no-such-package");
 
+    // nothing is published to no channel, and that is said of no package too
+    let error = repo.publish(&[], &[], 0);
+    assert_eq!(error.unwrap_err().code(), "invalid-channel");
+
     // taken from one channel it stays, and from its last it goes
-    repo.remove_from_channel(&app, dev, None).unwrap();
+    let taken = repo.remove_from_channel(&app, dev, None).unwrap();
+    assert!(taken[0].changed);
     assert_eq!(
         world.read(&k("linux-arm64"), &["dev", "stable"]),
         ["app@1.0.0 stable"]
     );
+    // from a channel it is not in, nothing is changed and nothing written
+    let again = repo.remove_from_channel(&app, dev, None).unwrap();
+    assert!(!again[0].changed);
+    assert!(again[0].removed.is_empty());
     let changed = repo
         .remove_from_channel(&app, stable, Some(&linux))
         .unwrap();

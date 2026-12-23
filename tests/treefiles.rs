@@ -485,3 +485,17 @@ fn cases() -> Vec<Case> {
 }
 
 vector_tests!("testdata/vectors/treefiles.json", Layout::Pretty);
+
+#[test]
+fn what_cannot_be_evaluated_is_said_to_be_the_file_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Treefile");
+    std::fs::write(&path, "amends \"orbital:/treefile.pkl\"\nos = \n").unwrap();
+    let error = orbital::engine::Treefile::load(&path).unwrap_err();
+    assert_eq!(pelz::Code::code(&error), "pkl");
+    let said = error.to_string();
+    assert!(
+        said.starts_with("the Treefile cannot be evaluated: "),
+        "{said}"
+    );
+}

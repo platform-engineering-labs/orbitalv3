@@ -218,15 +218,26 @@ impl Open {
     /// What [`Tree::init`] gives, and what adding a repository gives.
     pub fn init(mut self, config: &TreeConfig) -> Result<Orbital> {
         let root = self.root()?;
+        // what the tree is to have is looked at before anything is made, or
+        // destroyed to make room
+        let entries = self.repositories.take().unwrap_or_default();
+        let mut listed = std::collections::BTreeSet::new();
+        for entry in &entries {
+            entry.validate()?;
+            if !listed.insert(entry.repository()) {
+                return Err(Error::InvalidRepository(format!(
+                    "{} is listed more than once",
+                    entry.repository()
+                )));
+            }
+        }
         if self.force && is_tree(&root) {
             Tree::open(&root, Access::Writable)?.destroy()?;
         }
         let tree = Tree::init(&root, config)?;
         log::info!("made a tree for {} at {}", config.platform, root.display());
-        let mut state = tree.state()?;
-        for entry in self.repositories.take().unwrap_or_default() {
-            state.add_repository(&entry)?;
-        }
+        // all of them, or none
+        tree.state()?.set_repositories(&entries)?;
         Ok(self.orbital(tree))
     }
 
@@ -681,25 +692,29 @@ impl Orbital {
     }
 
     /// Destroy the tree: see [`Tree::destroy`]. A tree that the registry
-    /// has is first forgotten there, as [`Registry::forget`] does it: where
+    /// has is then forgotten there, as [`Registry::forget`] does it: where
     /// it is the current tree, the first of the rest is made current, and
     /// the current tree that is the only one is not destroyed, which is
     /// [`Error::InvalidRequest`], with nothing deleted.
     pub fn destroy(self) -> Result<()> {
-        // whether the tree may be destroyed is said before it is forgotten
+        // whether the tree may be destroyed, and forgotten, is said before
+        // anything is deleted
         self.tree.writable()?;
-        forget(registered(&self.registry, self.tree.root())?)?;
-        self.tree.destroy()
+        let registered = registered(&self.registry, self.tree.root())?;
+        self.tree.destroy()?;
+        forget(registered)
     }
 
     /// Destroy the tree and everything in its directory: see
     /// [`Tree::nuke`]. It is forgotten in the registry as
     /// [`Orbital::destroy`] forgets it.
     pub fn nuke(self) -> Result<()> {
-        // whether the tree may be destroyed is said before it is forgotten
+        // whether the tree may be destroyed, and forgotten, is said before
+        // anything is deleted
         self.tree.nukeable()?;
-        forget(registered(&self.registry, self.tree.root())?)?;
-        self.tree.nuke()
+        let registered = registered(&self.registry, self.tree.root())?;
+        self.tree.nuke()?;
+        forget(registered)
     }
 
     // --- without installing ---
@@ -783,8 +798,9 @@ fn registered(said: &Option<PathBuf>, root: &Path) -> Result<Option<(Registry, c
     Ok(Some((registry, found.name)))
 }
 
-/// Forget a tree that is about to be destroyed: while it is there, so that
-/// which tree is current is known and another can be made current.
+/// Forget a tree that was destroyed: once it is gone, so that one that
+/// could not be destroyed is still known. Where it was the current tree,
+/// another is made current.
 fn forget(registered: Option<(Registry, crate::Name)>) -> Result<()> {
     if let Some((mut registry, name)) = registered {
         registry.forget(&name)?;

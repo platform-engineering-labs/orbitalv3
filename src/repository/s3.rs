@@ -98,7 +98,13 @@ impl S3Store {
     /// - [`Error::AccessDenied`] if the machine has credentials that cannot
     ///   be used: ones that have run out are not taken for none.
     pub fn new(url: &str, credentials: S3Credentials) -> Result<S3Store> {
-        let bad = |why: &str| Error::InvalidRepository(format!("{url:?} {why}"));
+        // what is said of a URL is said without the user in it, which may be
+        // a secret
+        let shown = match url.rfind('@') {
+            Some(at) => format!("s3://{}", &url[at + 1..]),
+            None => url.to_string(),
+        };
+        let bad = |why: &str| Error::InvalidRepository(format!("{shown:?} {why}"));
         let rest = url
             .strip_prefix("s3://")
             .ok_or_else(|| bad("is not an s3 URL"))?;
@@ -297,6 +303,12 @@ fn region_of(bucket: &str) -> std::result::Result<String, String> {
         .https_only(true)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(30)))
+        // the certificates the machine trusts, as a web server is read with
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(super::https::roots())
+                .build(),
+        )
         .build()
         .new_agent();
     let response = agent

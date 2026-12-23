@@ -419,22 +419,25 @@ impl Metadata {
     }
 
     /// Take a package from a channel. One taken from its last channel is
-    /// removed. Returns the packages that were removed: this one, or none.
+    /// removed. Returns whether it was in the channel, as how many places
+    /// were taken away, and the packages that were removed: this one, or
+    /// none.
     ///
     /// # Errors
     ///
     /// [`Error::NoSuchPackage`] if the file does not have the package.
-    pub fn remove_from_channel(&mut self, id: &Id, channel: &Channel) -> Result<Vec<Id>> {
+    pub fn remove_from_channel(&mut self, id: &Id, channel: &Channel) -> Result<Pruned> {
         let tx = self.conn.transaction().map_err(db)?;
         let row = Metadata::row_of(&tx, &self.publisher, id)?;
-        tx.execute(
-            "DELETE FROM channel WHERE channel = ?1 AND package = ?2",
-            params![channel.as_str(), row],
-        )
-        .map_err(db)?;
+        let taken = tx
+            .execute(
+                "DELETE FROM channel WHERE channel = ?1 AND package = ?2",
+                params![channel.as_str(), row],
+            )
+            .map_err(db)?;
         let removed = Metadata::remove_unlisted(&tx, &self.publisher)?;
         tx.commit().map_err(db)?;
-        Ok(removed)
+        Ok(Pruned { taken, removed })
     }
 
     /// Take a package from every channel, which removes it, and record that

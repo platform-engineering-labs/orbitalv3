@@ -971,6 +971,26 @@ fn package_cases() -> Vec<Case> {
             vec![held("app@1.0.0")],
         ),
         case(
+            "what-stays-beneath-is-found-past-much-that-is-leaving",
+            {
+                // more files of a package that is leaving than are looked at
+                // at once, and after them one of a package that stays
+                let many: Vec<String> = (0..70).map(|n| format!("f:share/a{n:02}")).collect();
+                let many: Vec<&str> = many.iter().map(String::as_str).collect();
+                vec![
+                    record("big@1.0.0", &many),
+                    record("kept@1.0.0", &["f:share/z"]),
+                    clashes(&[manifest("lib@1.0.0", &["f:share"])], &["big"]),
+                ]
+            },
+            &[
+                "ok",
+                "ok",
+                "share: a.example/kept has what is beneath it, and a.example/lib has a file",
+            ],
+            vec![held("big@1.0.0"), held("kept@1.0.0")],
+        ),
+        case(
             "a-file-where-something-installed-is-beneath",
             vec![
                 record("app@1.0.0", &["f:share/doc/a"]),

@@ -118,7 +118,13 @@ impl Treefile {
     /// shape of one, and the error of whichever rule a value breaks.
     pub fn load(path: &Path) -> Result<Treefile> {
         // with nothing allowed to be read
-        let evaluated = schema::evaluate(path, schema::Options::default())?;
+        let evaluated = schema::evaluate(
+            path,
+            schema::Options {
+                what: "the Treefile",
+                ..schema::Options::default()
+            },
+        )?;
         let mut fields = Fields::new(evaluated, "the Treefile")?;
 
         let os = match fields.string("os")? {

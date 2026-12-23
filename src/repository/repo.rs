@@ -676,6 +676,12 @@ impl<S: Store> Repository<S> {
         prune: u32,
     ) -> Result<Vec<Published>> {
         self.require()?;
+        // said of nothing to publish too
+        if channels.is_empty() {
+            return Err(Error::InvalidChannel(
+                "a package is published to at least one channel".to_string(),
+            ));
+        }
         let mut offered: BTreeMap<String, Vec<Offered>> = BTreeMap::new();
         for path in archives {
             let file = File::open(path).map_err(io_at(path))?;
@@ -885,7 +891,9 @@ impl<S: Store> Repository<S> {
         platforms: Option<&[Platform]>,
     ) -> Result<Vec<Changed>> {
         self.each(platforms, Some(id), false, |_, metadata| {
-            Ok((true, metadata.remove_from_channel(id, channel)?))
+            // a package that was not in the channel changes nothing
+            let taken = metadata.remove_from_channel(id, channel)?;
+            Ok((taken.taken > 0 || !taken.removed.is_empty(), taken.removed))
         })
     }
 

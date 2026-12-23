@@ -62,6 +62,7 @@ pub fn load(path: &Path, options: &Options) -> Result<Spec> {
     let evaluated = schema::evaluate(
         path,
         schema::Options {
+            what: "the Opkgfile",
             // what `read` may name: the environment given, the platform, and
             // files
             resources: vec!["env:", "prop:", "file:"],

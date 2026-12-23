@@ -186,8 +186,8 @@ impl<'a> TrustedRepository<'a> {
         let copies = fresh(tree, remote, entry, &every, dir.path(), &mut trust, &policy)?;
         for (platform, kept) in copies {
             let metadata = Metadata::open_read_only(&kept)?;
-            let channels = metadata.channels()?;
-            for entry in metadata.entries(&channels)? {
+            // every package is in a channel, so all of them is every channel's
+            for entry in metadata.all()? {
                 listed.push(Listed { platform, entry });
             }
         }

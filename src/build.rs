@@ -371,6 +371,8 @@ impl Builder {
 
     /// Write the archive to `out`. Returns the manifest written.
     pub fn write(self, out: &mut dyn Write) -> Result<Manifest> {
+        // said before anything is compressed
+        self.header.validate()?;
         let jobs = self.jobs.unwrap_or_else(default_jobs);
         // in path order, which is the order the payload is in
         let sources: Vec<&Contents> = self

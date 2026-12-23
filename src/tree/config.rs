@@ -95,7 +95,13 @@ impl TreeConfig {
     /// [`Error::InvalidPlatform`] for a platform that is not a machine's.
     pub fn load(path: &Path) -> Result<TreeConfig> {
         // with nothing allowed to be read
-        let evaluated = schema::evaluate(path, schema::Options::default())?;
+        let evaluated = schema::evaluate(
+            path,
+            schema::Options {
+                what: "tree.pkl",
+                ..schema::Options::default()
+            },
+        )?;
         let Value::Object(mut fields) = evaluated else {
             return Err(invalid("is not an object"));
         };

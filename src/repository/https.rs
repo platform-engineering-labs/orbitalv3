@@ -29,7 +29,7 @@ use ureq::{
 ///
 /// `SSL_CERT_FILE` and `SSL_CERT_DIR` say where the machine's list is, if it
 /// is not where it usually is.
-fn roots() -> RootCerts {
+pub(crate) fn roots() -> RootCerts {
     static MACHINE: OnceLock<Option<Arc<Vec<Certificate<'static>>>>> = OnceLock::new();
     let machine = MACHINE.get_or_init(|| {
         let found = rustls_native_certs::load_native_certs();
