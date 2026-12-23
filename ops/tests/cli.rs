@@ -285,6 +285,26 @@ fn a_package_is_built_signed_and_published() {
     let listed = json(&ops(home.path(), &["--json", "repo", "list"]));
     assert_eq!(listed["repositories"][0]["repository"], "a.example/main");
     assert_eq!(ops(home.path(), &["repo", "init"]).code, 0);
+    // one is made by where it is to be, too, which needs no tree
+    let elsewhere = format!("file://{}", at("made/a.example/other"));
+    let made = json(&ops(home.path(), &["--json", "repo", "init", &elsewhere]));
+    assert_eq!(made["made"], "a.example/other");
+    assert!(home.path().join("made/a.example/other/.ops").exists());
+    assert_eq!(
+        json(&ops(home.path(), &["--json", "repo", "init", &elsewhere]))["error"]["code"],
+        "repository-exists"
+    );
+    // a web server is read and not published to: none is made there
+    let web = ops(
+        home.path(),
+        &[
+            "--json",
+            "repo",
+            "init",
+            "https://hub.example/a.example/main",
+        ],
+    );
+    assert_eq!(json(&web)["error"]["code"], "invalid-repository");
     assert_eq!(
         json(&ops(home.path(), &["--json", "repo", "init"]))["error"]["code"],
         "repository-exists"

@@ -2076,6 +2076,9 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
   where the user was asked and said no, or the command was not one `ops` takes.
 - **`plan`** says what a change would do and does nothing: of installing, removing, updating,
   applying a Treefile and reversing a transaction. It opens the tree to read.
+- **A repository is made by where it is to be,** with `repo init` and an address, which needs no
+  tree: a repository is somebody's before it is any tree's. It is made by its name too, for one
+  of a tree's, where the tree's entry says it is published to.
 - **What makes a tree** registers it under a name, and makes it the current tree where there is
   none. A new tree has no repositories until one is added.
 - **Signing keys** are the user's, in the user's key store, and never a tree's. An archive is

@@ -284,6 +284,26 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             );
             Ok(())
         }
+        // by where it is to be: no tree is needed to make a repository
+        cli::Repo::Init {
+            name: Some(address),
+        } if address.contains("://") => {
+            let address: orbital::repository::Address = parse(address)?;
+            let entry = TrustEntry::new(address, Default::default());
+            let online = orbital::engine::Online::new()?;
+            orbital::engine::Backends::operations(&online, &entry)?.init()?;
+            out.say(
+                json!({"made": entry.repository().to_string(), "address": entry.address.to_string()}),
+                |out| {
+                    format!(
+                        "made the repository {} at {}",
+                        out.name(&entry.repository().to_string()),
+                        entry.address
+                    )
+                },
+            );
+            Ok(())
+        }
         cli::Repo::Init { name } => {
             let orbital = reading(cli, out)?;
             let name = named(&orbital, name.as_deref())?;

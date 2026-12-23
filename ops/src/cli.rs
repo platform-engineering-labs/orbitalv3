@@ -56,9 +56,15 @@ pub enum Command {
         package: Option<String>,
     },
     /// Say what a package is.
-    Info { package: String },
+    Info {
+        /// The package: name or publisher/name.
+        package: String,
+    },
     /// List what an installed package has in the tree.
-    Contents { package: String },
+    Contents {
+        /// The package: name or publisher/name.
+        package: String,
+    },
     /// Bring what the tree knows of its repositories up to date.
     Refresh,
     /// Trees: where packages are installed.
@@ -125,6 +131,7 @@ pub struct Names {
 
 #[derive(Debug, Args)]
 pub struct Remove {
+    /// Packages: name or publisher/name.
     #[arg(required = true)]
     pub packages: Vec<String>,
     /// Remove what needs them too.
@@ -142,15 +149,20 @@ pub enum Plan {
     Update(Names),
     /// What applying a Treefile would do.
     Apply {
+        /// The Treefile.
         #[arg(default_value = "Treefile")]
         file: PathBuf,
     },
     /// What reversing a transaction would do.
-    Reverse { id: String },
+    Reverse {
+        /// The transaction's id.
+        id: String,
+    },
 }
 
 #[derive(Debug, Args)]
 pub struct Fetch {
+    /// Packages: name or publisher/name, either with @version.
     #[arg(required = true)]
     pub packages: Vec<String>,
     /// Where the archives are put.
@@ -186,13 +198,24 @@ pub enum Tree {
         force: bool,
     },
     /// Register a tree that is there.
-    Add { name: String, path: PathBuf },
+    Add {
+        /// The name it is registered under.
+        name: String,
+        /// Where it is.
+        path: PathBuf,
+    },
     /// List the trees that are registered.
     List,
     /// Make a tree the current one.
-    Switch { name: String },
+    Switch {
+        /// The tree's name in the registry.
+        name: String,
+    },
     /// Forget a tree: nothing of it is deleted.
-    Forget { name: String },
+    Forget {
+        /// The tree's name in the registry.
+        name: String,
+    },
     /// Destroy a tree: what packages put in it, and what Orbital keeps of it.
     Destroy {
         /// The tree. The current one, without a name.
@@ -223,16 +246,25 @@ pub enum Transaction {
     /// List the transactions, the newest last.
     List,
     /// Say what a transaction did.
-    Show { id: String },
+    Show {
+        /// The transaction's id.
+        id: String,
+    },
     /// Take up a transaction that did not finish.
     Retry {
         /// The transaction. The one that did not finish, without an id.
         id: Option<String>,
     },
     /// Close a transaction that did not finish, as it stands.
-    Abandon { id: Option<String> },
+    Abandon {
+        /// The transaction. The one that did not finish, without an id.
+        id: Option<String>,
+    },
     /// Undo what a transaction did.
-    Reverse { id: String },
+    Reverse {
+        /// The transaction's id.
+        id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -274,20 +306,44 @@ pub enum Repo {
         prune: u32,
     },
     /// Take a repository out of the tree.
-    Remove { name: String },
+    Remove {
+        /// The repository: publisher/name.
+        #[arg(value_name = "PUBLISHER/NAME")]
+        name: String,
+    },
     /// List the tree's repositories.
     List,
     /// List what a repository has.
     Contents {
+        /// The repository: publisher/name. The tree's only one, without.
+        #[arg(value_name = "PUBLISHER/NAME")]
         name: Option<String>,
         /// Every platform and channel, read from the repository now.
         #[arg(long)]
         all: bool,
     },
     /// Make a repository, where there is none.
-    Init { name: Option<String> },
+    ///
+    /// By where it is to be, which needs no tree:
+    ///
+    ///   ops repo init s3://bucket/path/publisher/name
+    ///   ops repo init file:///srv/repos/publisher/name
+    ///
+    /// or by its name, for a repository of the tree's, which is made where the tree's entry
+    /// for it says it is published to.
+    #[command(verbatim_doc_comment)]
+    Init {
+        /// Where the repository is made: an s3 or file address that ends in publisher/name.
+        /// Or a repository of the tree's, as publisher/name: the tree's only one, without.
+        #[arg(value_name = "ADDRESS | PUBLISHER/NAME")]
+        name: Option<String>,
+    },
     /// Empty a repository: everything in it is deleted.
-    Reset { name: Option<String> },
+    Reset {
+        /// The repository: publisher/name. The tree's only one, without.
+        #[arg(value_name = "PUBLISHER/NAME")]
+        name: Option<String>,
+    },
     /// Prune a repository to as many versions as its entry says.
     Prune(OfRepository),
     /// Compare a repository's archives with what it lists.
@@ -306,6 +362,7 @@ pub struct Publish {
     /// The channels they are published to.
     #[arg(long, short, required = true)]
     pub channel: Vec<String>,
+    /// The repository: publisher/name. The tree's only one, where it has one.
     #[arg(long, value_name = "PUBLISHER/NAME")]
     pub repo: Option<String>,
 }
@@ -314,14 +371,18 @@ pub struct Publish {
 pub enum Channel {
     /// Put a package in a channel.
     Add {
+        /// The package's id: publisher/name@version_buildtime.
         id: String,
+        /// The channel.
         channel: String,
         #[command(flatten)]
         of: OfRepository,
     },
     /// Take a package out of a channel. From its last, it is removed.
     Remove {
+        /// The package's id: publisher/name@version_buildtime.
         id: String,
+        /// The channel.
         channel: String,
         #[command(flatten)]
         of: OfRepository,
@@ -359,19 +420,33 @@ pub enum Opkg {
         sign: bool,
     },
     /// Sign an archive with the publisher's key.
-    Sign { archive: PathBuf },
+    Sign {
+        /// The archive: an .opkg file.
+        archive: PathBuf,
+    },
     /// Say what an archive is.
-    Info { archive: PathBuf },
+    Info {
+        /// The archive: an .opkg file.
+        archive: PathBuf,
+    },
     /// List what an archive has.
-    Contents { archive: PathBuf },
+    Contents {
+        /// The archive: an .opkg file.
+        archive: PathBuf,
+    },
     /// Extract an archive's files into a directory.
     Extract {
+        /// The archive: an .opkg file.
         archive: PathBuf,
+        /// Where the files are put.
         #[arg(long, short, default_value = ".", value_name = "DIR")]
         output: PathBuf,
     },
     /// Check that an archive is whole, and that its publisher made it.
-    Validate { archive: PathBuf },
+    Validate {
+        /// The archive: an .opkg file.
+        archive: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -392,5 +467,8 @@ pub enum Keypair {
     /// List the keys that are kept.
     List,
     /// Delete a publisher's key.
-    Remove { publisher: String },
+    Remove {
+        /// The publisher: its domain.
+        publisher: String,
+    },
 }
