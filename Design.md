@@ -970,6 +970,10 @@ No change locks a repository. Each is made to one platform's metadata like this:
    are deleted once they have been unlisted for a day, by the next change to the platform or by
    collecting garbage.
 
+Every change is made this way by the one piece of code: publishing, and each of the others.
+What differs between them is the change made to the copy at step 2 and the archives written
+at step 3, and both are done over with the rest.
+
 So a repository always reads as it did before a change or as it does after, and two publishers at
 once lose nothing of either. A change that stops part way can leave archives that no metadata
 lists, which harm no reader, and which collecting garbage deletes.
@@ -1589,6 +1593,15 @@ there is one way to work out a change, and installing, removing and updating all
   the repositories of the trust list that are used, in the channels the tree takes from each,
   for the platforms the tree takes. A repository's place in the trust list is the priority of
   its packages. Nothing is refreshed to propose: what the last refresh brought is what there is.
+- **What a tree has to choose from is read once for a change:** the packages there are to
+  install and the packages that are installed. Each name of the change is resolved in it and
+  the change is solved against it, however many packages are named. A package that was given
+  as a file is put in it ahead of every repository's of the same id.
+- **An archive is verified by the one check wherever it is verified:** one that is in the
+  cache, one that was fetched to install or to keep, and one that was given as a file. It is
+  the package it is expected to be, where one is expected; the trust is made to cover the keys
+  that signed it; its manifest verifies; and its payload holds every file the manifest
+  describes.
 - **What is installed stays as it is unless a job says otherwise:** the policy is `installed`.
   Installing one package does not bring another up to date. To update every installed package
   is the solver's `upgrade` job, which is what `update` with no names asks for.
@@ -1724,6 +1737,14 @@ address says.
   afterwards uses the one there is: two refreshes and a fetch of one repository are one client.
   A web server is only read, and a directory and a bucket are read and changed through the same
   client.
+- **A repository is changed through its operations,** and not through the objects of a store:
+  making and emptying it, publishing, yanking, putting a package in a channel and taking it
+  out, pruning, checking, repairing and collecting garbage. What opens the stores of
+  repositories says what answers them. Unless it says otherwise, that is the repository in the
+  store it is published to, which does each by reading and writing objects. A repository that
+  is in no store, as one behind a server is not, answers them itself and is never made to look
+  like a store. What a repository has is read the same way whichever it is: from the copies of
+  its metadata that a tree keeps.
 
 ### Packages that are given as files
 

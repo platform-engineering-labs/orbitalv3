@@ -1196,9 +1196,18 @@ Work in opki and opki-go, not in orbital (change 4).
   archive is no longer deleted with the change that removed it, so that a build published
   again in the meantime keeps it; a Treefile that a program made is held to the rules a file
   is read by; pruning that only takes a package from a channel is written; and two packages
-  are not fetched to one file. **Still to do:** the second, a repository's identity and a
-  handle on one, with opening, what is asked to be installed and what is exported made
-  simpler; and the third, the contracts of a store and of what reaches outside a tree.
+  are not fetched to one file. **The second, what a program is given, is done:** a repository is named
+  `publisher/reponame` and changed through a handle on one of the trust list; a tree is
+  opened at a path, as the current one or as the program's own, and what reaches outside is
+  made when it is first needed; what is asked to be installed is a package, a file or a URL;
+  a proposal is read and not made; and what `Orbital` is made of is apart from it.
+  **The third, the contracts, is done:** a store says outright what it answers, whether an
+  object is absent, unchanged or found, and whether a write was made or lost; a key is
+  checked once and a prefix is not a key; what reaches outside a tree is three things, each
+  given apart, and a client is made once for a place; and every change to a repository is one
+  loop, every archive is verified by one check, and a change reads what a tree has to choose
+  from once. A repository is changed through its operations, which is where a repository
+  server fits when there is one: nothing but the repository in a store answers them yet.
 
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.

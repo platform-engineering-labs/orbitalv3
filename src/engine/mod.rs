@@ -75,12 +75,16 @@ pub use crate::tree::{
 pub mod foundation {
     #[cfg(unix)]
     pub use super::change::{
-        apply, pool, propose, propose_exactly, propose_reversal, propose_with, retry,
+        Catalog, apply, pool, propose, propose_exactly, propose_from, propose_reversal,
+        propose_with, retry,
     };
     pub use super::fetch::{fetch, validate};
     pub use super::files::{Brought, bring, is_file};
     #[cfg(unix)]
-    pub use super::names::{install_jobs, remove_jobs, resolve, resolve_installed, update_jobs};
+    pub use super::names::{
+        install_jobs, install_jobs_in, remove_jobs, resolve, resolve_in, resolve_installed,
+        update_jobs,
+    };
     #[cfg(unix)]
     pub use super::obtain::Archives;
     pub use super::obtain::{Obtained, obtain, obtain_with};

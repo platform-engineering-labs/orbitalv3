@@ -2,7 +2,7 @@
 //! platform, and checking an archive that is in no tree.
 
 use super::{
-    obtain::Counted,
+    obtain::{Counted, verify},
     repos::{fresh, trust_to_read},
 };
 use crate::{
@@ -13,36 +13,34 @@ use crate::{
     solve::{Pool, meets},
     tree::{Event, Remote, Security, Tree, TrustEntry, covering, looked_up},
 };
-use opki::{DomainTrust, KeyId, VerifyPolicy};
+use opki::{DomainTrust, VerifyPolicy};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs::File,
     path::{Path, PathBuf},
 };
 use time::OffsetDateTime;
 
-/// Whether the archive at `path` verifies against `trust`, once that has
-/// the certificates of the keys that signed it, and is whole.
+/// Verify the archive at `path`, as every archive is verified: see
+/// [`verify`]. With `remote`, the certificates of the keys that signed it
+/// are looked up where the trust lacks them, and kept nowhere.
 fn verified(
     remote: Option<&dyn Remote>,
     path: &Path,
+    expected: Option<&Id>,
     trust: &mut DomainTrust,
     policy: &VerifyPolicy,
 ) -> Result<Id> {
-    let mut archive = Archive::open(File::open(path).map_err(io_at(path))?)?;
-    let signers: BTreeSet<KeyId> = archive
-        .manifest()
-        .signatures()
-        .map(crate::Signature::key_id)
-        .collect();
-    if let Some(remote) = remote
-        && let Some(more) = covering(remote, trust, &signers)?
-    {
-        *trust = more;
-    }
-    archive.manifest().verify(trust, policy)?;
-    archive.check_contents()?;
-    archive.manifest().header().id()
+    verify(
+        path,
+        expected,
+        trust,
+        policy,
+        &mut |trust, signers| match remote {
+            Some(remote) => covering(remote, trust, signers),
+            None => Ok(None),
+        },
+    )
 }
 
 /// Check an archive that is in no tree: that its publisher made it, and
@@ -61,7 +59,7 @@ pub fn validate(remote: &dyn Remote, path: &Path, now: OffsetDateTime) -> Result
         .publisher
         .clone();
     let mut trust = looked_up(remote, &publisher, None)?;
-    verified(Some(remote), path, &mut trust, &VerifyPolicy::at(now))
+    verified(Some(remote), path, None, &mut trust, &VerifyPolicy::at(now))
 }
 
 /// Fetch the package that meets each of `requirements`, for `platform`,
@@ -186,7 +184,7 @@ pub fn fetch(
         });
         let path = repository.fetch(found, dir)?;
         let reach = (!offline).then_some(remote);
-        if let Err(error) = verified(reach, &path, trust, &policy) {
+        if let Err(error) = verified(reach, &path, Some(id), trust, &policy) {
             let _ = std::fs::remove_file(&path);
             return Err(error);
         }

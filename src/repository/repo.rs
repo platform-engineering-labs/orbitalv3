@@ -141,6 +141,26 @@ pub struct Repository<S> {
 }
 
 /// A copy of a platform's metadata that is being changed.
+/// What one try at a change did to a copy of a platform's metadata.
+struct Step<T> {
+    /// Whether the copy was changed, and is to be written back.
+    wrote: bool,
+    /// The packages the change removed from the metadata.
+    removed: Vec<Id>,
+    /// What else the change has to say.
+    value: T,
+}
+
+/// How a change to a platform's metadata ended.
+enum Attempt<T> {
+    /// The platform has no metadata, and none was to be made.
+    Absent,
+    /// The change passed the platform over.
+    Passed,
+    /// The change was made, and written if it changed anything.
+    Done(Step<T>),
+}
+
 /// Which version of a platform's metadata a draft was made from.
 enum Version {
     /// The store had none.
@@ -678,13 +698,10 @@ impl<S: Store> Repository<S> {
         let mut published = Vec::new();
         for packages in offered.values() {
             let platform = packages[0].header.platform();
-            let mut tries = 0;
-            published.push(loop {
-                tries += 1;
-                let mut draft = self.draft(platform, true)?.expect("a draft is made");
+            let done = self.attempt(platform, true, false, |metadata| {
                 let (mut added, mut had) = (BTreeSet::new(), BTreeSet::new());
                 for package in packages {
-                    let new = draft.metadata.add(
+                    let new = metadata.add(
                         &package.header,
                         &package.signatures,
                         package.size,
@@ -695,7 +712,7 @@ impl<S: Store> Repository<S> {
                         false => had.insert(&package.id),
                     };
                 }
-                let removed = draft.metadata.prune(prune)?.removed;
+                let removed = metadata.prune(prune)?.removed;
                 for package in packages {
                     let key = ObjectKey::archive(&package.id, platform);
                     if removed.contains(&package.id) {
@@ -708,31 +725,33 @@ impl<S: Store> Repository<S> {
                         self.store.write(&key, &package.path)?;
                     }
                 }
-                if self.commit(platform, draft)? {
-                    self.sweep(platform);
-                    let order = |ids: BTreeSet<&Id>| -> Vec<Id> {
-                        let mut ids: Vec<Id> = ids
-                            .into_iter()
-                            .filter(|id| !removed.contains(id))
-                            .cloned()
-                            .collect();
-                        ids.sort_by(|a, b| {
-                            (a.name.name.as_str(), &a.version)
-                                .cmp(&(b.name.name.as_str(), &b.version))
-                        });
-                        ids
-                    };
-                    break Published {
-                        platform,
-                        added: order(added),
-                        had: order(had),
-                        removed,
-                    };
-                }
-                if tries == TRIES {
-                    return Err(self.busy(platform));
-                }
-            });
+                let order = |ids: BTreeSet<&Id>| -> Vec<Id> {
+                    let mut ids: Vec<Id> = ids
+                        .into_iter()
+                        .filter(|id| !removed.contains(id))
+                        .cloned()
+                        .collect();
+                    ids.sort_by(|a, b| {
+                        (a.name.name.as_str(), &a.version).cmp(&(b.name.name.as_str(), &b.version))
+                    });
+                    ids
+                };
+                Ok(Some(Step {
+                    wrote: true,
+                    value: (order(added), order(had)),
+                    removed,
+                }))
+            })?;
+            // a draft is always made for a platform that is published to
+            if let Attempt::Done(step) = done {
+                let (added, had) = step.value;
+                published.push(Published {
+                    platform,
+                    added,
+                    had,
+                    removed: step.removed,
+                });
+            }
         }
         Ok(published)
     }
@@ -760,39 +779,81 @@ impl<S: Store> Repository<S> {
         let platforms = platforms.map_or_else(self::platforms, <[Platform]>::to_vec);
         let missing = |id: &Id| Error::NoSuchPackage(id.to_string());
         let mut changed = Vec::new();
-        'platforms: for platform in platforms {
-            for _ in 0..TRIES {
-                let Some(mut draft) = self.draft(platform, false)? else {
-                    match about {
-                        Some(id) if !every => return Err(missing(id)),
-                        _ => continue 'platforms,
-                    }
-                };
-                let (wrote, removed) = match change(platform, &mut draft.metadata) {
-                    Ok(done) => done,
-                    Err(Error::NoSuchPackage(_)) if every => continue 'platforms,
-                    Err(error) => return Err(error),
-                };
-                if wrote && !self.commit(platform, draft)? {
-                    continue;
+        for platform in platforms {
+            let done = self.attempt(platform, false, delete, |metadata| {
+                match change(platform, metadata) {
+                    Ok((wrote, removed)) => Ok(Some(Step {
+                        wrote,
+                        removed,
+                        value: (),
+                    })),
+                    // a platform that does not have what the change is about
+                    // is passed over when none is named
+                    Err(Error::NoSuchPackage(_)) if every => Ok(None),
+                    Err(error) => Err(error),
                 }
-                match delete {
-                    true => self.delete_archives(platform, &removed)?,
-                    false => self.sweep(platform),
-                }
-                changed.push(Changed {
+            })?;
+            match (done, about) {
+                (Attempt::Done(step), _) => changed.push(Changed {
                     platform,
-                    changed: wrote,
-                    removed,
-                });
-                continue 'platforms;
+                    changed: step.wrote,
+                    removed: step.removed,
+                }),
+                (Attempt::Absent, Some(id)) if !every => return Err(missing(id)),
+                (Attempt::Absent | Attempt::Passed, _) => {}
             }
-            return Err(self.busy(platform));
         }
         match about {
             Some(id) if changed.is_empty() => Err(missing(id)),
             _ => Ok(changed),
         }
+    }
+
+    /// Make one change to one platform's metadata, as every change is made:
+    /// read it with its version, make the change to a copy, write the copy
+    /// back on the condition that the store's is still what was read, and do
+    /// it over if it was not, [`TRIES`] times at most. Then clear up after
+    /// it. Publishing and every other change are this.
+    ///
+    /// `work` makes the change to the copy, and writes whatever archives it
+    /// adds. It gives what it did, or `None` to pass the platform over. It
+    /// is run again each time the work is done over, so it starts from the
+    /// metadata as it then is.
+    ///
+    /// - With `make`, a platform that has no metadata starts with empty
+    ///   metadata. Without, it is [`Attempt::Absent`].
+    /// - The archives of what was removed are deleted now only with
+    ///   `delete`, which is for what cannot be published again. Otherwise
+    ///   they are left, and what has been unlisted for [`GRACE`] is deleted.
+    ///
+    /// # Errors
+    ///
+    /// What `work` gives, and [`Error::Busy`] if others changed the
+    /// platform each time.
+    fn attempt<T>(
+        &self,
+        platform: Platform,
+        make: bool,
+        delete: bool,
+        mut work: impl FnMut(&mut Metadata) -> Result<Option<Step<T>>>,
+    ) -> Result<Attempt<T>> {
+        for _ in 0..TRIES {
+            let Some(mut draft) = self.draft(platform, make)? else {
+                return Ok(Attempt::Absent);
+            };
+            let Some(step) = work(&mut draft.metadata)? else {
+                return Ok(Attempt::Passed);
+            };
+            if step.wrote && !self.commit(platform, draft)? {
+                continue;
+            }
+            match delete {
+                true => self.delete_archives(platform, &step.removed)?,
+                false => self.sweep(platform),
+            }
+            return Ok(Attempt::Done(step));
+        }
+        Err(self.busy(platform))
     }
 
     /// Put a package in a channel, for each of `platforms`, or for every
@@ -948,5 +1009,108 @@ impl<S: Store> Repository<S> {
             }
         }
         Ok(deleted)
+    }
+}
+
+/// What changes a repository and keeps it in order, as operations and not
+/// as objects of a store.
+///
+/// A repository in a store does each by reading and writing the store's
+/// objects, which is [`Repository`]. A repository behind a server would do
+/// each by asking the server, and need never be made to look like a store.
+/// What a repository has is read the same way whichever it is: from the
+/// copies of its metadata that a tree keeps.
+pub trait Operations {
+    /// See [`Repository::init`].
+    fn init(&self) -> Result<()>;
+    /// See [`Repository::reset`].
+    fn reset(&self) -> Result<()>;
+    /// See [`Repository::publish`].
+    fn publish(
+        &self,
+        archives: &[PathBuf],
+        channels: &[Channel],
+        prune: u32,
+    ) -> Result<Vec<Published>>;
+    /// See [`Repository::yank`].
+    fn yank(&self, id: &Id, platforms: Option<&[Platform]>) -> Result<Vec<Changed>>;
+    /// See [`Repository::add_to_channel`].
+    fn add_to_channel(
+        &self,
+        id: &Id,
+        channel: &Channel,
+        platforms: Option<&[Platform]>,
+    ) -> Result<Vec<Changed>>;
+    /// See [`Repository::remove_from_channel`].
+    fn remove_from_channel(
+        &self,
+        id: &Id,
+        channel: &Channel,
+        platforms: Option<&[Platform]>,
+    ) -> Result<Vec<Changed>>;
+    /// See [`Repository::prune`].
+    fn prune(&self, count: u32, platforms: Option<&[Platform]>) -> Result<Vec<Changed>>;
+    /// See [`Repository::check`].
+    fn check(&self, platform: Platform) -> Result<Check>;
+    /// See [`Repository::repair`].
+    fn repair(&self, platforms: Option<&[Platform]>) -> Result<Vec<Changed>>;
+    /// See [`Repository::gc`].
+    fn gc(&self, platform: Platform, before: SystemTime) -> Result<Vec<String>>;
+}
+
+impl<S: Store> Operations for Repository<S> {
+    fn init(&self) -> Result<()> {
+        Repository::init(self)
+    }
+
+    fn reset(&self) -> Result<()> {
+        Repository::reset(self)
+    }
+
+    fn publish(
+        &self,
+        archives: &[PathBuf],
+        channels: &[Channel],
+        prune: u32,
+    ) -> Result<Vec<Published>> {
+        Repository::publish(self, archives, channels, prune)
+    }
+
+    fn yank(&self, id: &Id, platforms: Option<&[Platform]>) -> Result<Vec<Changed>> {
+        Repository::yank(self, id, platforms)
+    }
+
+    fn add_to_channel(
+        &self,
+        id: &Id,
+        channel: &Channel,
+        platforms: Option<&[Platform]>,
+    ) -> Result<Vec<Changed>> {
+        Repository::add_to_channel(self, id, channel, platforms)
+    }
+
+    fn remove_from_channel(
+        &self,
+        id: &Id,
+        channel: &Channel,
+        platforms: Option<&[Platform]>,
+    ) -> Result<Vec<Changed>> {
+        Repository::remove_from_channel(self, id, channel, platforms)
+    }
+
+    fn prune(&self, count: u32, platforms: Option<&[Platform]>) -> Result<Vec<Changed>> {
+        Repository::prune(self, count, platforms)
+    }
+
+    fn check(&self, platform: Platform) -> Result<Check> {
+        Repository::check(self, platform)
+    }
+
+    fn repair(&self, platforms: Option<&[Platform]>) -> Result<Vec<Changed>> {
+        Repository::repair(self, platforms)
+    }
+
+    fn gc(&self, platform: Platform, before: SystemTime) -> Result<Vec<String>> {
+        Repository::gc(self, platform, before)
     }
 }

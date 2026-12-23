@@ -2,11 +2,15 @@
 //! what `ops` opens.
 
 use super::{
-    change::{Applied, Proposal, apply, propose_exactly, propose_reversal, propose_with, retry},
+    change::{
+        Applied, Catalog, Proposal, apply, propose_exactly, propose_from, propose_reversal,
+        propose_with, retry,
+    },
     fetch::{fetch, validate},
     files::{Brought, InstallTarget, bring},
     names::{
-        Chooser, Dependents, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs,
+        Chooser, Dependents, install_jobs_in, remove_jobs, resolve, resolve_in, resolve_installed,
+        update_jobs,
     },
     reach::Lazy,
     read::{PackageStatus, available, contents, info, status},
@@ -465,8 +469,10 @@ impl Orbital {
                 InstallTarget::Url(url) => brought.push(self.bring(url)?),
             }
         }
-        let jobs = install_jobs(&self.tree, &requests, chooser_of(&mut self.chooser))?;
-        propose_with(&self.tree, &jobs, &brought)
+        // read once, for the names and for the solving
+        let catalog = Catalog::of(&self.tree)?;
+        let jobs = install_jobs_in(&catalog, &requests, chooser_of(&mut self.chooser))?;
+        propose_from(&self.tree, catalog, &jobs, &brought)
     }
 
     /// Bring a package that was given as a file or by a URL.
@@ -709,12 +715,19 @@ impl Orbital {
         dir: &Path,
     ) -> Result<Vec<PathBuf>> {
         let mut requirements = Vec::new();
+        // read once, and only if a name has to be looked for
+        let mut catalog = None;
         for request in requests {
-            let name = resolve(
-                &self.tree,
-                &request.reference,
-                chooser_of(&mut self.chooser),
-            )?;
+            let name = match request.reference.package_name() {
+                Some(name) => name,
+                None => {
+                    let catalog = match &catalog {
+                        Some(catalog) => catalog,
+                        None => catalog.insert(Catalog::of(&self.tree)?),
+                    };
+                    resolve_in(catalog, &request.reference, chooser_of(&mut self.chooser))?
+                }
+            };
             requirements.push(request.requirement(name));
         }
         let platform = platform.unwrap_or(self.tree.config().platform);

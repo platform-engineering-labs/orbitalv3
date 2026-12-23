@@ -4,7 +4,7 @@
 //! before anything is solved: the packages of that name are looked for, and
 //! where there is more than one, somebody chooses.
 
-use super::change::pool;
+use super::change::Catalog;
 use crate::{Error, PackageName, Reference, Request, Result, solve::Job, tree::Tree};
 use std::collections::BTreeSet;
 
@@ -63,16 +63,30 @@ pub fn resolve(
     request: &Reference,
     chooser: Option<&mut dyn Chooser>,
 ) -> Result<PackageName> {
+    // one that says its publisher needs nothing read
+    if let Some(name) = request.package_name() {
+        return Ok(name);
+    }
+    resolve_in(&Catalog::of(tree)?, request, chooser)
+}
+
+/// [`resolve`], in a catalog that was read already.
+pub fn resolve_in(
+    catalog: &Catalog,
+    request: &Reference,
+    chooser: Option<&mut dyn Chooser>,
+) -> Result<PackageName> {
     if let Some(name) = request.package_name() {
         return Ok(name);
     }
     let short = &request.name;
-    let mut found: BTreeSet<PackageName> = pool(tree)?
+    let mut found: BTreeSet<PackageName> = catalog
+        .pool()
         .names()
         .filter(|name| name.name == *short)
         .cloned()
         .collect();
-    for package in tree.state()?.installed()? {
+    for package in catalog.installed() {
         if package.header.name == *short {
             found.insert(package.header.package_name());
         }
@@ -127,11 +141,21 @@ pub enum Dependents {
 pub fn install_jobs(
     tree: &Tree,
     requests: &[Request],
+    chooser: Option<&mut dyn Chooser>,
+) -> Result<Vec<Job>> {
+    install_jobs_in(&Catalog::of(tree)?, requests, chooser)
+}
+
+/// [`install_jobs`], in a catalog that was read already: every name is
+/// resolved in the one.
+pub fn install_jobs_in(
+    catalog: &Catalog,
+    requests: &[Request],
     mut chooser: Option<&mut dyn Chooser>,
 ) -> Result<Vec<Job>> {
     let mut jobs = Vec::new();
     for request in requests {
-        let name = resolve(tree, &request.reference, again(&mut chooser))?;
+        let name = resolve_in(catalog, &request.reference, again(&mut chooser))?;
         jobs.push(Job::Install(request.requirement(name)));
     }
     Ok(jobs)

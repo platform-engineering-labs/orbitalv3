@@ -29,23 +29,32 @@ pub struct Obtained {
 
 /// What gives a trust that has the certificates of more of some keys than the
 /// one it is given, or `None`.
-type Cover<'a> = dyn FnMut(&DomainTrust, &BTreeSet<KeyId>) -> Result<Option<DomainTrust>> + 'a;
+pub(crate) type Cover<'a> =
+    dyn FnMut(&DomainTrust, &BTreeSet<KeyId>) -> Result<Option<DomainTrust>> + 'a;
 
-/// Whether the archive at `path` is the package `id`, made by its publisher
-/// and whole: its manifest verifies against the trust, and its payload holds
-/// every file the manifest describes. The trust is first made to cover the
-/// keys that signed it, with `cover`.
-fn check(
+/// Verify the archive at `path`: that it is a package its publisher made,
+/// and whole. Its manifest verifies against the trust, and its payload
+/// holds every file the manifest describes. The trust is first made to
+/// cover the keys that signed it, with `cover`. With `expected`, it is also
+/// that package and no other. Gives the package it is.
+///
+/// This is the one check of an archive: of one that is in the cache, of
+/// one that was fetched to install or to keep, and of one that was given
+/// as a file.
+pub(crate) fn verify(
     path: &Path,
-    id: &Id,
+    expected: Option<&Id>,
     trust: &mut DomainTrust,
     policy: &VerifyPolicy,
     cover: &mut Cover<'_>,
-) -> Result<()> {
+) -> Result<Id> {
     let mut archive = Archive::open(File::open(path).map_err(io_at(path))?)?;
-    if archive.manifest().header().id()? != *id {
+    let id = archive.manifest().header().id()?;
+    if let Some(expected) = expected
+        && id != *expected
+    {
         return Err(Error::InvalidArchive(format!(
-            "{} is not the package {id}",
+            "{} is not the package {expected}",
             path.display()
         )));
     }
@@ -58,7 +67,19 @@ fn check(
         *trust = more;
     }
     archive.manifest().verify(trust, policy)?;
-    archive.check_contents()
+    archive.check_contents()?;
+    Ok(id)
+}
+
+/// [`verify`], of an archive that is to be the package `id`.
+fn check(
+    path: &Path,
+    id: &Id,
+    trust: &mut DomainTrust,
+    policy: &VerifyPolicy,
+    cover: &mut Cover<'_>,
+) -> Result<()> {
+    verify(path, Some(id), trust, policy, cover).map(|_| ())
 }
 
 fn discard(path: &Path) -> Result<()> {

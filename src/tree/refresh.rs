@@ -4,7 +4,7 @@
 use super::{config::Security, open::Tree, progress::Event, state::State, trust::TrustEntry};
 use crate::{
     Error, Platform, Result,
-    repository::{self, Repository, RepositoryName, Source, Store},
+    repository::{self, Operations, Repository, RepositoryName, Source, Store},
 };
 use opki::{Domain, DomainTrust, KeyId, VerifyPolicy};
 use std::collections::BTreeMap;
@@ -38,6 +38,17 @@ pub trait Backends {
     /// The store that the repository of a trust list entry is published
     /// to, to change: where the entry says it publishes, or where it is.
     fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>>;
+
+    /// What changes the repository of a trust list entry and keeps it in
+    /// order, as operations. Unless it is said otherwise, that is the
+    /// repository in the store it is published to. A repository that is not
+    /// in a store, as one behind a server is not, says its own here, and
+    /// has no store to give.
+    fn operations(&self, entry: &TrustEntry) -> Result<Box<dyn Operations + '_>> {
+        let store = self.store(entry)?;
+        let name = entry.repository();
+        Ok(Box::new(Repository::new(store, name.publisher, name.name)))
+    }
 }
 
 /// What fetches a file that is in no repository, by where it is.
@@ -83,6 +94,10 @@ impl<T, B: Backends, F> Backends for Provided<T, B, F> {
 
     fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>> {
         self.backends.store(entry)
+    }
+
+    fn operations(&self, entry: &TrustEntry) -> Result<Box<dyn Operations + '_>> {
+        self.backends.operations(entry)
     }
 }
 

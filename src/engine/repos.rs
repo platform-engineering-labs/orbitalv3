@@ -4,8 +4,8 @@ use super::reach::Lazy;
 use crate::{
     Error, Id, Platform, Result,
     repository::{
-        Changed, Channel, Check, Entry, Metadata, Published, Refresh, Repository, RepositoryName,
-        Store, platforms,
+        Changed, Channel, Check, Entry, Metadata, Operations, Published, Refresh, Repository,
+        RepositoryName, platforms,
     },
     tree::{Backends, Remote, Tree, TrustEntry, covering, looked_up},
 };
@@ -149,11 +149,9 @@ impl<'a> TrustedRepository<'a> {
         &self.entry
     }
 
-    /// The repository where it is published to, to change.
-    fn published(&self) -> Result<Repository<Box<dyn Store + '_>>> {
-        let store = self.remote.store(&self.entry)?;
-        let name = self.name();
-        Ok(Repository::new(store, name.publisher, name.name))
+    /// What changes the repository, where it is published to.
+    fn published(&self) -> Result<Box<dyn Operations + '_>> {
+        self.remote.operations(&self.entry)
     }
 
     /// What it has. They are in the order of the platforms, and then as

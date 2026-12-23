@@ -86,6 +86,30 @@ impl Pool {
         }
     }
 
+    /// Put a package ahead of every other of its id, whichever repository
+    /// has one: a package that was given as a file. Returns whether it is
+    /// now the one the pool has for its id, which it is unless its platform
+    /// does not run on the host.
+    ///
+    /// # Errors
+    ///
+    /// Whatever rule the header breaks.
+    pub fn prefer(&mut self, header: Header) -> Result<bool> {
+        header.validate()?;
+        let platform = header.platform();
+        let Some(place) = self
+            .host
+            .accepts()
+            .iter()
+            .position(|taken| *taken == platform)
+        else {
+            return Ok(false);
+        };
+        let versions = self.packages.entry(header.package_name()).or_default();
+        versions.insert(header.version.clone(), (0, place, header));
+        Ok(true)
+    }
+
     /// The priority the pool has for a package, and the last of all for one
     /// it does not have.
     fn priority(&self, name: &PackageName, version: &Version) -> u32 {

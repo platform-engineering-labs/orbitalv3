@@ -153,21 +153,7 @@ fn used(tree: &Tree) -> Result<Vec<TrustEntry>> {
 ///
 /// Nothing is refreshed: the pool is of what the last refresh brought.
 pub fn pool(tree: &Tree) -> Result<Pool> {
-    pool_with(tree, &[])
-}
-
-/// [`pool`], with the packages that were given as files ahead of every
-/// repository's.
-fn pool_with(tree: &Tree, brought: &[Brought]) -> Result<Pool> {
     let mut pool = Pool::new(tree.config().platform)?;
-    for given in brought {
-        if !pool.add(given.header.clone(), 0)? {
-            return Err(Error::InvalidPlatform(
-                given.header.platform().to_string(),
-                "the package that was given does not run on what the tree is for",
-            ));
-        }
-    }
     for (place, entry) in used(tree)?.iter().enumerate() {
         let channels: Vec<_> = entry.channels.iter().cloned().collect();
         for metadata in copies(tree, entry)? {
@@ -177,6 +163,50 @@ fn pool_with(tree: &Tree, brought: &[Brought]) -> Result<Pool> {
         }
     }
     Ok(pool)
+}
+
+/// What a tree has to choose from, read once: the packages there are to
+/// install, and the packages that are installed. A change that names
+/// several packages resolves each name and is solved against the one
+/// catalog, and reads the tree's metadata once for all of it.
+#[derive(Clone, Debug)]
+pub struct Catalog {
+    pub(crate) pool: Pool,
+    pub(crate) installed: Vec<Installed>,
+}
+
+impl Catalog {
+    /// Read what the tree has to choose from. Nothing is refreshed.
+    pub fn of(tree: &Tree) -> Result<Catalog> {
+        Ok(Catalog {
+            pool: pool(tree)?,
+            installed: tree.state()?.installed()?,
+        })
+    }
+
+    /// The packages there are to install.
+    pub fn pool(&self) -> &Pool {
+        &self.pool
+    }
+
+    /// The packages that are installed.
+    pub fn installed(&self) -> &[Installed] {
+        &self.installed
+    }
+
+    /// Put the packages that were given as files ahead of every
+    /// repository's.
+    fn with(mut self, brought: &[Brought]) -> Result<Catalog> {
+        for given in brought {
+            if !self.pool.prefer(given.header.clone())? {
+                return Err(Error::InvalidPlatform(
+                    given.header.platform().to_string(),
+                    "the package that was given does not run on what the tree is for",
+                ));
+            }
+        }
+        Ok(self)
+    }
 }
 
 /// Where the archive of a package is in the tree's cache, if it is there.
@@ -299,8 +329,18 @@ pub fn propose(tree: &Tree, jobs: &[Job]) -> Result<Proposal> {
 /// As [`propose`], and [`Error::InvalidPlatform`] for a file whose package
 /// does not run on what the tree is for.
 pub fn propose_with(tree: &Tree, jobs: &[Job], brought: &[Brought]) -> Result<Proposal> {
-    let pool = pool_with(tree, brought)?;
-    let installed = tree.state()?.installed()?;
+    propose_from(tree, Catalog::of(tree)?, jobs, brought)
+}
+
+/// [`propose_with`], against a catalog that was read already: so that what
+/// resolved the names of a change and what solves it read the tree once.
+pub fn propose_from(
+    tree: &Tree,
+    catalog: Catalog,
+    jobs: &[Job],
+    brought: &[Brought],
+) -> Result<Proposal> {
+    let Catalog { pool, installed } = catalog.with(brought)?;
     let options = Options {
         policy: Policy::Installed,
         ..Options::default()

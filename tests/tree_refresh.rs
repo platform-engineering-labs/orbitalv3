@@ -2448,6 +2448,163 @@ mod obtaining {
         assert!(!outside.reached.borrow().is_empty());
     }
 
+    /// A repository that is in no store: what is asked of it is asked as
+    /// operations, as it would be of a server, and written down here.
+    struct Served(
+        std::rc::Rc<Outside>,
+        std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    );
+
+    impl Backends for Served {
+        fn source(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Source + '_>> {
+            self.0.source(entry)
+        }
+
+        fn store(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Store + '_>> {
+            Err(orbital::Error::InvalidRepository(format!(
+                "{} is in no store",
+                entry.repository()
+            )))
+        }
+
+        fn operations(
+            &self,
+            entry: &TrustEntry,
+        ) -> orbital::Result<Box<dyn orbital::repository::Operations + '_>> {
+            Ok(Box::new(Asked(entry.repository(), self.1.clone())))
+        }
+    }
+
+    struct Asked(RepositoryName, std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+
+    impl Asked {
+        fn note<T: Default>(&self, what: String) -> orbital::Result<T> {
+            self.1.borrow_mut().push(format!("{} {what}", self.0));
+            Ok(T::default())
+        }
+    }
+
+    impl orbital::repository::Operations for Asked {
+        fn init(&self) -> orbital::Result<()> {
+            self.note("init".into())
+        }
+
+        fn reset(&self) -> orbital::Result<()> {
+            self.note("reset".into())
+        }
+
+        fn publish(
+            &self,
+            archives: &[std::path::PathBuf],
+            channels: &[Channel],
+            prune: u32,
+        ) -> orbital::Result<Vec<orbital::repository::Published>> {
+            self.note(format!(
+                "publish {} to {} keeping {prune}",
+                archives.len(),
+                channels[0]
+            ))
+        }
+
+        fn yank(
+            &self,
+            id: &Id,
+            _: Option<&[Platform]>,
+        ) -> orbital::Result<Vec<orbital::repository::Changed>> {
+            self.note(format!("yank {id}"))
+        }
+
+        fn add_to_channel(
+            &self,
+            id: &Id,
+            channel: &Channel,
+            _: Option<&[Platform]>,
+        ) -> orbital::Result<Vec<orbital::repository::Changed>> {
+            self.note(format!("add {id} to {channel}"))
+        }
+
+        fn remove_from_channel(
+            &self,
+            id: &Id,
+            channel: &Channel,
+            _: Option<&[Platform]>,
+        ) -> orbital::Result<Vec<orbital::repository::Changed>> {
+            self.note(format!("remove {id} from {channel}"))
+        }
+
+        fn prune(
+            &self,
+            count: u32,
+            _: Option<&[Platform]>,
+        ) -> orbital::Result<Vec<orbital::repository::Changed>> {
+            self.note(format!("prune to {count}"))
+        }
+
+        fn check(&self, platform: Platform) -> orbital::Result<orbital::repository::Check> {
+            self.1
+                .borrow_mut()
+                .push(format!("{} check {platform}", self.0));
+            Ok(orbital::repository::Check {
+                unlisted: Vec::new(),
+                missing: Vec::new(),
+            })
+        }
+
+        fn repair(
+            &self,
+            _: Option<&[Platform]>,
+        ) -> orbital::Result<Vec<orbital::repository::Changed>> {
+            self.note("repair".into())
+        }
+
+        fn gc(&self, platform: Platform, _: std::time::SystemTime) -> orbital::Result<Vec<String>> {
+            self.note(format!("gc {platform}"))
+        }
+    }
+
+    #[test]
+    fn a_repository_that_is_in_no_store_is_changed_by_operations() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = std::rc::Rc::new(publisher_only());
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let remote = Provided {
+            trust: Shared(outside.clone()),
+            backends: Served(outside.clone(), asked.clone()),
+            fetcher: Shared(outside.clone()),
+        };
+        let mut orbital = Orbital::at(dir.path().join("tree"))
+            .remote(Box::new(remote))
+            .managed_repositories(vec![entry("a.example")])
+            .clock(now)
+            .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
+            .unwrap();
+        // it is read as any repository is: from the copies a tree keeps
+        assert!(orbital.refresh().unwrap().is_complete());
+        orbital.install(&[package("app")]).unwrap();
+        assert_eq!(installed(orbital.tree()), ["app@1.0.0!", "lib@1.0.0"]);
+
+        // and changed by what it is asked, with no store reached
+        let main: RepositoryName = "a.example/main".parse().unwrap();
+        let repository = orbital.repository(&main).unwrap();
+        let lib = id("lib@1.0.0");
+        let edge: Channel = "edge".parse().unwrap();
+        repository.add_to_channel(&lib, &edge).unwrap();
+        repository.remove_from_channel(&lib, &edge).unwrap();
+        repository.yank(&lib).unwrap();
+        repository.repair().unwrap();
+        repository.check(platform("linux-arm64")).unwrap();
+        assert_eq!(
+            *asked.borrow(),
+            [
+                format!("a.example/main add {lib} to edge"),
+                format!("a.example/main remove {lib} from edge"),
+                format!("a.example/main yank {lib}"),
+                "a.example/main repair".to_string(),
+                "a.example/main check linux-arm64".to_string(),
+            ]
+        );
+    }
+
     #[test]
     fn the_trust_list_is_made_to_be_what_a_program_says() {
         let dir = tempfile::tempdir().unwrap();

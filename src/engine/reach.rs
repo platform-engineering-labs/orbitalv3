@@ -3,7 +3,7 @@
 
 use crate::{
     Result,
-    repository::{Source, Store},
+    repository::{Operations, Source, Store},
     tree::{Backends, Fetcher, Remote, TrustEntry, TrustLookup},
 };
 use opki::{Domain, DomainTrust, KeyId};
@@ -31,6 +31,10 @@ impl Backends for Lazy<'_> {
 
     fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>> {
         reach(self.0)?.store(entry)
+    }
+
+    fn operations(&self, entry: &TrustEntry) -> Result<Box<dyn Operations + '_>> {
+        reach(self.0)?.operations(entry)
     }
 }
 
