@@ -1067,6 +1067,11 @@ Work in opki and opki-go, not in orbital (change 4).
     longer needs a tree, and `PATH` was to find the `pkl` binary, which is no longer run.
     formae's `FORMAE_PEL_ROOT` is for a build of formae that is not in a tree, and is a
     developer's to pass.
+  - **One thing is said to the program that is run again: `PEL_NO_BANNER=true`** (decided
+    2026-12-22), so that a program which printed its banner before the tree was opened does
+    not print it a second time as root. formae sets this itself today and relies on
+    `sudo -E` to carry it. The engine sets it for the program it runs, whatever the
+    environment was, and it is the only variable it sets.
   - **What needs no tree is done as whoever runs it.** Somebody who builds or signs under
     `sudo` may mean to do it as root, and nobody is switched back. The key store is not used
     by a user it is not of, so root does not use or write a user's keys.
@@ -1108,7 +1113,8 @@ Work in opki and opki-go, not in orbital (change 4).
   7. Treefile.
 
   **Built so far, in Rust and in Go** (2026-12-22): the first, getting the packages a change
-  installs.
+  installs; and of the second, proposing a change, applying it, and taking a transaction up
+  again. `install`, `remove` and `update` by name wait for the object they are calls of.
 
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.

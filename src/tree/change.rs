@@ -6,10 +6,11 @@ use super::{
     id::TransactionId,
     open::Tree,
     registry::DATA_DIR,
-    state::{Change, Operation, Status},
+    reverse::Reversal,
+    state::{Change, Operation, State, Status},
 };
 use crate::{
-    Action, Error, Id, Manifest, Result,
+    Action, Error, Header, Id, Manifest, Result,
     solve::{Job, Options, Policy, Pool, solve},
 };
 use std::collections::BTreeSet;
@@ -191,6 +192,46 @@ impl Tree {
         state.finish(id)
     }
 
+    /// Whether the packages that are installed allow `reversal`, which
+    /// reverses `reversed`, and nothing more than it. `headers` are those of
+    /// the packages it puts back.
+    ///
+    /// The solver is asked with nothing to choose from but what is put back,
+    /// so that it says whether the rest allow it, and why not.
+    pub(crate) fn allows(
+        &self,
+        state: &State,
+        reversed: &TransactionId,
+        reversal: &Reversal,
+        headers: Vec<Header>,
+    ) -> Result<()> {
+        let mut pool = Pool::new(self.config().platform)?;
+        for header in headers {
+            pool.add(header, 0)?;
+        }
+        let options = Options {
+            policy: Policy::Installed,
+            ..Options::default()
+        };
+        let solution = solve(&pool, &state.installed()?, &reversal.jobs, &options)?;
+        let of = |change: Change| -> BTreeSet<&Id> {
+            let wanted = reversal.operations.iter();
+            wanted
+                .filter(|operation| operation.change == change)
+                .map(|operation| &operation.package)
+                .collect()
+        };
+        if solution.install.iter().collect::<BTreeSet<_>>() != of(Change::Install)
+            || solution.remove.iter().collect::<BTreeSet<_>>() != of(Change::Remove)
+        {
+            return Err(Error::NotReversible(
+                reversed.to_string(),
+                "the packages that are installed now do not allow it alone".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Begin the transaction `id`, which reverses the transaction
     /// `reversed`: it puts back the packages that one changed, as they were
     /// before it, and changes no other. [`Tree::resume`] does it.
@@ -222,36 +263,15 @@ impl Tree {
             return Err(Error::UnfinishedTransaction(open.to_string()));
         }
         let reversal = state.reversal(reversed)?;
-        // The solver is asked with nothing to choose from but what is put
-        // back, so that it says whether the rest allow it, and why not.
-        let mut pool = Pool::new(self.config().platform)?;
+        let mut headers = Vec::new();
         for operation in &reversal.operations {
             if operation.change == Change::Install {
                 let manifest = manifest_of(packages, id, &operation.package)?;
-                pool.add(manifest.header().clone(), 0)?;
+                headers.push(manifest.header().clone());
             }
         }
-        let options = Options {
-            policy: Policy::Installed,
-            ..Options::default()
-        };
-        let solution = solve(&pool, &state.installed()?, &reversal.jobs, &options)?;
+        self.allows(&state, reversed, &reversal, headers)?;
         drop(state);
-        let of = |change: Change| -> BTreeSet<&Id> {
-            let wanted = reversal.operations.iter();
-            wanted
-                .filter(|operation| operation.change == change)
-                .map(|operation| &operation.package)
-                .collect()
-        };
-        if solution.install.iter().collect::<BTreeSet<_>>() != of(Change::Install)
-            || solution.remove.iter().collect::<BTreeSet<_>>() != of(Change::Remove)
-        {
-            return Err(Error::NotReversible(
-                reversed.to_string(),
-                "the packages that are installed now do not allow it alone".to_string(),
-            ));
-        }
         self.begin(
             id,
             &reversal.jobs,

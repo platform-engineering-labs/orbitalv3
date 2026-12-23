@@ -1464,3 +1464,45 @@ This is of a tree that was opened to be changed: on one that was opened to read 
   and whether it was fetched now.
 - **A transaction installs from what was got,** and from nothing else: a package that was not
   got is `no-such-package` to it.
+
+### Proposing a change, and applying it
+
+A change to a tree's packages is proposed, and then applied. What is proposed is what is done:
+there is one way to work out a change, and installing, removing and updating all use it.
+
+- **A proposal** is what was asked for, as jobs; the policy; the transaction it reverses, if it
+  reverses one; the operations, in the order they would be done; and the packages that would be
+  fetched, with the size of each. It is in no database and has no id. Proposing changes nothing,
+  and can be done on a tree that was opened to read.
+- **What there is to install** is what the copies of metadata the tree has list: the packages of
+  the repositories of the trust list that are used, in the channels the tree takes from each,
+  for the platforms the tree takes. A repository's place in the trust list is the priority of
+  its packages. Nothing is refreshed to propose: what the last refresh brought is what there is.
+- **What is installed stays as it is unless a job says otherwise:** the policy is `installed`.
+  Installing one package does not bring another up to date. To update every installed package
+  is the solver's `upgrade` job, which is what `update` with no names asks for.
+- **The order of the operations.** What is installed comes first, each package after what it
+  needs, and then what is removed, each package before what it needs. Otherwise they are in the
+  order of their names, and so are packages that need each other.
+- **Whether a package is recorded as asked for.** One that meets the requirement of an `install`
+  job is. One that takes the place of an installed version is as that one was, and is asked for
+  too if a job asks for it.
+- **What would be fetched** is each package to install that the cache has no archive of, in the
+  order they are installed. One that is in neither the cache nor a repository's metadata is
+  `no-such-package`.
+- **A proposal with nothing in it** is not an error. Applying it does nothing and records
+  nothing.
+- **Reversing a transaction is proposed** as under Reversing a transaction. Whether the packages
+  that stay allow it is looked at when it is proposed, with the headers of what it puts back,
+  from the cache or from a repository's metadata.
+- **Applying a proposal** gets the packages it installs, each verified, and then begins a
+  transaction with a new id and does it. It is of a tree that was opened to be changed.
+  - Nothing is recorded, and nothing is written to the tree, until every package is got.
+  - While a transaction is open it is `unfinished-transaction`.
+  - What the tree has become since the proposal was made is looked at when the transaction
+    begins, which refuses what no longer holds.
+  - Where an operation fails, the transaction is left open, as when a transaction is done on a
+    tree.
+- **Taking a transaction up again** gets the packages that its operations which are not done
+  install, as when it was applied, and does those operations. One that is not open is
+  `invalid-transaction`.

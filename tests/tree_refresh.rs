@@ -65,6 +65,19 @@ fn signer(publisher: &str, at: OffsetDateTime) -> (PrivateKey, DomainTrust) {
 
 /// Build the package `publisher/short` for `on` in `dir`, signed with `key`.
 fn build(dir: &Path, publisher: &str, short: &str, on: &str, key: &PrivateKey) -> PathBuf {
+    build_needing(dir, publisher, short, on, key, &[])
+}
+
+/// Build a package that needs the packages `needs` of its publisher, in any
+/// version.
+fn build_needing(
+    dir: &Path,
+    publisher: &str,
+    short: &str,
+    on: &str,
+    key: &PrivateKey,
+    needs: &[&str],
+) -> PathBuf {
     let (name, version) = short.split_once('@').unwrap();
     let id: Id = format!("{publisher}/{name}@{version}_{BUILT}")
         .parse()
@@ -80,7 +93,13 @@ fn build(dir: &Path, publisher: &str, short: &str, on: &str, key: &PrivateKey) -
         os: on.os,
         summary: String::new(),
         description: String::new(),
-        requirements: Vec::new(),
+        requirements: needs
+            .iter()
+            .map(|name| {
+                let name = format!("{publisher}/{name}").parse().unwrap();
+                orbital::Requirement::any(name, orbital::Method::Depends)
+            })
+            .collect(),
         metadata: Extra::new(),
     };
     let mut builder = Builder::new(header);
@@ -132,8 +151,13 @@ impl Outside {
     }
 
     fn publish(&mut self, publisher: &str, short: &str, on: &str) {
+        self.publish_needing(publisher, short, on, &[]);
+    }
+
+    fn publish_needing(&mut self, publisher: &str, short: &str, on: &str, needs: &[&str]) {
         let dir = self.dir.get_or_insert_with(|| tempfile::tempdir().unwrap());
-        let archive = build(dir.path(), publisher, short, on, &self.keys[publisher]);
+        let key = &self.keys[publisher];
+        let archive = build_needing(dir.path(), publisher, short, on, key, needs);
         let store = &self.stores[&format!("{publisher}/main")];
         Repository::new(store, publisher.parse().unwrap(), "main".parse().unwrap())
             .publish(&[archive], &[stable()], 0)
@@ -372,9 +396,9 @@ fn a_tree_that_was_opened_to_read_is_not_refreshed() {
 mod obtaining {
     use super::*;
     use orbital::{
-        engine::{Archives, obtain},
-        solve::Policy,
-        tree::Operation,
+        engine::{Archives, Fetch, apply, obtain, propose, propose_reversal, retry},
+        solve::{Job, Policy},
+        tree::{Operation, Status},
     };
 
     fn id(short: &str) -> Id {
@@ -390,6 +414,7 @@ mod obtaining {
         outside.publisher("a.example");
         outside.publish("a.example", "lib@1.0.0", "linux-arm64");
         outside.publish("a.example", "tool@1.0.0", "all-all");
+        outside.publish_needing("a.example", "app@1.0.0", "linux-arm64", &["lib"]);
         let mut tree = tree(dir, Security::Default, &["a.example"]);
         tree.refresh(&mut outside, NOW).unwrap();
         outside.reached.clear();
@@ -512,8 +537,13 @@ mod obtaining {
         let (other, _) = signer("a.example", NOW);
         let forged = build(dir.path(), "a.example", "lib@1.0.0", "linux-arm64", &other);
         orbital::repository::Store::write(store, &key, &forged).unwrap();
+        // It has the header that was listed, so it is told apart by its
+        // size, or where that happens to be the same, by its signature.
         let error = obtain(&tree, &mut outside, &[id("lib@1.0.0")], NOW).unwrap_err();
-        assert_eq!(error.code(), "invalid-archive");
+        assert!(
+            ["invalid-archive", "no-valid-signature"].contains(&error.code()),
+            "{error}"
+        );
         let cache = tree.cache_dir().join("packages/a.example");
         let left: Vec<_> = std::fs::read_dir(&cache).unwrap().collect();
         assert!(left.is_empty(), "{left:?}");
@@ -547,5 +577,252 @@ mod obtaining {
         let error = obtain(&tree, &mut outside, &[id("lib@1.0.0")], NOW).unwrap_err();
         assert_eq!(error.code(), "read-only");
         assert!(outside.reached.is_empty());
+    }
+
+    fn name(short: &str) -> orbital::PackageName {
+        format!("a.example/{short}").parse().unwrap()
+    }
+
+    fn install(short: &str) -> Job {
+        Job::Install(orbital::Requirement::any(
+            name(short),
+            orbital::Method::Depends,
+        ))
+    }
+
+    fn remove(short: &str, dependents: bool) -> Job {
+        Job::Remove {
+            name: name(short),
+            dependents,
+        }
+    }
+
+    /// What is proposed, each operation written short: `+lib@1.0.0`,
+    /// with `!` after one that is recorded as asked for, and `-lib@1.0.0`.
+    fn written(operations: &[Operation]) -> Vec<String> {
+        operations
+            .iter()
+            .map(|operation| {
+                let version = operation.package.version.to_string();
+                format!(
+                    "{}{}@{}{}",
+                    if operation.change.as_str() == "install" {
+                        "+"
+                    } else {
+                        "-"
+                    },
+                    operation.package.name.name,
+                    version.replace(&format!("_{BUILT}"), ""),
+                    if operation.requested { "!" } else { "" }
+                )
+            })
+            .collect()
+    }
+
+    fn size(outside: &Outside, short: &str, on: &str) -> u64 {
+        let (name, version) = short.split_once('@').unwrap();
+        let key = format!("{on}/{name}@{version}_{BUILT}-{on}.opkg");
+        outside.stores["a.example/main"]
+            .size(&key)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn installed(tree: &Tree) -> Vec<String> {
+        let all = tree.state().unwrap().installed().unwrap();
+        all.iter()
+            .map(|package| {
+                let version = package.header.version.to_string();
+                format!(
+                    "{}@{}{}",
+                    package.header.name,
+                    version.replace(&format!("_{BUILT}"), ""),
+                    if package.requested { "!" } else { "" }
+                )
+            })
+            .collect()
+    }
+
+    fn read(tree: &Tree, name: &str) -> Option<String> {
+        std::fs::read_to_string(tree.root().join(name)).ok()
+    }
+
+    #[test]
+    fn a_change_is_proposed_and_then_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut outside, mut tree) = world(dir.path(), Security::Default);
+
+        // what a package needs comes before it, and is not asked for
+        let jobs = [install("app")];
+        let proposal = propose(&tree, &jobs).unwrap();
+        assert_eq!(written(&proposal.operations), ["+lib@1.0.0", "+app@1.0.0!"]);
+        assert_eq!(
+            proposal.fetch,
+            [
+                Fetch {
+                    id: id("lib@1.0.0"),
+                    size: size(&outside, "lib@1.0.0", "linux-arm64")
+                },
+                Fetch {
+                    id: id("app@1.0.0"),
+                    size: size(&outside, "app@1.0.0", "linux-arm64")
+                },
+            ]
+        );
+        assert_eq!(proposal.reverses, None);
+        // proposing changes nothing
+        assert!(installed(&tree).is_empty());
+        assert!(tree.state().unwrap().transactions().unwrap().is_empty());
+
+        let applied = apply(&mut tree, &mut outside, &proposal, NOW)
+            .unwrap()
+            .unwrap();
+        assert_eq!(installed(&tree), ["app@1.0.0!", "lib@1.0.0"]);
+        assert_eq!(read(&tree, "bin/app").as_deref(), Some("app 1.0.0"));
+        assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 1.0.0"));
+        let transaction = tree
+            .state()
+            .unwrap()
+            .transaction(&applied)
+            .unwrap()
+            .unwrap();
+        assert_eq!(transaction.status, Status::Done);
+        assert_eq!(transaction.jobs, jobs);
+
+        // asked for again, there is nothing to do, and nothing is recorded
+        let nothing = propose(&tree, &jobs).unwrap();
+        assert!(nothing.is_empty() && nothing.fetch.is_empty());
+        assert_eq!(apply(&mut tree, &mut outside, &nothing, NOW).unwrap(), None);
+        assert_eq!(tree.state().unwrap().transactions().unwrap().len(), 1);
+
+        // what another needs is not removed alone, and with it goes first
+        let error = propose(&tree, &[remove("lib", false)]).unwrap_err();
+        assert_eq!(error.code(), "unsolvable");
+        let both = propose(&tree, &[remove("lib", true)]).unwrap();
+        // whether what is removed was asked for is filled in when it begins
+        assert_eq!(written(&both.operations), ["-app@1.0.0", "-lib@1.0.0"]);
+        assert!(both.fetch.is_empty());
+        apply(&mut tree, &mut outside, &both, NOW).unwrap().unwrap();
+        assert!(installed(&tree).is_empty());
+        assert_eq!(read(&tree, "bin/app"), None);
+    }
+
+    #[test]
+    fn a_package_is_updated_and_the_update_reversed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut outside, mut tree) = world(dir.path(), Security::Default);
+        let first = propose(&tree, &[install("app")]).unwrap();
+        apply(&mut tree, &mut outside, &first, NOW)
+            .unwrap()
+            .unwrap();
+
+        // nothing is newer: updating everything does nothing
+        assert!(propose(&tree, &[Job::Upgrade]).unwrap().is_empty());
+
+        outside.publish("a.example", "lib@2.0.0", "linux-arm64");
+        // what the tree has not been told of by a refresh is not there
+        assert!(propose(&tree, &[Job::Upgrade]).unwrap().is_empty());
+        tree.refresh(&mut outside, NOW).unwrap();
+
+        // installing something else leaves what is installed as it is
+        let other = propose(&tree, &[install("tool")]).unwrap();
+        assert_eq!(written(&other.operations), ["+tool@1.0.0!"]);
+
+        // an update puts the newer in the place of the older, as it was
+        for jobs in [vec![Job::Update(name("lib"))], vec![Job::Upgrade]] {
+            let proposal = propose(&tree, &jobs).unwrap();
+            assert_eq!(written(&proposal.operations), ["+lib@2.0.0", "-lib@1.0.0"]);
+        }
+        let update = propose(&tree, &[Job::Upgrade]).unwrap();
+        let updated = apply(&mut tree, &mut outside, &update, NOW)
+            .unwrap()
+            .unwrap();
+        assert_eq!(installed(&tree), ["app@1.0.0!", "lib@2.0.0"]);
+        assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 2.0.0"));
+
+        // the one before it changed a package that was changed since, and is
+        // not reversed until this one is
+        let error = propose_reversal(&tree, &first_of(&tree)).unwrap_err();
+        assert_eq!(error.code(), "not-reversible");
+
+        // reversing it puts back the build there was, from the cache: the
+        // repository is not asked, and need not have it any more
+        outside.stores.remove("a.example/main");
+        outside.reached.clear();
+        let back = propose_reversal(&tree, &updated).unwrap();
+        assert_eq!(written(&back.operations), ["+lib@1.0.0", "-lib@2.0.0"]);
+        assert_eq!(back.reverses, Some(updated));
+        assert!(back.fetch.is_empty());
+        let reversed = apply(&mut tree, &mut outside, &back, NOW).unwrap().unwrap();
+        assert!(outside.reached.is_empty());
+        assert_eq!(installed(&tree), ["app@1.0.0!", "lib@1.0.0"]);
+        assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 1.0.0"));
+        let transaction = tree
+            .state()
+            .unwrap()
+            .transaction(&reversed)
+            .unwrap()
+            .unwrap();
+        assert_eq!(transaction.reverses, Some(updated));
+
+        // and now the one before it can be: it takes out what it installed
+        let all = propose_reversal(&tree, &first_of(&tree)).unwrap();
+        assert_eq!(written(&all.operations), ["-app@1.0.0", "-lib@1.0.0"]);
+    }
+
+    /// The first transaction of a tree.
+    fn first_of(tree: &Tree) -> orbital::tree::TransactionId {
+        tree.state().unwrap().transactions().unwrap()[0].0
+    }
+
+    #[test]
+    fn what_cannot_be_got_stops_a_change_before_it_begins() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut outside, mut tree) = world(dir.path(), Security::Default);
+        let proposal = propose(&tree, &[install("app")]).unwrap();
+        outside.stores.remove("a.example/main");
+        let error = apply(&mut tree, &mut outside, &proposal, NOW).unwrap_err();
+        assert_eq!(error.code(), "no-such-repository");
+        assert!(tree.state().unwrap().transactions().unwrap().is_empty());
+        assert_eq!(read(&tree, "bin/lib"), None);
+    }
+
+    #[test]
+    fn a_transaction_that_did_not_finish_is_taken_up_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut outside, mut tree) = world(dir.path(), Security::Default);
+        let proposal = propose(&tree, &[install("app")]).unwrap();
+        // begun, and not done
+        let ids = [id("lib@1.0.0"), id("app@1.0.0")];
+        let got = obtain(&tree, &mut outside, &ids, NOW).unwrap();
+        let transaction = "3NnzQ7g1lKPBDW6SDpUWZGSOIGd".parse().unwrap();
+        tree.begin(
+            &transaction,
+            &proposal.jobs,
+            proposal.policy,
+            None,
+            &proposal.operations,
+            &mut Archives::new(&got),
+        )
+        .unwrap();
+
+        // nothing else is applied meanwhile
+        let error = apply(&mut tree, &mut outside, &proposal, NOW).unwrap_err();
+        assert_eq!(error.code(), "unfinished-transaction");
+
+        // an archive that is gone from the cache is fetched again
+        std::fs::remove_file(&got[0].path).unwrap();
+        outside.reached.clear();
+        retry(&mut tree, &mut outside, &transaction, NOW).unwrap();
+        assert_eq!(outside.reached, ["a.example/main"]);
+        assert_eq!(installed(&tree), ["app@1.0.0!", "lib@1.0.0"]);
+        assert_eq!(read(&tree, "bin/app").as_deref(), Some("app 1.0.0"));
+
+        // and one that is done is not taken up
+        let error = retry(&mut tree, &mut outside, &transaction, NOW).unwrap_err();
+        assert_eq!(error.code(), "invalid-transaction");
+        let unknown = "3NnzQ7hukquUC5KuGBoKjcxB2D9".parse().unwrap();
+        let error = retry(&mut tree, &mut outside, &unknown, NOW).unwrap_err();
+        assert_eq!(error.code(), "no-such-transaction");
     }
 }
