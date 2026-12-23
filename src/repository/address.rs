@@ -10,7 +10,7 @@ use opki::{Domain, dns::Repo};
 use std::{fmt, path::PathBuf, str::FromStr};
 
 /// What kind of store a repository is in, which its URI's scheme says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     /// A directory: `file:///srv/repos/a.example/main`.
     File,
@@ -64,7 +64,7 @@ impl FromStr for RepositoryName {
 
 /// Where a repository is: a URI whose path ends in the repository's
 /// publisher and name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Address {
     kind: Kind,
     uri: String,
@@ -181,6 +181,27 @@ pub enum Named {
     Address(Address),
 }
 
+impl fmt::Display for Named {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Named::Shorthand(name) => name.fmt(f),
+            Named::Address(address) => address.fmt(f),
+        }
+    }
+}
+
+impl From<RepositoryName> for Named {
+    fn from(name: RepositoryName) -> Named {
+        Named::Shorthand(name)
+    }
+}
+
+impl From<Address> for Named {
+    fn from(address: Address) -> Named {
+        Named::Address(address)
+    }
+}
+
 impl FromStr for Named {
     type Err = Error;
 
@@ -212,7 +233,8 @@ impl FromStr for Named {
 ///   repository can be, or does not end in the publisher and the name: a
 ///   publisher's records say where its own repositories are, and no
 ///   others.
-pub fn find(publisher: &Domain, name: &Name, records: &[Repo]) -> Result<Address> {
+pub fn find(repository: &RepositoryName, records: &[Repo]) -> Result<Address> {
+    let RepositoryName { publisher, name } = repository;
     let record = records
         .iter()
         .find(|record| record.name == name.as_str())

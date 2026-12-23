@@ -447,7 +447,13 @@ fn where_things_are_in_a_cache() {
         cache.join(archive("lib@1.0.0", "all-all"))
     );
     assert_eq!(
-        tree.metadata_path(&header.publisher, &"main".parse().unwrap(), config.platform),
+        tree.metadata_path(
+            &orbital::repository::RepositoryName::new(
+                header.publisher.clone(),
+                "main".parse().unwrap()
+            ),
+            config.platform,
+        ),
         cache.join("metadata/a.example/main/linux-arm64.db")
     );
 }

@@ -212,3 +212,15 @@ impl fmt::Display for Id {
         write!(f, "{}@{}", self.name, self.version)
     }
 }
+
+impl AsRef<str> for Name {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for Name {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}

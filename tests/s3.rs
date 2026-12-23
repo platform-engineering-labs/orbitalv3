@@ -257,11 +257,7 @@ fn a_repository_in_a_bucket() {
     let store = store("repository");
     let dir = tempfile::tempdir().unwrap();
     let (archive, trust, policy) = package(dir.path(), "app");
-    let repo = Repository::new(
-        &store,
-        "a.example".parse().unwrap(),
-        "main".parse().unwrap(),
-    );
+    let repo = Repository::new(&store, "a.example/main".parse().unwrap());
     let stable = ["stable".parse().unwrap()];
     let linux = "linux-arm64".parse().unwrap();
 

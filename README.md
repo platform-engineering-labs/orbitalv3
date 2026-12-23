@@ -156,6 +156,12 @@ Nothing was released under the old names, so they are gone and not deprecated.
 | `id.name`, `id.version`, `Id { .. }` | `id.name()`, `id.version()`, `id.build_time()`, `Id::new(..)?` |
 | `requirement.name`, `.method`, `.operator`, `.version`, `Requirement { .. }` | `requirement.name()`, `.method()`, `.operator()`, `.version()`, `Requirement::new(..)?` or `Requirement::any(..)` |
 | `manifest.header().id()?` | `manifest.id()` |
+| `Job::Remove { dependents: bool }` | `dependents: solve::Dependents`, which `engine::Dependents` is |
+| `Builder::from_spec(.., restrict)` | `Builder::from_spec(.., Undeclared::Include \| Undeclared::Leave)` |
+| `KeyStore::import(.., replace)` | `KeyStore::import(.., Existing::Keep \| Existing::Replace)` |
+| `set_repositories` gave `(RepositoryName, &str)` | it gives `RepositoryChange { repository, done: TrustChange }` |
+| `Check::unlisted` and `gc` gave `String` | they give `ObjectKey` |
+| `Repository::new(store, publisher, name)`, `Metadata::create(path, &publisher, &name, ..)`, `find(&publisher, &name, ..)`, `metadata_path(&publisher, &name, ..)` | each takes a `RepositoryName`; `Repository` and `Metadata` have `.repository()` |
 
 ## Archives
 

@@ -154,7 +154,7 @@ impl Outside {
         self.keys.insert(publisher.to_string(), key);
         self.trusts.insert(publisher.to_string(), trust);
         let store = MemoryStore::new();
-        Repository::new(&store, publisher.parse().unwrap(), "main".parse().unwrap())
+        Repository::new(&store, format!("{publisher}/main").parse().unwrap())
             .init()
             .unwrap();
         self.stores.insert(format!("{publisher}/main"), store);
@@ -169,7 +169,7 @@ impl Outside {
         let key = &self.keys[publisher];
         let archive = build_needing(dir.path(), publisher, short, on, key, needs);
         let store = &self.stores[&format!("{publisher}/main")];
-        Repository::new(store, publisher.parse().unwrap(), "main".parse().unwrap())
+        Repository::new(store, format!("{publisher}/main").parse().unwrap())
             .publish(&[archive], &[stable()], 0)
             .unwrap();
     }
@@ -285,11 +285,7 @@ fn said(refreshed: &[RepositoryRefresh]) -> Vec<String> {
 
 /// The packages in the copy of metadata the tree keeps, written short.
 fn kept(tree: &Tree, publisher: &str, on: &str) -> Vec<String> {
-    let path = tree.metadata_path(
-        &publisher.parse().unwrap(),
-        &"main".parse().unwrap(),
-        platform(on),
-    );
+    let path = tree.metadata_path(&format!("{publisher}/main").parse().unwrap(), platform(on));
     let metadata = Metadata::open_read_only(&path).unwrap();
     let entries = metadata.entries(&[stable()]).unwrap();
     entries
@@ -429,7 +425,7 @@ fn what_a_key_the_publisher_does_not_have_signed_is_left_out() {
     let (other, _) = signer("a.example", NOW);
     let forged = build(dir.path(), "a.example", "tool@1.0.0", "linux-arm64", &other);
     let store = &outside.stores["a.example/main"];
-    Repository::new(store, "a.example".parse().unwrap(), "main".parse().unwrap())
+    Repository::new(store, "a.example/main".parse().unwrap())
         .publish(&[forged], &[stable()], 0)
         .unwrap();
     let mut tree = tree(dir.path(), Security::Default, &["a.example"]);
@@ -703,7 +699,10 @@ mod obtaining {
     fn remove(short: &str, dependents: bool) -> Job {
         Job::Remove {
             name: name(short),
-            dependents,
+            dependents: match dependents {
+                true => Dependents::Remove,
+                false => Dependents::Keep,
+            },
         }
     }
 
@@ -1158,7 +1157,7 @@ mod obtaining {
             remove_jobs(&tree, &[named("lib")], Dependents::Remove, None).unwrap(),
             [Job::Remove {
                 name: installed.clone(),
-                dependents: true
+                dependents: Dependents::Remove
             }]
         );
         assert_eq!(
@@ -2569,7 +2568,11 @@ mod obtaining {
             self.note("repair".into())
         }
 
-        fn gc(&self, platform: Platform, _: std::time::SystemTime) -> orbital::Result<Vec<String>> {
+        fn gc(
+            &self,
+            platform: Platform,
+            _: std::time::SystemTime,
+        ) -> orbital::Result<Vec<orbital::repository::ObjectKey>> {
             self.note(format!("gc {platform}"))
         }
     }
@@ -2784,7 +2787,10 @@ mod online {
         // and its repository, in a directory
         let root = dir.path().join("repos/a.example/main");
         let store = FsStore::new(&root);
-        let repository = Repository::new(&store, publisher.clone(), "main".parse().unwrap());
+        let repository = Repository::new(
+            &store,
+            RepositoryName::new(publisher.clone(), "main".parse().unwrap()),
+        );
         repository.init().unwrap();
         let archive = build(dir.path(), "a.example", "lib@1.0.0", "linux-arm64", &key);
         repository.publish(&[archive], &[stable()], 0).unwrap();

@@ -34,6 +34,39 @@ pub enum InstallTarget {
     Url(String),
 }
 
+impl std::fmt::Display for InstallTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InstallTarget::Package(request) => request.fmt(f),
+            InstallTarget::File(path) => path.display().fmt(f),
+            InstallTarget::Url(url) => f.write_str(url),
+        }
+    }
+}
+
+impl From<crate::Reference> for InstallTarget {
+    /// Any version of what is named.
+    fn from(reference: crate::Reference) -> InstallTarget {
+        InstallTarget::Package(Request {
+            reference,
+            version: None,
+        })
+    }
+}
+
+impl From<crate::PackageName> for InstallTarget {
+    /// Any version of the package.
+    fn from(name: crate::PackageName) -> InstallTarget {
+        crate::Reference::from(name).into()
+    }
+}
+
+impl From<PathBuf> for InstallTarget {
+    fn from(path: PathBuf) -> InstallTarget {
+        InstallTarget::File(path)
+    }
+}
+
 impl FromStr for InstallTarget {
     type Err = Error;
 

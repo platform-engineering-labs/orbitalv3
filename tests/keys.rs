@@ -12,7 +12,7 @@ mod common;
 
 use orbital::{
     opki::{Certificate, Domain, PrivateKey},
-    tree::KeyStore,
+    tree::{Existing, KeyStore},
 };
 use pelz::vectors::Layout;
 use serde::{Deserialize, Serialize};
@@ -91,7 +91,14 @@ impl Step {
                 let certificate =
                     Certificate::from_pem(&fixture(self.certificate.as_deref().unwrap()))?;
                 let key = PrivateKey::from_pkcs8_pem(&fixture(self.key.as_deref().unwrap()))?;
-                let info = store.import(&certificate, &key, self.replace)?;
+                let info = store.import(
+                    &certificate,
+                    &key,
+                    match self.replace {
+                        true => Existing::Replace,
+                        false => Existing::Keep,
+                    },
+                )?;
                 Ok(format!("ok {}", info.key_id))
             }
             "get" => Ok(match store.get(&publisher())? {
@@ -355,7 +362,7 @@ fn a_stored_key_signs_and_is_not_written_out() {
     let certificate = Certificate::from_pem(&fixture("a-signer.cert.pem")).unwrap();
     let pem = fixture("a-signer.key.pem");
     let key = PrivateKey::from_pkcs8_pem(&pem).unwrap();
-    store.import(&certificate, &key, false).unwrap();
+    store.import(&certificate, &key, Existing::Keep).unwrap();
     let stored = store.get(&"a.example".parse().unwrap()).unwrap().unwrap();
     assert_eq!(stored.key_id(), certificate.key_id());
     assert!(certificate.matches_key(&stored));
@@ -396,7 +403,7 @@ mod interop {
         let mut store = KeyStore::open_or_create(&user).unwrap();
         for name in ["b-signer", "a-signer"] {
             let (certificate, key) = pair(name);
-            store.import(&certificate, &key, false).unwrap();
+            store.import(&certificate, &key, Existing::Keep).unwrap();
         }
         let tree = user.parent().unwrap().join("tree");
         std::fs::create_dir_all(tree.join(".ops")).unwrap();

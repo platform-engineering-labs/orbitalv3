@@ -5,7 +5,11 @@
 //! where there is more than one, somebody chooses.
 
 use super::change::Catalog;
-use crate::{Error, PackageName, Reference, Request, Result, solve::Job, tree::Tree};
+use crate::{
+    Error, PackageName, Reference, Request, Result,
+    solve::{Dependents, Job},
+    tree::Tree,
+};
 use std::collections::BTreeSet;
 
 /// Who chooses when a name without a publisher is the name of more than one
@@ -127,16 +131,6 @@ fn again<'a>(chooser: &'a mut Option<&mut dyn Chooser>) -> Option<&'a mut dyn Ch
     }
 }
 
-/// Whether removing a package takes what needs it too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dependents {
-    /// What needs it stays, so a package that something needs is not
-    /// removed: that has no solution.
-    Keep,
-    /// What needs it is removed with it.
-    Remove,
-}
-
 /// The jobs that install what `requests` ask for, in order.
 pub fn install_jobs(
     tree: &Tree,
@@ -171,10 +165,7 @@ pub fn remove_jobs(
     let mut jobs = Vec::new();
     for name in names {
         let name = resolve_installed(tree, name, again(&mut chooser))?;
-        jobs.push(Job::Remove {
-            name,
-            dependents: dependents == Dependents::Remove,
-        });
+        jobs.push(Job::Remove { name, dependents });
     }
     Ok(jobs)
 }

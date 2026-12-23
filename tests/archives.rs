@@ -708,7 +708,7 @@ mod building {
     use orbital::{
         Action, Error, Header, Manifest,
         archive::{self, Archive},
-        build::{Builder, Contents, Declared, Defaults, Spec},
+        build::{Builder, Contents, Declared, Defaults, Spec, Undeclared},
         opki::{Algorithm, Domain, DomainTrust, PrivateKey, SigningKey, VerifyPolicy, ca},
     };
     use std::{collections::BTreeSet, fs, io::Cursor, os::unix::fs::PermissionsExt, path::Path};
@@ -1249,8 +1249,13 @@ mod building {
             owner: "root".parse().unwrap(),
             group: "wheel".parse().unwrap(),
         };
-        let builder =
-            Builder::from_spec(spec(declared.clone()), root.path(), &defaults, false).unwrap();
+        let builder = Builder::from_spec(
+            spec(declared.clone()),
+            root.path(),
+            &defaults,
+            Undeclared::Include,
+        )
+        .unwrap();
         let (manifest, bytes) = built(builder);
         assert_eq!(
             listing(&manifest),
@@ -1274,7 +1279,8 @@ mod building {
             .unwrap();
 
         // restricted to what is declared
-        let builder = Builder::from_spec(spec(declared), root.path(), &defaults, true).unwrap();
+        let builder =
+            Builder::from_spec(spec(declared), root.path(), &defaults, Undeclared::Leave).unwrap();
         assert_eq!(
             listing(&built(builder).0),
             [
@@ -1296,8 +1302,12 @@ mod building {
                 group: None,
                 mode: None,
             }];
-            let builder =
-                Builder::from_spec(spec(declared), root.path(), &Defaults::default(), false);
+            let builder = Builder::from_spec(
+                spec(declared),
+                root.path(),
+                &Defaults::default(),
+                Undeclared::Include,
+            );
             assert!(matches!(builder, Err(Error::InvalidSource(_))), "{path}");
         }
         let twice = vec![
@@ -1309,7 +1319,12 @@ mod building {
             };
             2
         ];
-        let builder = Builder::from_spec(spec(twice), root.path(), &Defaults::default(), false);
+        let builder = Builder::from_spec(
+            spec(twice),
+            root.path(),
+            &Defaults::default(),
+            Undeclared::Include,
+        );
         assert!(matches!(builder, Err(Error::InvalidManifest(_))));
     }
 

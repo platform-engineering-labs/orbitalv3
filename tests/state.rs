@@ -13,7 +13,7 @@ mod common;
 
 use orbital::{
     Manifest, PackageName, Requirement,
-    solve::{Job, Policy},
+    solve::{Dependents, Job, Policy},
     tree::{Access, Change, Operation, State, Transaction, TrustEntry},
 };
 use pelz::vectors::Layout;
@@ -170,7 +170,10 @@ fn job_of(text: &str) -> Job {
         "install" => Job::Install(Requirement::from_json(target.as_bytes()).unwrap()),
         "remove" | "remove-with-dependents" => Job::Remove {
             name: target.parse().unwrap(),
-            dependents: kind != "remove",
+            dependents: match kind {
+                "remove" => Dependents::Keep,
+                _ => Dependents::Remove,
+            },
         },
         "update" => Job::Update(target.parse().unwrap()),
         "upgrade" => Job::Upgrade,
@@ -183,11 +186,11 @@ fn job_text(job: &Job) -> String {
         Job::Install(requirement) => format!("install {}", requirement.to_json().unwrap()),
         Job::Remove {
             name,
-            dependents: false,
+            dependents: Dependents::Keep,
         } => format!("remove {name}"),
         Job::Remove {
             name,
-            dependents: true,
+            dependents: Dependents::Remove,
         } => format!("remove-with-dependents {name}"),
         Job::Update(name) => format!("update {name}"),
         Job::Upgrade => "upgrade".to_string(),

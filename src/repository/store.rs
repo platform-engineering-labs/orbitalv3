@@ -25,8 +25,14 @@ use std::{
 
 /// Which version of an object a store has. Two tags of one object are equal
 /// only if its contents are the same.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tag(pub String);
+
+impl std::fmt::Display for Tag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// What reading an object that changes gave.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,6 +217,43 @@ impl<S: Source + ?Sized> Source for std::rc::Rc<S> {
 }
 
 impl<S: Store + ?Sized> Store for std::rc::Rc<S> {
+    fn write(&self, key: &ObjectKey, from: &Path) -> Result<()> {
+        (**self).write(key, from)
+    }
+
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> Result<Wrote> {
+        (**self).write_if(key, from, when)
+    }
+
+    fn delete(&self, key: &ObjectKey) -> Result<()> {
+        (**self).delete(key)
+    }
+
+    fn list(&self, prefix: &Prefix) -> Result<Vec<Object>> {
+        (**self).list(prefix)
+    }
+}
+
+impl<S: Source + ?Sized> Source for std::sync::Arc<S> {
+    fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> Result<bool> {
+        (**self).read(key, to)
+    }
+
+    fn read_versioned(
+        &self,
+        key: &ObjectKey,
+        known: Option<&Tag>,
+        to: &mut dyn Write,
+    ) -> Result<Got> {
+        (**self).read_versioned(key, known, to)
+    }
+
+    fn size(&self, key: &ObjectKey) -> Result<Size> {
+        (**self).size(key)
+    }
+}
+
+impl<S: Store + ?Sized> Store for std::sync::Arc<S> {
     fn write(&self, key: &ObjectKey, from: &Path) -> Result<()> {
         (**self).write(key, from)
     }

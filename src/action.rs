@@ -444,3 +444,39 @@ fn envelope_fields(envelope: &Envelope) -> (u64, [String; 3], [String; 2]) {
         part,
     )
 }
+
+impl AsRef<str> for TreePath {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for TreePath {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for Target {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for Target {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for Owner {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for Owner {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}

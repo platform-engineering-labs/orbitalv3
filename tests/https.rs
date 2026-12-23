@@ -364,7 +364,10 @@ fn a_repository_is_refreshed_and_fetched_from_over_http() {
     std::fs::write(&archive, &signed).unwrap();
     let store = Arc::new(MemoryStore::new());
     let name: orbital::Name = "main".parse().unwrap();
-    let publisher = Repository::new(store.as_ref(), domain.clone(), name.clone());
+    let publisher = Repository::new(
+        store.as_ref(),
+        orbital::repository::RepositoryName::new(domain.clone(), name.clone()),
+    );
     publisher.init().unwrap();
     publisher
         .publish(
@@ -376,7 +379,10 @@ fn a_repository_is_refreshed_and_fetched_from_over_http() {
 
     // and a reader of it over HTTP
     let source = HttpSource::new(&serve(store.clone(), Rules::default()), HttpAuth::None).unwrap();
-    let reader = Repository::new(source, domain, name);
+    let reader = Repository::new(
+        source,
+        orbital::repository::RepositoryName::new(domain, name),
+    );
     assert!(reader.exists().unwrap());
     let linux = "linux-arm64".parse().unwrap();
     let kept = dir.path().join("cache/linux-arm64.db");

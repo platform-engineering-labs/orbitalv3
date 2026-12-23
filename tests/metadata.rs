@@ -12,7 +12,7 @@
 mod common;
 
 use orbital::{
-    Header, Id, Metadata as Extra, PackageName, Platform, Signature,
+    Header, Id, Metadata as Extra, Platform, Signature,
     repository::{Channel, Metadata},
 };
 use pelz::vectors::Layout;
@@ -136,10 +136,9 @@ impl Case {
     fn run(&self) -> Outcome {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("metadata.db");
-        let repository: PackageName = self.repository.parse().unwrap();
+        let repository: orbital::repository::RepositoryName = self.repository.parse().unwrap();
         let platform: Platform = self.platform.parse().unwrap();
-        let mut metadata =
-            Metadata::create(&path, &repository.publisher, &repository.name, platform).unwrap();
+        let mut metadata = Metadata::create(&path, &repository, platform).unwrap();
         let code = |error: orbital::Error| pelz::Code::code(&error).to_string();
         let steps = self
             .steps
@@ -870,9 +869,9 @@ mod files {
     fn regenerate_metadata_file() {
         let path = std::path::Path::new(DIR).join("rust.db");
         let _ = std::fs::remove_file(&path);
-        let whose: PackageName = "a.example/main".parse().unwrap();
+        let whose: orbital::repository::RepositoryName = "a.example/main".parse().unwrap();
         let linux: Platform = "linux-arm64".parse().unwrap();
-        let mut metadata = Metadata::create(&path, &whose.publisher, &whose.name, linux).unwrap();
+        let mut metadata = Metadata::create(&path, &whose, linux).unwrap();
         for step in steps() {
             step.run(&mut metadata).unwrap();
         }

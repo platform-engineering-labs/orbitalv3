@@ -78,6 +78,7 @@ pub struct Listed {
 }
 
 /// The registry of a user's trees.
+#[derive(Debug)]
 pub struct Registry {
     dir: PathBuf,
     conn: Connection,

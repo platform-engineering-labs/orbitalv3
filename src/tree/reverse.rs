@@ -136,7 +136,7 @@ impl State {
                 }
                 None => jobs.push(Job::Remove {
                     name: name.clone(),
-                    dependents: false,
+                    dependents: crate::solve::Dependents::Keep,
                 }),
             }
             if let Some(version) = after {

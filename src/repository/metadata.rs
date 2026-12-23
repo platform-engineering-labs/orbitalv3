@@ -6,6 +6,7 @@
 //! with the signatures beside it, by [`Header::verify`], before anything acts
 //! on it.
 
+use super::address::RepositoryName;
 use crate::{
     Action, Error, Header, Id, Name, PackageName, Platform, Result, Signature, Version,
     error::io_at, json,
@@ -66,6 +67,17 @@ pub struct Entry {
     pub channels: Vec<Channel>,
 }
 
+impl AsRef<str> for Channel {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for Channel {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
 /// What pruning did to a platform's metadata.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pruned {
@@ -123,10 +135,10 @@ impl Metadata {
     /// [`Error::Io`] if there is a file at `path` already.
     pub fn create(
         path: &Path,
-        publisher: &Domain,
-        name: &Name,
+        repository: &RepositoryName,
         platform: Platform,
     ) -> Result<Metadata> {
+        let RepositoryName { publisher, name } = repository;
         if path.symlink_metadata().is_ok() {
             return Err(io_at(path)(std::io::ErrorKind::AlreadyExists.into()));
         }
@@ -232,6 +244,11 @@ impl Metadata {
     /// The publisher whose repository this is.
     pub fn publisher(&self) -> &Domain {
         &self.publisher
+    }
+
+    /// Which repository it is the metadata of.
+    pub fn repository(&self) -> RepositoryName {
+        RepositoryName::new(self.publisher.clone(), self.name.clone())
     }
 
     /// The repository's name, without its publisher.
@@ -893,8 +910,7 @@ mod tests {
         let (_dir, path) = file("");
         let error = Metadata::create(
             &path,
-            &"a.example".parse().unwrap(),
-            &"main".parse().unwrap(),
+            &"a.example/main".parse().unwrap(),
             "linux-arm64".parse().unwrap(),
         )
         .unwrap_err();

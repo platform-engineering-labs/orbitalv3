@@ -37,10 +37,11 @@ mod repos;
 pub mod treefile;
 
 #[cfg(unix)]
+pub use crate::solve::Dependents;
+#[cfg(unix)]
 pub use change::{Applied, Fetch, Marked, Proposal};
 pub use files::InstallTarget;
-#[cfg(unix)]
-pub use names::{Chooser, Dependents};
+pub use names::Chooser;
 #[cfg(feature = "dns")]
 pub use online::Online;
 #[cfg(unix)]

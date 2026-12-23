@@ -638,7 +638,7 @@ mod building {
     use orbital::{
         Action,
         archive::Archive,
-        build::{Builder, Defaults},
+        build::{Builder, Defaults, Undeclared},
     };
     use std::{fs, io::Cursor};
 
@@ -668,7 +668,9 @@ actions {
             build_time: BuildTime::from_unix_seconds(BUILT).unwrap(),
         };
         let spec = opkgfile::load(&at("Opkgfile"), &options).unwrap();
-        let builder = Builder::from_spec(spec, &at("dist"), &Defaults::default(), false).unwrap();
+        let builder =
+            Builder::from_spec(spec, &at("dist"), &Defaults::default(), Undeclared::Include)
+                .unwrap();
         let (manifest, path) = builder.write_into(project.path()).unwrap();
         assert_eq!(
             path.file_name().unwrap(),

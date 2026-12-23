@@ -9,14 +9,14 @@ use super::{
     fetch::{fetch, validate},
     files::{Brought, InstallTarget, bring},
     names::{
-        Chooser, Dependents, install_jobs_in, remove_jobs, resolve, resolve_in, resolve_installed,
-        update_jobs,
+        Chooser, install_jobs_in, remove_jobs, resolve, resolve_in, resolve_installed, update_jobs,
     },
     reach::Lazy,
     read::{PackageStatus, available, contents, info, status},
     repos::TrustedRepository,
     treefile::Treefile,
 };
+use crate::solve::Dependents;
 use crate::{
     Error, Header, Id, Manifest, Platform, Reference, Request, Result,
     repository::RepositoryName,
@@ -77,6 +77,20 @@ pub struct Open {
     progress: Option<Box<dyn Progress>>,
     remote: Option<Box<dyn Remote>>,
     clock: Box<dyn Fn() -> OffsetDateTime>,
+}
+
+impl std::fmt::Debug for Open {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Open")
+            .field("which", &self.which)
+            .field("access", &self.access)
+            .field("repositories", &self.repositories)
+            .field("switch_user", &self.switch_user)
+            .field("force", &self.force)
+            .field("registry", &self.registry)
+            .field("sudo", &self.sudo)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Open {
@@ -406,8 +420,8 @@ pub fn sudo_command(sudo: &Path, program: &Path, arguments: &[OsString]) -> Comm
 /// Make the trust list be `declared`, whole or not at all: see
 /// [`State::set_repositories`].
 fn reconcile(state: &mut State, declared: &[TrustEntry]) -> Result<()> {
-    for (repository, done) in state.set_repositories(declared)? {
-        log::info!("the trust list: {done} {repository}");
+    for change in state.set_repositories(declared)? {
+        log::info!("the trust list: {} {}", change.done, change.repository);
     }
     Ok(())
 }

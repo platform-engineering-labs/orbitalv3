@@ -118,6 +118,16 @@ pub struct Builder {
     scratch: Option<PathBuf>,
 }
 
+/// What becomes of what is found under the root a package is built from and
+/// is not declared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undeclared {
+    /// It goes into the package, as it is found.
+    Include,
+    /// It is left out: only what is declared goes in.
+    Leave,
+}
+
 impl Builder {
     pub fn new(header: Header) -> Builder {
         Builder {
@@ -136,12 +146,12 @@ impl Builder {
     /// symlink that is not under `root` at all. A declared file must be there:
     /// that is where its contents come from.
     ///
-    /// With `restrict`, only what `spec` declares goes in.
+    /// With [`Undeclared::Leave`], only what `spec` declares goes in.
     pub fn from_spec(
         spec: Spec,
         root: &Path,
         defaults: &Defaults,
-        restrict: bool,
+        undeclared: Undeclared,
     ) -> Result<Builder> {
         let mut builder = Builder::new(spec.header);
         for declared in spec.actions {
@@ -201,7 +211,7 @@ impl Builder {
                 )?,
             }
         }
-        if !restrict {
+        if undeclared == Undeclared::Include {
             builder.add_tree(root, defaults)?;
         }
         Ok(builder)

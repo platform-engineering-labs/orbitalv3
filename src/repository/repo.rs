@@ -6,6 +6,7 @@
 //! work over. Nothing is locked for longer than one write, and a publisher
 //! that stops half way leaves a repository that reads as it did before.
 
+use super::address::RepositoryName;
 use super::{
     key::{MARKER, METADATA_FILE, ObjectKey, Prefix},
     metadata::{Channel, Entry, Metadata},
@@ -85,7 +86,7 @@ pub struct Unverified {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Check {
     /// The keys of the archives that the metadata does not list, in order.
-    pub unlisted: Vec<String>,
+    pub unlisted: Vec<ObjectKey>,
     /// The packages the metadata lists that have no archive, or one of
     /// another size, in order.
     pub missing: Vec<Id>,
@@ -213,12 +214,18 @@ fn unpack(from: &Path, to: &mut dyn Write) -> Result<()> {
 impl<S> Repository<S> {
     /// The repository `publisher/name` in `store`, whose root is the
     /// repository's.
-    pub fn new(store: S, publisher: Domain, name: Name) -> Repository<S> {
+    pub fn new(store: S, repository: RepositoryName) -> Repository<S> {
+        let RepositoryName { publisher, name } = repository;
         Repository {
             store,
             publisher,
             name,
         }
+    }
+
+    /// Which repository it is.
+    pub fn repository(&self) -> RepositoryName {
+        RepositoryName::new(self.publisher.clone(), self.name.clone())
     }
 
     pub fn store(&self) -> &S {
@@ -602,7 +609,7 @@ impl<S: Store> Repository<S> {
             }
             _ if !make => return Ok(None),
             _ => {
-                let metadata = Metadata::create(&path, &self.publisher, &self.name, platform)?;
+                let metadata = Metadata::create(&path, &self.repository(), platform)?;
                 (Version::Absent, metadata)
             }
         };
@@ -969,7 +976,7 @@ impl<S: Store> Repository<S> {
             match listed.remove(&object.key) {
                 Some((id, size)) if size != object.size => check.missing.push(id),
                 Some(_) => {}
-                None if object.key.is_archive() => check.unlisted.push(object.key.to_string()),
+                None if object.key.is_archive() => check.unlisted.push(object.key.clone()),
                 None => {}
             }
         }
@@ -986,7 +993,7 @@ impl<S: Store> Repository<S> {
     /// An archive is written before the metadata that lists it, so one that
     /// is not listed may be a publisher's that has not finished: `before` is
     /// to be long enough ago that none is.
-    pub fn gc(&self, platform: Platform, before: SystemTime) -> Result<Vec<String>> {
+    pub fn gc(&self, platform: Platform, before: SystemTime) -> Result<Vec<ObjectKey>> {
         self.require()?;
         let listed: BTreeSet<ObjectKey> = match self.draft(platform, false)? {
             Some(draft) => draft
@@ -1013,7 +1020,7 @@ impl<S: Store> Repository<S> {
                 .any(|now| now.key == object.key && now.modified < before);
             if old {
                 self.store.delete(&object.key)?;
-                deleted.push(object.key.to_string());
+                deleted.push(object.key.clone());
             }
         }
         Ok(deleted)
@@ -1063,7 +1070,7 @@ pub trait Operations {
     /// See [`Repository::repair`].
     fn repair(&self, platforms: Option<&[Platform]>) -> Result<Vec<Changed>>;
     /// See [`Repository::gc`].
-    fn gc(&self, platform: Platform, before: SystemTime) -> Result<Vec<String>>;
+    fn gc(&self, platform: Platform, before: SystemTime) -> Result<Vec<ObjectKey>>;
 }
 
 impl<S: Store> Operations for Repository<S> {
@@ -1118,7 +1125,7 @@ impl<S: Store> Operations for Repository<S> {
         Repository::repair(self, platforms)
     }
 
-    fn gc(&self, platform: Platform, before: SystemTime) -> Result<Vec<String>> {
+    fn gc(&self, platform: Platform, before: SystemTime) -> Result<Vec<ObjectKey>> {
         Repository::gc(self, platform, before)
     }
 }

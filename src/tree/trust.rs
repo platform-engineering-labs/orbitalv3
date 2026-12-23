@@ -135,6 +135,41 @@ fn write(tx: &Tx<'_>, entry: &TrustEntry) -> Result<()> {
     Ok(())
 }
 
+/// What making the trust list be what was said did to a repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TrustChange {
+    /// It was not in the list, and is.
+    Added,
+    /// It was in the list, and its entry is another.
+    Changed,
+    /// It was in the list, and is not.
+    Removed,
+}
+
+impl TrustChange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TrustChange::Added => "added",
+            TrustChange::Changed => "changed",
+            TrustChange::Removed => "removed",
+        }
+    }
+}
+
+impl std::fmt::Display for TrustChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A repository of the trust list that was touched, and what was done to
+/// it. They are in order: by the repository, and then by what was done.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RepositoryChange {
+    pub repository: RepositoryName,
+    pub done: TrustChange,
+}
+
 impl State {
     /// Add a repository to the trust list.
     ///
@@ -189,10 +224,7 @@ impl State {
     /// - What [`TrustEntry::validate`] gives, for any entry.
     /// - [`Error::InvalidRepository`] if a repository is among them twice.
     /// - [`Error::UnfinishedTransaction`] while a transaction is open.
-    pub fn set_repositories(
-        &mut self,
-        entries: &[TrustEntry],
-    ) -> Result<Vec<(RepositoryName, &'static str)>> {
+    pub fn set_repositories(&mut self, entries: &[TrustEntry]) -> Result<Vec<RepositoryChange>> {
         let mut wanted: std::collections::BTreeMap<RepositoryName, &TrustEntry> =
             Default::default();
         for entry in entries {
@@ -220,13 +252,22 @@ impl State {
                 ],
             )
             .map_err(db)?;
-            done.push((entry.repository(), "removed"));
+            done.push(RepositoryChange {
+                repository: entry.repository(),
+                done: TrustChange::Removed,
+            });
         }
         for (name, entry) in &wanted {
             match held.iter().find(|was| &was.repository() == name) {
                 Some(was) if was == *entry => continue,
-                Some(_) => done.push((name.clone(), "changed")),
-                None => done.push((name.clone(), "added")),
+                Some(_) => done.push(RepositoryChange {
+                    repository: name.clone(),
+                    done: TrustChange::Changed,
+                }),
+                None => done.push(RepositoryChange {
+                    repository: name.clone(),
+                    done: TrustChange::Added,
+                }),
             }
             write(&tx, entry)?;
         }

@@ -172,11 +172,7 @@ pub fn fetch(
             id,
             size: found.size,
         };
-        let repository = Repository::new(
-            &counted,
-            entry.address.publisher().clone(),
-            entry.address.name().clone(),
-        );
+        let repository = Repository::new(&counted, entry.repository());
         tree.report(&Event::Fetching {
             id,
             fetched: 0,

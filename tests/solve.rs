@@ -174,7 +174,10 @@ impl Case {
                     }
                     "remove" => Job::Remove {
                         name: package.parse()?,
-                        dependents: asked.dependents,
+                        dependents: match asked.dependents {
+                            true => solve::Dependents::Remove,
+                            false => solve::Dependents::Keep,
+                        },
                     },
                     "update" => Job::Update(package.parse()?),
                     "upgrade" => Job::Upgrade,

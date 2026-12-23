@@ -231,7 +231,7 @@ pub fn obtain_with(
                 continue;
             }
             for &platform in &accepts {
-                let kept = tree.metadata_path(publisher, entry.address.name(), platform);
+                let kept = tree.metadata_path(&entry.repository(), platform);
                 if !kept.is_file() {
                     continue;
                 }
@@ -252,8 +252,7 @@ pub fn obtain_with(
                     id,
                     size: listed.size,
                 };
-                let repository =
-                    Repository::new(&counted, publisher.clone(), entry.address.name().clone());
+                let repository = Repository::new(&counted, entry.repository());
                 tree.report(&Event::Fetching {
                     id,
                     fetched: 0,

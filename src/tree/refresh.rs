@@ -47,7 +47,7 @@ pub trait Backends {
     fn operations(&self, entry: &TrustEntry) -> Result<Box<dyn Operations + '_>> {
         let store = self.store(entry)?;
         let name = entry.repository();
-        Ok(Box::new(Repository::new(store, name.publisher, name.name)))
+        Ok(Box::new(Repository::new(store, name)))
     }
 }
 
@@ -191,6 +191,7 @@ impl<T: Fetcher + ?Sized> Fetcher for std::sync::Arc<T> {
 }
 
 /// What reaches outside a tree, put together from three that are apart.
+#[derive(Clone, Debug)]
 pub struct Provided<T, B, F> {
     /// What looks up a publisher's trust.
     pub trust: T,
@@ -444,12 +445,12 @@ impl Tree {
         trust: &mut DomainTrust,
         policy: &VerifyPolicy,
     ) -> Result<Vec<(Platform, repository::PlatformRefresh)>> {
-        let (publisher, name) = (entry.address.publisher(), entry.address.name());
+        let named = entry.repository();
         let source = remote.source(entry)?;
-        let repository = Repository::new(&*source, publisher.clone(), name.clone());
+        let repository = Repository::new(&*source, named.clone());
         let mut platforms = Vec::new();
         for platform in self.config().platform.accepts() {
-            let kept = self.metadata_path(publisher, name, platform);
+            let kept = self.metadata_path(&named, platform);
             let mut covered = None;
             let refreshed =
                 repository.refresh_covering(platform, &kept, trust, policy, &mut |signers| {

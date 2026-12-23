@@ -163,6 +163,16 @@ pub struct Installed {
     pub requested: bool,
 }
 
+/// Whether removing a package takes what needs it too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dependents {
+    /// What needs it stays, so a package that something needs is not
+    /// removed: that has no solution.
+    Keep,
+    /// What needs it is removed with it.
+    Remove,
+}
+
 /// One thing that is asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
@@ -171,9 +181,8 @@ pub enum Job {
     /// That no version of the name be installed.
     Remove {
         name: PackageName,
-        /// Take what needs it too. Without this, removing a package that
-        /// another needs has no solution.
-        dependents: bool,
+        /// Whether what needs it is taken too.
+        dependents: Dependents,
     },
     /// That an installed name be as new as it can.
     Update(PackageName),
@@ -250,6 +259,21 @@ pub fn meets(candidate: &Header, requirement: &Requirement) -> bool {
                 _ => false,
             }
     })
+}
+
+impl Policy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Policy::Updated => "updated",
+            Policy::Installed => "installed",
+        }
+    }
+}
+
+impl std::fmt::Display for Policy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// What to install and what to remove, so that the jobs are done.
@@ -717,7 +741,7 @@ fn removals(
                     return Err(Error::Frozen(name.to_string()));
                 }
                 removed.entry(name.clone()).or_insert(place);
-                if !*dependents {
+                if *dependents == Dependents::Keep {
                     continue;
                 }
                 // Whatever has a requirement that only what is removed

@@ -68,6 +68,7 @@ impl fmt::Debug for StoredKey {
 }
 
 /// The user's signing keys: one for a publisher.
+#[derive(Debug)]
 pub struct KeyStore {
     conn: Connection,
 }
@@ -132,6 +133,16 @@ fn private(dir: &Path, file: &Path) -> Result<()> {
 #[cfg(not(unix))]
 fn private(_dir: &Path, _file: &Path) -> Result<()> {
     Ok(())
+}
+
+/// What becomes of a key a publisher has already, when another is kept for
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Existing {
+    /// It stays, and the other is refused.
+    Keep,
+    /// It is replaced.
+    Replace,
 }
 
 impl KeyStore {
@@ -212,7 +223,8 @@ impl KeyStore {
     }
 
     /// Keep a key and its certificate, for the publisher the certificate
-    /// names. With `replace`, a key the publisher has is replaced.
+    /// names. With [`Existing::Replace`], a key the publisher has is
+    /// replaced.
     ///
     /// # Errors
     ///
@@ -224,7 +236,7 @@ impl KeyStore {
         &mut self,
         certificate: &Certificate,
         key: &PrivateKey,
-        replace: bool,
+        existing: Existing,
     ) -> Result<KeyInfo> {
         check(certificate, key)?;
         let publisher = certificate.domain().to_string();
@@ -236,7 +248,7 @@ impl KeyStore {
                 |row| row.get(0),
             )
             .map_err(db)?;
-        if held && !replace {
+        if held && existing == Existing::Keep {
             return Err(Error::KeyExists(publisher));
         }
         tx.execute(

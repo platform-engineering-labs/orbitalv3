@@ -8,6 +8,7 @@ use super::{
     open::Tree,
     state::{Change, Status},
 };
+use crate::repository::RepositoryName;
 use crate::{Header, Id, Name, Platform, Result, archive, error::io_at};
 use opki::Domain;
 use std::{
@@ -74,14 +75,12 @@ impl Tree {
     /// Where the copy of a repository's metadata for `platform` is kept.
     /// Which version it is, is kept beside it: see
     /// [`Repository::refresh`](crate::repository::Repository::refresh).
-    pub fn metadata_path(
-        &self,
-        publisher: &Domain,
-        repository: &Name,
-        platform: Platform,
-    ) -> PathBuf {
-        self.cache_dir()
-            .join(metadata_key(publisher, repository, platform))
+    pub fn metadata_path(&self, repository: &RepositoryName, platform: Platform) -> PathBuf {
+        self.cache_dir().join(metadata_key(
+            &repository.publisher,
+            &repository.name,
+            platform,
+        ))
     }
 
     /// The directory the archives of a publisher's packages are fetched

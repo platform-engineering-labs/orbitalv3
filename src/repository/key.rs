@@ -109,6 +109,12 @@ impl PartialEq<str> for ObjectKey {
     }
 }
 
+impl PartialEq<String> for ObjectKey {
+    fn eq(&self, other: &String) -> bool {
+        self.0 == *other
+    }
+}
+
 impl PartialEq<&str> for ObjectKey {
     fn eq(&self, other: &&str) -> bool {
         self.0 == *other

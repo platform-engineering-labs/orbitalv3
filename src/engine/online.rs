@@ -40,6 +40,14 @@ enum Client {
 /// one answer: what the machine has.
 const AMBIENT: &str = "ambient";
 
+impl<L> std::fmt::Debug for Online<L> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Online")
+            .field("clients", &self.clients.borrow().len())
+            .finish_non_exhaustive()
+    }
+}
+
 fn runtime() -> Result<Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()

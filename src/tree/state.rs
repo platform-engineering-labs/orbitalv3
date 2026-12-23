@@ -104,6 +104,7 @@ impl fmt::Display for Clash {
 }
 
 /// A tree's database.
+#[derive(Debug)]
 pub struct State {
     pub(super) conn: Connection,
 }
@@ -667,13 +668,6 @@ pub struct Transaction {
     pub operations: Vec<Operation>,
 }
 
-fn policy_text(policy: Policy) -> &'static str {
-    match policy {
-        Policy::Updated => "updated",
-        Policy::Installed => "installed",
-    }
-}
-
 impl State {
     /// The transaction that is open, if one is.
     pub fn unfinished(&self) -> Result<Option<TransactionId>> {
@@ -771,13 +765,17 @@ impl State {
         }
         tx.execute(
             "INSERT INTO tx (id, policy, reverses, status) VALUES (?1, ?2, ?3, 'open')",
-            params![text, policy_text(policy), reverses],
+            params![text, policy.as_str(), reverses],
         )
         .map_err(db)?;
         for (seq, job) in jobs.iter().enumerate() {
             let (kind, target, dependents) = match job {
                 Job::Install(requirement) => ("install", Some(requirement.to_json()?), false),
-                Job::Remove { name, dependents } => ("remove", Some(name.to_string()), *dependents),
+                Job::Remove { name, dependents } => (
+                    "remove",
+                    Some(name.to_string()),
+                    *dependents == crate::solve::Dependents::Remove,
+                ),
                 Job::Update(name) => ("update", Some(name.to_string()), false),
                 Job::Upgrade => ("upgrade", None, false),
             };
@@ -893,7 +891,10 @@ impl State {
                 ),
                 "remove" => Job::Remove {
                     name: name()?,
-                    dependents,
+                    dependents: match dependents {
+                        true => crate::solve::Dependents::Remove,
+                        false => crate::solve::Dependents::Keep,
+                    },
                 },
                 "update" => Job::Update(name()?),
                 "upgrade" => Job::Upgrade,
@@ -1089,5 +1090,17 @@ fn kind_of(text: &str) -> Result<Kind> {
         other => Err(invalid(format!(
             "{other:?} is not what a package has at a path"
         ))),
+    }
+}
+
+impl std::fmt::Display for Status {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::fmt::Display for Change {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }

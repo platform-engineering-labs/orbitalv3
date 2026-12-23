@@ -17,7 +17,7 @@ use std::{
 use time::OffsetDateTime;
 
 /// A package a repository lists, for a platform.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub platform: Platform,
     pub entry: Entry,
@@ -55,7 +55,7 @@ pub(crate) fn fresh(
     let offline = tree.config().security == crate::tree::Security::Offline;
     let source = remote.source(entry)?;
     let (publisher, name) = (entry.address.publisher(), entry.address.name());
-    let repository = Repository::new(&*source, publisher.clone(), name.clone());
+    let repository = Repository::new(&*source, entry.repository());
     let mut copies = Vec::new();
     for platform in of {
         let kept = dir.join(format!("{publisher}-{name}-{platform}.db"));
@@ -114,6 +114,15 @@ pub struct TrustedRepository<'a> {
     now: OffsetDateTime,
     /// The platforms what changes it is done to, where they were said.
     platforms: Option<Vec<Platform>>,
+}
+
+impl std::fmt::Debug for TrustedRepository<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrustedRepository")
+            .field("entry", &self.entry)
+            .field("platforms", &self.platforms)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> TrustedRepository<'a> {
@@ -187,12 +196,12 @@ impl<'a> TrustedRepository<'a> {
     /// the repository give.
     pub fn contents(&self, view: View) -> Result<Vec<Listed>> {
         let (tree, entry) = (self.tree, &self.entry);
-        let (publisher, name) = (entry.address.publisher(), entry.address.name());
+        let publisher = entry.address.publisher();
         let mut listed = Vec::new();
         if view == View::Subscribed {
             let channels: Vec<Channel> = entry.channels.iter().cloned().collect();
             for platform in tree.config().platform.accepts() {
-                let kept = tree.metadata_path(publisher, name, platform);
+                let kept = tree.metadata_path(&entry.repository(), platform);
                 if !kept.is_file() {
                     continue;
                 }
@@ -297,7 +306,11 @@ impl<'a> TrustedRepository<'a> {
 
     /// Delete the archives of a platform that nothing lists and that were
     /// last written before `before`: see [`Repository::gc`].
-    pub fn gc(&self, platform: Platform, before: std::time::SystemTime) -> Result<Vec<String>> {
+    pub fn gc(
+        &self,
+        platform: Platform,
+        before: std::time::SystemTime,
+    ) -> Result<Vec<crate::repository::ObjectKey>> {
         self.published()?.gc(platform, before)
     }
 }

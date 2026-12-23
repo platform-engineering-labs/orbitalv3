@@ -215,7 +215,7 @@ impl World {
 }
 
 fn repository<S>(store: S) -> Repository<S> {
-    Repository::new(store, "a.example".parse().unwrap(), "main".parse().unwrap())
+    Repository::new(store, "a.example/main".parse().unwrap())
 }
 
 fn keys(store: &impl Store) -> Vec<String> {
@@ -364,11 +364,8 @@ fn what_cannot_be_published_changes_nothing() {
     let error = world.repo().publish(std::slice::from_ref(&archive), &[], 0);
     assert_eq!(error.unwrap_err().code(), "invalid-channel");
 
-    let other: Repository<&MemoryStore> = Repository::new(
-        &world.store,
-        "b.example".parse().unwrap(),
-        "main".parse().unwrap(),
-    );
+    let other: Repository<&MemoryStore> =
+        Repository::new(&world.store, "b.example/main".parse().unwrap());
     let error = other.publish(&[archive], &channels(&["stable"]), 0);
     assert_eq!(error.unwrap_err().code(), "invalid-metadata");
 
@@ -623,11 +620,8 @@ fn a_refresh_fetches_only_what_changed() {
 
     // metadata of another repository does not take the place of what is kept
     let other_store = MemoryStore::new();
-    let other: Repository<&MemoryStore> = Repository::new(
-        &other_store,
-        "a.example".parse().unwrap(),
-        "other".parse().unwrap(),
-    );
+    let other: Repository<&MemoryStore> =
+        Repository::new(&other_store, "a.example/other".parse().unwrap());
     other.init().unwrap();
     other
         .publish(

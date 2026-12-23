@@ -9,7 +9,7 @@ use crate::{
     archive::Archive,
     error::io_at,
     repository::Metadata,
-    solve::{Installed, Job, Options, Policy, Pool, meets, solve},
+    solve::{Dependents, Installed, Job, Options, Policy, Pool, meets, solve},
     tree::{Change, Operation, Remote, Status, TransactionId, Tree, TrustEntry},
 };
 use std::{
@@ -128,10 +128,10 @@ impl Applied {
 /// The copies of metadata the tree has of a repository, in the order of the
 /// platforms the tree takes.
 fn copies(tree: &Tree, entry: &TrustEntry) -> Result<Vec<Metadata>> {
-    let (publisher, name) = (entry.address.publisher(), entry.address.name());
+    let repository = entry.repository();
     let mut copies = Vec::new();
     for platform in tree.config().platform.accepts() {
-        let kept = tree.metadata_path(publisher, name, platform);
+        let kept = tree.metadata_path(&repository, platform);
         if kept.is_file() {
             copies.push(Metadata::open_read_only(&kept)?);
         }
@@ -462,7 +462,7 @@ pub fn propose_exactly(tree: &Tree, requirements: &[Requirement]) -> Result<Prop
         .collect();
     jobs.extend(going.into_iter().cloned().map(|name| Job::Remove {
         name,
-        dependents: false,
+        dependents: Dependents::Keep,
     }));
     proposal(
         tree,

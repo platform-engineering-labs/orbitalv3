@@ -11,7 +11,6 @@
 mod common;
 
 use orbital::{
-    PackageName,
     opki::dns::Repo,
     repository::{Address, Kind, Named, find},
 };
@@ -85,7 +84,7 @@ impl Case {
                     },
                 },
                 "find" => {
-                    let wanted: PackageName = self.text.parse().unwrap();
+                    let wanted: orbital::repository::RepositoryName = self.text.parse().unwrap();
                     let records: Vec<Repo> = self
                         .records
                         .iter()
@@ -94,7 +93,7 @@ impl Case {
                             uri: record.uri.clone(),
                         })
                         .collect();
-                    found(&find(&wanted.publisher, &wanted.name, &records)?)
+                    found(&find(&wanted, &records)?)
                 }
                 other => panic!("unknown kind {other}"),
             })
