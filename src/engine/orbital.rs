@@ -4,15 +4,17 @@
 use super::{
     change::{Proposal, apply, propose_exactly, propose_reversal, propose_with, retry},
     fetch::{fetch, validate},
-    files::{Brought, bring},
-    names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs},
+    files::{Brought, InstallTarget, bring},
+    names::{
+        Chooser, Dependents, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs,
+    },
     reach::Lazy,
     read::{PackageStatus, available, contents, info, status},
     repos::TrustedRepository,
     treefile::Treefile,
 };
 use crate::{
-    Error, Header, Id, Manifest, Platform, Request, Result,
+    Error, Header, Id, Manifest, Platform, Reference, Request, Result,
     repository::RepositoryName,
     solve::Installed,
     tree::{
@@ -438,15 +440,37 @@ impl Orbital {
 
     // --- changing packages ---
 
-    /// Propose installing what `requests` ask for.
-    pub fn propose_install(&mut self, requests: &[Request]) -> Result<Proposal> {
-        self.propose_install_with(requests, &[])
+    /// Propose installing `targets`: packages that are asked for by name,
+    /// and packages that are given as a file or by a URL, together. See
+    /// [`propose_with`](super::propose_with) for how one that
+    /// is given takes part.
+    ///
+    /// One at a URL is fetched now, to a place that is kept for as long as
+    /// this is, and is this's to delete.
+    pub fn propose_install(&mut self, targets: &[InstallTarget]) -> Result<Proposal> {
+        let mut requests = Vec::new();
+        let mut brought = Vec::new();
+        for target in targets {
+            match target {
+                InstallTarget::Package(request) => requests.push(request.clone()),
+                InstallTarget::File(path) => {
+                    let given = path.to_str().ok_or_else(|| {
+                        Error::InvalidRequest(
+                            path.display().to_string(),
+                            "the path of a package that is given is text",
+                        )
+                    })?;
+                    brought.push(self.bring(given)?);
+                }
+                InstallTarget::Url(url) => brought.push(self.bring(url)?),
+            }
+        }
+        let jobs = install_jobs(&self.tree, &requests, chooser_of(&mut self.chooser))?;
+        propose_with(&self.tree, &jobs, &brought)
     }
 
-    /// Bring the package that `given` is, where what was asked for is a
-    /// file and not a name: see [`is_file`](super::is_file) and [`bring`].
-    /// One at a URL is fetched, and kept for as long as this is.
-    pub fn bring(&mut self, given: &str) -> Result<Brought> {
+    /// Bring a package that was given as a file or by a URL.
+    fn bring(&mut self, given: &str) -> Result<Brought> {
         let dir = match &self.fetched {
             Some(dir) => dir.path().to_path_buf(),
             None => {
@@ -459,40 +483,22 @@ impl Orbital {
         bring(&Lazy(&self.remote), given, &dir)
     }
 
-    /// Propose installing what `requests` ask for and the packages that
-    /// were given as files: see [`propose_with`].
-    pub fn propose_install_with(
+    /// Propose removing the packages `names` name, and with
+    /// [`Dependents::Remove`] what needs each too.
+    pub fn propose_remove(
         &mut self,
-        requests: &[Request],
-        brought: &[Brought],
+        names: &[Reference],
+        dependents: Dependents,
     ) -> Result<Proposal> {
-        let jobs = install_jobs(&self.tree, requests, chooser_of(&mut self.chooser))?;
-        propose_with(&self.tree, &jobs, brought)
-    }
-
-    /// Install what `requests` ask for and the packages that were given as
-    /// files: proposed, and applied.
-    pub fn install_with(
-        &mut self,
-        requests: &[Request],
-        brought: &[Brought],
-    ) -> Result<Option<TransactionId>> {
-        let proposal = self.propose_install_with(requests, brought)?;
-        self.apply(&proposal)
-    }
-
-    /// Propose removing what `requests` name: with `dependents`, what needs
-    /// each too.
-    pub fn propose_remove(&mut self, requests: &[Request], dependents: bool) -> Result<Proposal> {
         let chooser = chooser_of(&mut self.chooser);
-        let jobs = remove_jobs(&self.tree, requests, dependents, chooser)?;
+        let jobs = remove_jobs(&self.tree, names, dependents, chooser)?;
         propose_with(&self.tree, &jobs, &[])
     }
 
-    /// Propose updating what `requests` name, or with none, every installed
-    /// package.
-    pub fn propose_update(&mut self, requests: &[Request]) -> Result<Proposal> {
-        let jobs = update_jobs(&self.tree, requests, chooser_of(&mut self.chooser))?;
+    /// Propose updating the packages `names` name, or with none, every
+    /// installed package.
+    pub fn propose_update(&mut self, names: &[Reference]) -> Result<Proposal> {
+        let jobs = update_jobs(&self.tree, names, chooser_of(&mut self.chooser))?;
         propose_with(&self.tree, &jobs, &[])
     }
 
@@ -527,26 +533,26 @@ impl Orbital {
         apply(&mut self.tree, &Lazy(&self.remote), proposal, now)
     }
 
-    /// Install what `requests` ask for: proposed, and applied.
-    pub fn install(&mut self, requests: &[Request]) -> Result<Option<TransactionId>> {
-        let proposal = self.propose_install(requests)?;
+    /// Install `targets`: proposed, and applied.
+    pub fn install(&mut self, targets: &[InstallTarget]) -> Result<Option<TransactionId>> {
+        let proposal = self.propose_install(targets)?;
         self.apply(&proposal)
     }
 
-    /// Remove what `requests` name: proposed, and applied.
+    /// Remove the packages `names` name: proposed, and applied.
     pub fn remove(
         &mut self,
-        requests: &[Request],
-        dependents: bool,
+        names: &[Reference],
+        dependents: Dependents,
     ) -> Result<Option<TransactionId>> {
-        let proposal = self.propose_remove(requests, dependents)?;
+        let proposal = self.propose_remove(names, dependents)?;
         self.apply(&proposal)
     }
 
-    /// Update what `requests` name, or with none, every installed package:
-    /// proposed, and applied.
-    pub fn update(&mut self, requests: &[Request]) -> Result<Option<TransactionId>> {
-        let proposal = self.propose_update(requests)?;
+    /// Update the packages `names` name, or with none, every installed
+    /// package: proposed, and applied.
+    pub fn update(&mut self, names: &[Reference]) -> Result<Option<TransactionId>> {
+        let proposal = self.propose_update(names)?;
         self.apply(&proposal)
     }
 
@@ -591,21 +597,21 @@ impl Orbital {
         available(&self.tree)
     }
 
-    /// How the name a request names stands.
-    pub fn status(&mut self, request: &Request) -> Result<PackageStatus> {
-        let name = resolve(&self.tree, request, chooser_of(&mut self.chooser))?;
+    /// How a name stands.
+    pub fn status(&mut self, name: &Reference) -> Result<PackageStatus> {
+        let name = resolve(&self.tree, name, chooser_of(&mut self.chooser))?;
         status(&self.tree, &name)
     }
 
-    /// The header of the package a request names.
-    pub fn info(&mut self, request: &Request) -> Result<Header> {
-        let name = resolve(&self.tree, request, chooser_of(&mut self.chooser))?;
+    /// The header of the package a name names.
+    pub fn info(&mut self, name: &Reference) -> Result<Header> {
+        let name = resolve(&self.tree, name, chooser_of(&mut self.chooser))?;
         info(&self.tree, &name)
     }
 
-    /// What the installed package a request names has in the tree.
-    pub fn contents(&mut self, request: &Request) -> Result<Manifest> {
-        let name = resolve_installed(&self.tree, request, chooser_of(&mut self.chooser))?;
+    /// What the installed package a name names has in the tree.
+    pub fn contents(&mut self, name: &Reference) -> Result<Manifest> {
+        let name = resolve_installed(&self.tree, name, chooser_of(&mut self.chooser))?;
         contents(&self.tree, &name)
     }
 
@@ -617,12 +623,23 @@ impl Orbital {
         self.tree.refresh(&Lazy(&self.remote), now)
     }
 
-    /// Freeze what `requests` name, or thaw it: whether each was changed.
-    pub fn set_frozen(&mut self, requests: &[Request], frozen: bool) -> Result<Vec<bool>> {
+    /// Freeze the installed packages `names` name, so that each stays as
+    /// it is: whether each was changed by this.
+    pub fn freeze(&mut self, names: &[Reference]) -> Result<Vec<bool>> {
+        self.frozen(names, true)
+    }
+
+    /// Thaw the installed packages `names` name: whether each was changed
+    /// by this.
+    pub fn thaw(&mut self, names: &[Reference]) -> Result<Vec<bool>> {
+        self.frozen(names, false)
+    }
+
+    fn frozen(&mut self, names: &[Reference], frozen: bool) -> Result<Vec<bool>> {
         self.tree.writable()?;
         let mut changed = Vec::new();
-        for request in requests {
-            let name = resolve_installed(&self.tree, request, chooser_of(&mut self.chooser))?;
+        for name in names {
+            let name = resolve_installed(&self.tree, name, chooser_of(&mut self.chooser))?;
             changed.push(self.tree.state()?.set_frozen(&name, frozen)?);
         }
         Ok(changed)
@@ -697,7 +714,11 @@ impl Orbital {
     ) -> Result<Vec<PathBuf>> {
         let mut requirements = Vec::new();
         for request in requests {
-            let name = resolve(&self.tree, request, chooser_of(&mut self.chooser))?;
+            let name = resolve(
+                &self.tree,
+                &request.reference,
+                chooser_of(&mut self.chooser),
+            )?;
             requirements.push(request.requirement(name));
         }
         let platform = platform.unwrap_or(self.tree.config().platform);

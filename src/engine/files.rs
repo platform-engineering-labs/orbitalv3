@@ -6,10 +6,11 @@
 //! found as for any package. It is verified against its publisher's trust
 //! like any other, when the change is applied.
 
-use crate::{Error, Header, Id, Result, archive::Archive, error::io_at, tree::Remote};
+use crate::{Error, Header, Id, Request, Result, archive::Archive, error::io_at, tree::Remote};
 use std::{
     fs::File,
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
 /// A package that was given as a file.
@@ -19,6 +20,53 @@ pub struct Brought {
     pub header: Header,
     /// Where its archive is.
     pub path: PathBuf,
+}
+
+/// What is asked to be installed: a package by its name, or a package
+/// that is given, as a file or by a URL.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallTarget {
+    /// A package, by its name, and a version of it where one is said.
+    Package(Request),
+    /// The archive at a path.
+    File(PathBuf),
+    /// The archive at a URL.
+    Url(String),
+}
+
+impl FromStr for InstallTarget {
+    type Err = Error;
+
+    /// What has `://` in it is a URL, but a `file://` one, which is the
+    /// file. What ends in `.opkg` is a file. Anything else is a package's
+    /// name, with a version where one is said.
+    fn from_str(text: &str) -> Result<InstallTarget> {
+        match text.split_once("://") {
+            Some(("file", _)) => Ok(InstallTarget::File(local(text)?)),
+            Some(_) => Ok(InstallTarget::Url(text.to_string())),
+            None if text.ends_with(".opkg") => Ok(InstallTarget::File(PathBuf::from(text))),
+            None => Ok(InstallTarget::Package(text.parse()?)),
+        }
+    }
+}
+
+impl From<Request> for InstallTarget {
+    fn from(request: Request) -> InstallTarget {
+        InstallTarget::Package(request)
+    }
+}
+
+/// The path a `file://` URL names.
+fn local(url: &str) -> Result<PathBuf> {
+    let rest = url.strip_prefix("file://").unwrap_or(url);
+    let path = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !path.starts_with('/') {
+        return Err(Error::InvalidRequest(
+            url.to_string(),
+            "a file URL names a path on this machine: file:///path",
+        ));
+    }
+    Ok(PathBuf::from(path))
 }
 
 /// Whether what was asked for is a file and not a name: it has `://` in it,
@@ -39,16 +87,7 @@ pub fn is_file(given: &str) -> bool {
 pub fn bring(remote: &dyn Remote, given: &str, dir: &Path) -> Result<Brought> {
     let path = match given.split_once("://") {
         None => PathBuf::from(given),
-        Some(("file", rest)) => {
-            let path = rest.strip_prefix("localhost").unwrap_or(rest);
-            if !path.starts_with('/') {
-                return Err(Error::InvalidRequest(
-                    given.to_string(),
-                    "a file URL names a path on this machine: file:///path",
-                ));
-            }
-            PathBuf::from(path)
-        }
+        Some(("file", _)) => local(given)?,
         Some(_) => {
             let fetched = tempfile::Builder::new()
                 .suffix(".opkg")

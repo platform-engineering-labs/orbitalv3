@@ -1630,8 +1630,15 @@ A package is named with its publisher, `a.example/formae`. A name that is given 
 - **A name to install** is looked for among the packages there are to install and the packages
   that are installed.
 - **A name to remove or to update** is looked for among the packages that are installed, and
-  nowhere else. Such a request says no version: what is installed of the name is removed or
-  updated, and a request with a version is `invalid-request`.
+  nowhere else.
+- **What is asked by name alone takes a name, and what may say a version takes a request.**
+  Removing, updating, freezing, thawing, and reading how a name stands, its header and what it
+  has in the tree take a name, with or without its publisher: there is no version to say, so
+  none can be said and refused or passed over. Installing and fetching take a request, which
+  is a name and a version where one is wanted.
+- **Whether removing a package takes what needs it too is said by name,** keep or remove, and
+  not by a switch.
+- **Freezing and thawing are two things,** each of the packages that are named.
 - **Where one package has the name,** it is that one, and nobody is asked.
 - **Where more than one has it,** somebody chooses. A program that uses the library says who
   that is, since a library cannot ask: it is given what was asked for and the packages, in
@@ -1670,8 +1677,13 @@ What is asked to be installed may be a package's archive and not a name: a file 
 at a URL. It takes part in the change as a package of a repository does, so what it needs is
 found, and what it cannot be installed beside is said.
 
-- **What is a file and what is a name.** What has `://` in it, or ends in `.opkg`, is a file.
-  Anything else is a name.
+- **What is asked to be installed is one of three:** a package by its name, the archive at a
+  path, or the archive at a URL. They are installed together, in one proposal, whichever each
+  is. Read from text: what has `://` in it is a URL, but a `file://` one, which is the file at
+  its path; what ends in `.opkg` is a file; anything else is a name, with a version where one
+  is said.
+- **The archive of one at a URL is the engine's to keep and to delete:** whoever asks for it
+  never has the file.
 - **Bringing a file** reads its header, and nothing more.
   - A path, and a `file://` URL, are the file where it is.
   - Any other URL is fetched first, by what reaches outside the tree, to a place that is kept

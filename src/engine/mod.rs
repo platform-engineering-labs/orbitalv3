@@ -27,9 +27,11 @@ pub use change::{
     Fetch, Proposal, apply, pool, propose, propose_exactly, propose_reversal, propose_with, retry,
 };
 pub use fetch::{fetch, validate};
-pub use files::{Brought, bring, is_file};
+pub use files::{Brought, InstallTarget, bring, is_file};
 #[cfg(unix)]
-pub use names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs};
+pub use names::{
+    Chooser, Dependents, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs,
+};
 #[cfg(unix)]
 pub use obtain::Archives;
 pub use obtain::{Obtained, obtain, obtain_with};

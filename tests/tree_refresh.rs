@@ -490,9 +490,10 @@ mod obtaining {
     use super::*;
     use orbital::{
         engine::{
-            Archives, Chooser, Fetch, NO_BANNER, Orbital, Treefile, View, apply, available,
-            contents, find_sudo, info, install_jobs, is_file, obtain, propose, propose_reversal,
-            remove_jobs, resolve, resolve_installed, retry, status, sudo_command, update_jobs,
+            Archives, Chooser, Dependents, Fetch, InstallTarget, NO_BANNER, Orbital, Treefile,
+            View, apply, available, contents, find_sudo, info, install_jobs, is_file, obtain,
+            propose, propose_reversal, remove_jobs, resolve, resolve_installed, retry, status,
+            sudo_command, update_jobs,
         },
         solve::{Job, Policy},
         tree::{Event, Operation, Progress, Status},
@@ -1013,16 +1014,14 @@ mod obtaining {
     impl Chooser for Picks {
         fn choose(
             &mut self,
-            request: &orbital::Request,
+            name: &orbital::Reference,
             candidates: &[orbital::PackageName],
         ) -> orbital::Result<Option<orbital::PackageName>> {
             self.offered
                 .push(candidates.iter().map(ToString::to_string).collect());
-            Ok(self.publisher.map(|publisher| {
-                format!("{publisher}/{}", request.reference.name)
-                    .parse()
-                    .unwrap()
-            }))
+            Ok(self
+                .publisher
+                .map(|publisher| format!("{publisher}/{}", name.name).parse().unwrap()))
         }
     }
 
@@ -1035,6 +1034,16 @@ mod obtaining {
 
     fn request(text: &str) -> orbital::Request {
         text.parse().unwrap()
+    }
+
+    /// A package by its name, with or without its publisher.
+    fn named(text: &str) -> orbital::Reference {
+        text.parse().unwrap()
+    }
+
+    /// A package that is asked to be installed by its name.
+    fn package(text: &str) -> InstallTarget {
+        InstallTarget::Package(request(text))
     }
 
     #[test]
@@ -1052,28 +1061,28 @@ mod obtaining {
 
         // one package has the name: nobody is asked
         let mut nobody = picks(None);
-        let tool = resolve(&tree, &request("tool"), Some(&mut nobody)).unwrap();
+        let tool = resolve(&tree, &named("tool"), Some(&mut nobody)).unwrap();
         assert_eq!(tool, name("tool"));
         assert!(nobody.offered.is_empty());
         // a name with its publisher is that package, whether there is one or not
-        let said = resolve(&tree, &request("c.example/whatever"), None).unwrap();
+        let said = resolve(&tree, &named("c.example/whatever"), None).unwrap();
         assert_eq!(said.to_string(), "c.example/whatever");
         assert_eq!(
-            code(resolve(&tree, &request("nothing"), None).unwrap_err()),
+            code(resolve(&tree, &named("nothing"), None).unwrap_err()),
             "no-such-package"
         );
 
         // more than one has it: somebody chooses, or it is not known which
-        let error = resolve(&tree, &request("lib"), None).unwrap_err();
+        let error = resolve(&tree, &named("lib"), None).unwrap_err();
         assert!(error.to_string().contains("a.example/lib, b.example/lib"));
         assert_eq!(code(error), "ambiguous");
         let mut theirs = picks(Some("b.example"));
-        let lib = resolve(&tree, &request("lib"), Some(&mut theirs)).unwrap();
+        let lib = resolve(&tree, &named("lib"), Some(&mut theirs)).unwrap();
         assert_eq!(lib.to_string(), "b.example/lib");
         assert_eq!(theirs.offered, [["a.example/lib", "b.example/lib"]]);
         for chooser in [picks(None), picks(Some("c.example"))] {
             let mut chooser = chooser;
-            let error = resolve(&tree, &request("lib"), Some(&mut chooser)).unwrap_err();
+            let error = resolve(&tree, &named("lib"), Some(&mut chooser)).unwrap_err();
             assert_eq!(code(error), "ambiguous");
         }
 
@@ -1102,32 +1111,31 @@ mod obtaining {
 
         // what is installed of a name is what is removed or updated, and
         // nobody is asked though two publishers have the name
-        let installed = resolve_installed(&tree, &request("lib"), None).unwrap();
+        let installed = resolve_installed(&tree, &named("lib"), None).unwrap();
         assert_eq!(installed.to_string(), "b.example/lib");
         assert_eq!(
-            remove_jobs(&tree, &[request("lib")], true, None).unwrap(),
+            remove_jobs(&tree, &[named("lib")], Dependents::Remove, None).unwrap(),
             [Job::Remove {
                 name: installed.clone(),
                 dependents: true
             }]
         );
         assert_eq!(
-            update_jobs(&tree, &[request("lib")], None).unwrap(),
+            update_jobs(&tree, &[named("lib")], None).unwrap(),
             [Job::Update(installed)]
         );
         // to update with no names is to update every installed package
         assert_eq!(update_jobs(&tree, &[], None).unwrap(), [Job::Upgrade]);
         assert_eq!(
-            code(resolve_installed(&tree, &request("app"), None).unwrap_err()),
+            code(resolve_installed(&tree, &named("app"), None).unwrap_err()),
             "not-installed"
         );
-        assert_eq!(
-            code(resolve_installed(&tree, &request("lib@1.0.0"), None).unwrap_err()),
-            "invalid-request"
-        );
+        // what is installed of a name is removed or updated whatever
+        // version it is: a name has no version to say
+        assert!("lib@1.0.0".parse::<orbital::Reference>().is_err());
         // and to install the name is still to be asked which
         assert_eq!(
-            code(resolve(&tree, &request("lib"), None).unwrap_err()),
+            code(resolve(&tree, &named("lib"), None).unwrap_err()),
             "ambiguous"
         );
     }
@@ -1183,14 +1191,14 @@ mod obtaining {
         // refreshed, and changed by what is asked for by name
         let refreshed = orbital.refresh().unwrap();
         assert!(refreshed[0].platforms.is_ok());
-        let proposal = orbital.propose_install(&[request("app")]).unwrap();
+        let proposal = orbital.propose_install(&[package("app")]).unwrap();
         assert_eq!(written(&proposal.operations), ["+lib@1.0.0", "+app@1.0.0!"]);
-        let installed = orbital.install(&[request("app")]).unwrap().unwrap();
+        let installed = orbital.install(&[package("app")]).unwrap().unwrap();
         assert_eq!(
             read(orbital.tree(), "bin/app").as_deref(),
             Some("app 1.0.0")
         );
-        assert_eq!(orbital.install(&[request("app")]).unwrap(), None);
+        assert_eq!(orbital.install(&[package("app")]).unwrap(), None);
         assert_eq!(orbital.transactions().unwrap().len(), 1);
         assert_eq!(
             orbital.transaction(&installed).unwrap().status,
@@ -1201,35 +1209,25 @@ mod obtaining {
         // what reads
         assert_eq!(orbital.installed().unwrap().len(), 2);
         assert_eq!(orbital.available().unwrap().len(), 3);
-        assert!(orbital.status(&request("lib")).unwrap().installed.is_some());
+        assert!(orbital.status(&named("lib")).unwrap().installed.is_some());
+        assert_eq!(orbital.info(&named("tool")).unwrap().name.as_str(), "tool");
         assert_eq!(
-            orbital.info(&request("tool")).unwrap().name.as_str(),
-            "tool"
-        );
-        assert_eq!(
-            orbital
-                .contents(&request("app"))
-                .unwrap()
-                .contents()
-                .count(),
+            orbital.contents(&named("app")).unwrap().contents().count(),
             1
         );
 
         // freezing, and the cache
-        assert_eq!(orbital.set_frozen(&[request("lib")], true).unwrap(), [true]);
-        assert_eq!(
-            orbital.set_frozen(&[request("lib")], true).unwrap(),
-            [false]
-        );
+        assert_eq!(orbital.freeze(&[named("lib")]).unwrap(), [true]);
+        assert_eq!(orbital.freeze(&[named("lib")]).unwrap(), [false]);
         assert_eq!(orbital.update(&[]).unwrap(), None);
-        assert_eq!(
-            orbital.set_frozen(&[request("lib")], false).unwrap(),
-            [true]
-        );
+        assert_eq!(orbital.thaw(&[named("lib")]).unwrap(), [true]);
         assert!(orbital.cache_clean().unwrap().removed.is_empty());
 
         // removed with what needs it, and that reversed
-        let removed = orbital.remove(&[request("lib")], true).unwrap().unwrap();
+        let removed = orbital
+            .remove(&[named("lib")], Dependents::Remove)
+            .unwrap()
+            .unwrap();
         assert!(orbital.installed().unwrap().is_empty());
         let back = orbital.propose_reversal(&removed).unwrap();
         orbital.apply(&back).unwrap().unwrap();
@@ -1240,14 +1238,11 @@ mod obtaining {
         let mut reader = open().open().unwrap();
         assert_eq!(reader.installed().unwrap().len(), 2);
         assert_eq!(
-            reader.install(&[request("tool")]).unwrap_err().code(),
+            reader.install(&[package("tool")]).unwrap_err().code(),
             "read-only"
         );
         assert_eq!(
-            reader
-                .set_frozen(&[request("lib")], true)
-                .unwrap_err()
-                .code(),
+            reader.freeze(&[named("lib")]).unwrap_err().code(),
             "read-only"
         );
         assert_eq!(
@@ -1359,13 +1354,13 @@ mod obtaining {
         // and what is installed is recorded as the file has it
         let file = treefile(dir.path(), &["tool"], "reversible = 2\n");
         let mut orbital = open().with_treefile(&file).unwrap();
-        orbital.set_frozen(&[request("lib")], true).unwrap();
+        orbital.freeze(&[named("lib")]).unwrap();
         // a frozen package that the file does not want stops it
         assert_eq!(
             orbital.propose_treefile(&file).unwrap_err().code(),
             "frozen"
         );
-        orbital.set_frozen(&[request("lib")], false).unwrap();
+        orbital.thaw(&[named("lib")]).unwrap();
         orbital.apply_treefile(&file).unwrap().unwrap();
         assert_eq!(installed(orbital.tree()), ["tool@1.0.0!"]);
         let file = treefile(dir.path(), &["tool", "lib"], "reversible = 2\n");
@@ -1503,7 +1498,10 @@ mod obtaining {
         );
 
         // what is removed, and then what is in the cache already
-        orbital.remove(&[request("lib")], true).unwrap().unwrap();
+        orbital
+            .remove(&[named("lib")], Dependents::Remove)
+            .unwrap()
+            .unwrap();
         assert_eq!(
             take(),
             [
@@ -1513,7 +1511,7 @@ mod obtaining {
                 "done -lib@1.0.0 2/2",
             ]
         );
-        orbital.install(&[request("lib")]).unwrap().unwrap();
+        orbital.install(&[package("lib")]).unwrap().unwrap();
         assert_eq!(
             take(),
             [
@@ -1571,17 +1569,35 @@ mod obtaining {
             .unwrap();
         orbital.refresh().unwrap();
 
-        // what is a file, and what is a name
-        assert!(is_file("./extra.opkg") && is_file(url) && is_file("file:///tmp/x"));
-        assert!(!is_file("a.example/extra") && !is_file("extra@1.0.0"));
+        // what is a file, what is at a URL, and what is a name
+        let target = |text: &str| text.parse::<InstallTarget>().unwrap();
+        assert_eq!(
+            target("./extra.opkg"),
+            InstallTarget::File("./extra.opkg".into())
+        );
+        assert_eq!(target(url), InstallTarget::Url(url.to_string()));
+        assert_eq!(
+            target("file:///tmp/x"),
+            InstallTarget::File("/tmp/x".into())
+        );
+        assert_eq!(
+            target("a.example/extra@1.0.0"),
+            package("a.example/extra@1.0.0")
+        );
+        assert_eq!(
+            "file://elsewhere/x"
+                .parse::<InstallTarget>()
+                .unwrap_err()
+                .code(),
+            "invalid-request"
+        );
+        assert!(is_file("./extra.opkg") && is_file(url) && !is_file("extra@1.0.0"));
 
-        // a file joins what there is, and what it needs comes from the
+        // a file is installed with a package that is asked for by name, in
+        // one: it joins what there is, and what it needs comes from the
         // repository
-        let given = orbital.bring(extra.to_str().unwrap()).unwrap();
-        assert_eq!(given.id.name.to_string(), "a.example/extra");
-        let proposal = orbital
-            .propose_install_with(&[request("tool")], std::slice::from_ref(&given))
-            .unwrap();
+        let targets = [InstallTarget::File(extra.clone()), package("tool")];
+        let proposal = orbital.propose_install(&targets).unwrap();
         assert_eq!(
             written(&proposal.operations),
             ["+lib@1.0.0", "+extra@1.0.0!", "+tool@1.0.0!"]
@@ -1599,7 +1615,10 @@ mod obtaining {
             Some("extra 1.0.0")
         );
         // it is kept in the cache as any package is, so it can be put back
-        let removed = orbital.remove(&[request("extra")], false).unwrap().unwrap();
+        let removed = orbital
+            .remove(&[named("extra")], Dependents::Keep)
+            .unwrap()
+            .unwrap();
         std::fs::remove_file(&extra).unwrap();
         let back = orbital.propose_reversal(&removed).unwrap();
         assert!(back.fetch.is_empty());
@@ -1608,44 +1627,46 @@ mod obtaining {
 
         // one at a URL, of a publisher that has no repository in the trust
         // list: it is fetched, and verified against that publisher's trust
-        let given = orbital.bring(url).unwrap();
-        assert_ne!(given.path, other);
-        orbital.install_with(&[], &[given]).unwrap().unwrap();
+        orbital.install(&[target(url)]).unwrap().unwrap();
         assert_eq!(
             read(orbital.tree(), "bin/other").as_deref(),
             Some("other 1.0.0")
         );
 
-        // a file URL is the file where it is
-        let given = orbital.bring(&format!("file://{}", mac.display())).unwrap();
-        assert_eq!(given.path, mac);
-        // and what does not run on what the tree is for is refused
+        // what does not run on what the tree is for is refused, given as a
+        // file URL
+        let given = target(&format!("file://{}", mac.display()));
+        assert_eq!(given, InstallTarget::File(mac.clone()));
         assert_eq!(
-            orbital.install_with(&[], &[given]).unwrap_err().code(),
+            orbital.install(&[given]).unwrap_err().code(),
             "invalid-platform"
         );
 
         // what its publisher did not sign is not installed, and the file is
         // left as it is
-        let given = orbital.bring(forged.to_str().unwrap()).unwrap();
-        let error = orbital.install_with(&[], &[given]).unwrap_err();
+        let error = orbital
+            .install(&[InstallTarget::File(forged.clone())])
+            .unwrap_err();
         assert_eq!(error.code(), "no-valid-signature");
         assert!(forged.is_file());
         assert_eq!(read(orbital.tree(), "bin/forged"), None);
 
         // what is not there, and what is not a package
-        assert_eq!(orbital.bring("missing.opkg").unwrap_err().code(), "io");
-        assert_eq!(
-            orbital
-                .bring("https://dl.example/none.opkg")
-                .unwrap_err()
-                .code(),
-            "no-such-package"
-        );
+        let mut codes = Vec::new();
+        for target in [
+            InstallTarget::File("missing.opkg".into()),
+            InstallTarget::Url("https://dl.example/none.opkg".to_string()),
+        ] {
+            codes.push(orbital.propose_install(&[target]).unwrap_err().code());
+        }
+        assert_eq!(codes, ["io", "no-such-package"]);
         let junk = files.join("junk.opkg");
         std::fs::write(&junk, "not a package").unwrap();
         assert_eq!(
-            orbital.bring(junk.to_str().unwrap()).unwrap_err().code(),
+            orbital
+                .propose_install(&[InstallTarget::File(junk)])
+                .unwrap_err()
+                .code(),
             "invalid-archive"
         );
     }
@@ -1887,7 +1908,7 @@ mod obtaining {
         let config = TreeConfig::new(platform("linux-arm64")).unwrap();
         let mut orbital = open().init(&config).unwrap();
         orbital.refresh().unwrap();
-        orbital.install(&[request("app")]).unwrap().unwrap();
+        orbital.install(&[package("app")]).unwrap().unwrap();
         // something in the tree that no package put there
         std::fs::write(root.join("bin/mine"), "mine").unwrap();
         drop(orbital);
@@ -1901,7 +1922,7 @@ mod obtaining {
 
         // destroyed: what packages put there goes, and what did not stays
         orbital.refresh().unwrap();
-        orbital.install(&[request("tool")]).unwrap().unwrap();
+        orbital.install(&[package("tool")]).unwrap().unwrap();
         orbital.destroy().unwrap();
         assert!(!open().ready());
         assert!(!root.join(".ops").exists());
@@ -2193,7 +2214,7 @@ mod obtaining {
             .init(&config)
             .unwrap();
         orbital.refresh().unwrap();
-        orbital.install(&[request("app")]).unwrap().unwrap();
+        orbital.install(&[package("app")]).unwrap().unwrap();
         drop(orbital);
 
         // and then opened with none: what only reads the tree needs none
@@ -2203,7 +2224,7 @@ mod obtaining {
         assert_eq!(orbital.available().unwrap().len(), 3);
         assert_eq!(listed(&orbital), ["a.example/main"]);
         assert_eq!(orbital.transactions().unwrap().len(), 1);
-        assert!(orbital.status(&request("lib")).unwrap().installed.is_some());
+        assert!(orbital.status(&named("lib")).unwrap().installed.is_some());
         let main: RepositoryName = "a.example/main".parse().unwrap();
         let repository = orbital.repository(&main).unwrap();
         assert_eq!(repository.contents(View::Subscribed).unwrap().len(), 3);

@@ -5,23 +5,23 @@
 //! where there is more than one, somebody chooses.
 
 use super::change::pool;
-use crate::{Error, PackageName, Request, Result, solve::Job, tree::Tree};
+use crate::{Error, PackageName, Reference, Request, Result, solve::Job, tree::Tree};
 use std::collections::BTreeSet;
 
 /// Who chooses when a name without a publisher is the name of more than one
 /// package. A program asks its user; a library cannot.
 pub trait Chooser {
-    /// The package that is meant by `request`, among `candidates`, which
-    /// are in order and more than one. `None` chooses none.
+    /// The package that is meant by `name`, among `candidates`, which are
+    /// in order and more than one. `None` chooses none.
     fn choose(
         &mut self,
-        request: &Request,
+        name: &Reference,
         candidates: &[PackageName],
     ) -> Result<Option<PackageName>>;
 }
 
 fn settle(
-    request: &Request,
+    request: &Reference,
     found: BTreeSet<PackageName>,
     chooser: Option<&mut dyn Chooser>,
     none: Error,
@@ -60,13 +60,13 @@ fn settle(
 /// is installed, a request to remove or update the name finds it.
 pub fn resolve(
     tree: &Tree,
-    request: &Request,
+    request: &Reference,
     chooser: Option<&mut dyn Chooser>,
 ) -> Result<PackageName> {
-    if let Some(name) = request.reference.package_name() {
+    if let Some(name) = request.package_name() {
         return Ok(name);
     }
-    let short = &request.reference.name;
+    let short = &request.name;
     let mut found: BTreeSet<PackageName> = pool(tree)?
         .names()
         .filter(|name| name.name == *short)
@@ -85,25 +85,15 @@ pub fn resolve(
 /// looked for among what is installed alone, and [`Error::NotInstalled`]
 /// where nothing of the name is.
 ///
-/// # Errors
-///
-/// Also [`Error::InvalidRequest`] for a request with a version: what is
-/// installed of a name is removed or updated, whatever version it is.
 pub fn resolve_installed(
     tree: &Tree,
-    request: &Request,
+    request: &Reference,
     chooser: Option<&mut dyn Chooser>,
 ) -> Result<PackageName> {
-    if request.version.is_some() {
-        return Err(Error::InvalidRequest(
-            request.to_string(),
-            "what is installed of a name is removed or updated, and no version is said",
-        ));
-    }
-    if let Some(name) = request.reference.package_name() {
+    if let Some(name) = request.package_name() {
         return Ok(name);
     }
-    let short = &request.reference.name;
+    let short = &request.name;
     let found: BTreeSet<PackageName> = tree
         .state()?
         .installed()?
@@ -123,6 +113,16 @@ fn again<'a>(chooser: &'a mut Option<&mut dyn Chooser>) -> Option<&'a mut dyn Ch
     }
 }
 
+/// Whether removing a package takes what needs it too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dependents {
+    /// What needs it stays, so a package that something needs is not
+    /// removed: that has no solution.
+    Keep,
+    /// What needs it is removed with it.
+    Remove,
+}
+
 /// The jobs that install what `requests` ask for, in order.
 pub fn install_jobs(
     tree: &Tree,
@@ -131,41 +131,43 @@ pub fn install_jobs(
 ) -> Result<Vec<Job>> {
     let mut jobs = Vec::new();
     for request in requests {
-        let name = resolve(tree, request, again(&mut chooser))?;
+        let name = resolve(tree, &request.reference, again(&mut chooser))?;
         jobs.push(Job::Install(request.requirement(name)));
     }
     Ok(jobs)
 }
 
-/// The jobs that remove what `requests` name, in order: with `dependents`,
-/// what needs each too.
+/// The jobs that remove the packages `names` name, in order.
 pub fn remove_jobs(
     tree: &Tree,
-    requests: &[Request],
-    dependents: bool,
+    names: &[Reference],
+    dependents: Dependents,
     mut chooser: Option<&mut dyn Chooser>,
 ) -> Result<Vec<Job>> {
     let mut jobs = Vec::new();
-    for request in requests {
-        let name = resolve_installed(tree, request, again(&mut chooser))?;
-        jobs.push(Job::Remove { name, dependents });
+    for name in names {
+        let name = resolve_installed(tree, name, again(&mut chooser))?;
+        jobs.push(Job::Remove {
+            name,
+            dependents: dependents == Dependents::Remove,
+        });
     }
     Ok(jobs)
 }
 
-/// The jobs that update what `requests` name, in order. With none, the one
-/// job that updates every installed package.
+/// The jobs that update the packages `names` name, in order. With none,
+/// the one job that updates every installed package.
 pub fn update_jobs(
     tree: &Tree,
-    requests: &[Request],
+    names: &[Reference],
     mut chooser: Option<&mut dyn Chooser>,
 ) -> Result<Vec<Job>> {
-    if requests.is_empty() {
+    if names.is_empty() {
         return Ok(vec![Job::Upgrade]);
     }
     let mut jobs = Vec::new();
-    for request in requests {
-        let name = resolve_installed(tree, request, again(&mut chooser))?;
+    for name in names {
+        let name = resolve_installed(tree, name, again(&mut chooser))?;
         jobs.push(Job::Update(name));
     }
     Ok(jobs)
