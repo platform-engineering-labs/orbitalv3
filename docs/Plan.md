@@ -611,6 +611,12 @@ Work in opki and opki-go, not in orbital (change 4).
     way, so that solving, listing and working offline are the same whatever a repository is
     behind. What goes to a server as an operation, and not as objects of a store, is what
     changes a repository: publishing, yanking and channels.
+    - **Reading has no such place of its own yet** (issue 3, 2026-12-23). What changes a
+      repository is asked of what opens its stores, which a server can answer for itself.
+      What reads one, a refresh, a listing of all it has, fetching and getting a package,
+      asks for the store and reads objects by their keys. When there is a server, reading
+      is to be asked the same way as changing is, with the store as what answers unless it is
+      said otherwise.
   - **The `ops://` repository type is not in this layer** (decided 2026-12-22). The fetcher and
     publisher are stubs in the Go orbital, which succeed and do nothing. The server they would
     talk to reads the old archive, does not answer signatures with its headers, and is to be
@@ -1252,6 +1258,12 @@ for S3 uses what the machine has, or nothing.
   `ops` is.
 - **Commands for the trust list** replace editing `tree.pkl` and replace the `pki trust`
   commands.
+- **What the library says of a command is what `ops` calls it** (issue 3, 2026-12-23). The
+  errors for a transaction that did not finish, and for a tree that is not registered, not
+  current or not where it was, name the commands that put them right: `transaction retry`
+  and `transaction abandon`, `tree init`, `tree add`, `tree switch` and `tree forget`. They
+  are in `src/error.rs` and `src/tree/registry.rs`, and in orbital-go, and are kept in step
+  with the commands as those are named.
 - **`setup.sh`** (decided 2026-12-21) is one of the release artifacts of `ops`. It:
   1. Fetches the signature records at `ops._sig._opki.<authority>`, with `curl` over
      DNS-over-HTTPS to a resolver that validates DNSSEC, and accepts the answer only when the
@@ -1321,6 +1333,10 @@ through it, and each says only what its file may read.
     credential is, where it is kept, and how one is found for a repository;
   - how somebody is authenticated, to a repository server, `ops://`, when there is one, and
     what a login is and keeps;
+  - what a web server's "forbidden" means to a reader that gave no credential (issue 3,
+    2026-12-23). Today it is taken for "not there", since what serves a bucket says it of an
+    object that is missing to a reader that may not list. So a private repository that is
+    read without a credential is `no-such-repository`, and not `access-denied`;
   - where a signing key is kept. Today that is `~/.config/orbital/signing.db`, not encrypted;
   - what a user has for any of these once the program is root, on a tree that root owns;
   - what is already in place and may change with it: a trust list entry names a credential
@@ -1343,6 +1359,8 @@ through it, and each says only what its file may read.
   program that is run, for a system that has `doas` or `run0` and no `sudo`. To change a tree
   that root owns with no terminal to ask in, from a desktop program or an agent, would take a
   service that runs as root and is asked to do the work, which is a design of its own.
+  What is run again is told not to print its banner by a variable that is set on `sudo`'s
+  command line, before the program: `doas` does not take one there (issue 3, 2026-12-23).
 
 - **Saying each file as a package is extracted** (asked for 2026-12-23). What listens to a
   tree is told of packages and operations, and not of the files of one. It is to be told of
@@ -1370,6 +1388,12 @@ through it, and each says only what its file may read.
   cannot be installed from. To take one, the query is a secret that has to be kept out of
   what is said of the URL, in errors and in what is logged, and the name of the file is no
   longer the end of the URL. Whether it is wanted is to be decided first.
+
+- **An index of a package's channels** (issue 3, 2026-12-23). A repository's metadata keys
+  the channels a package is in by the channel and then the package, so finding the channels
+  of one package looks at every row. It is another index in the file, which is a change to
+  what both implementations write, and is made with the next change to the metadata's
+  format and not on its own.
 
 ## Still to decide
 
