@@ -8,7 +8,7 @@
 
 use super::{
     metadata::{Channel, Entry, Metadata},
-    store::{Got, Source, Store, Tag, When},
+    store::{Got, Size, Source, Store, Tag, When, Wrote},
 };
 use crate::{
     Error, Header, Id, Name, Platform, Result, Signature,
@@ -158,11 +158,21 @@ pub struct Repository<S> {
 }
 
 /// A copy of a platform's metadata that is being changed.
+/// Which version of a platform's metadata a draft was made from.
+enum Version {
+    /// The store had none.
+    Absent,
+    /// This one.
+    Is(Tag),
+    /// The store had metadata, and did not say which version it is.
+    Unsaid,
+}
+
 struct Draft {
     // closed before its directory goes
     metadata: Metadata,
-    /// The version that was read, or `None` if the store had none.
-    tag: Option<Tag>,
+    /// The version that was read.
+    tag: Version,
     dir: tempfile::TempDir,
 }
 
@@ -243,7 +253,7 @@ impl<S> Repository<S> {
 impl<S: Source> Repository<S> {
     /// Whether there is a repository in the store.
     pub fn exists(&self) -> Result<bool> {
-        Ok(self.store.size(MARKER)?.is_some())
+        Ok(self.store.size(MARKER)? != Size::Missing)
     }
 
     fn require(&self) -> Result<()> {
@@ -361,7 +371,7 @@ impl<S: Source> Repository<S> {
         };
 
         let mut packed = tempfile::NamedTempFile::new_in(dir).map_err(io_at(dir))?;
-        let got = self.store.get(
+        let got = self.store.read_versioned(
             &metadata_key(platform),
             known.as_ref(),
             packed.as_file_mut(),
@@ -446,7 +456,12 @@ impl<S: Source> Repository<S> {
             .write_all(
                 format!(
                     "{}\n{trusted}",
-                    if unverified.is_empty() { &tag.0 } else { "" }
+                    // a version that is not said is noted as none, so that
+                    // the metadata is fetched the next time
+                    match &tag {
+                        Some(tag) if unverified.is_empty() => tag.0.as_str(),
+                        _ => "",
+                    }
                 )
                 .as_bytes(),
             )
@@ -570,19 +585,22 @@ impl<S: Store> Repository<S> {
         let packed = dir.path().join(METADATA_FILE);
         let path = dir.path().join("metadata.db");
         let mut out = File::create(&packed).map_err(io_at(&packed))?;
-        let got = self.store.get(&metadata_key(platform), None, &mut out)?;
+        let got = self
+            .store
+            .read_versioned(&metadata_key(platform), None, &mut out)?;
         drop(out);
         let (tag, metadata) = match got {
             Got::Found(tag) => {
                 let mut out = File::create(&path).map_err(io_at(&path))?;
                 unpack(&packed, &mut out)?;
                 drop(out);
-                (Some(tag), Metadata::open(&path)?)
+                let version = tag.map_or(Version::Unsaid, Version::Is);
+                (version, Metadata::open(&path)?)
             }
             _ if !make => return Ok(None),
             _ => {
                 let metadata = Metadata::create(&path, &self.publisher, &self.name, platform)?;
-                (None, metadata)
+                (Version::Absent, metadata)
             }
         };
         self.own(&metadata, platform)?;
@@ -597,13 +615,21 @@ impl<S: Store> Repository<S> {
         let packed = dir.path().join(METADATA_FILE);
         pack(&dir.path().join("metadata.db"), &packed)?;
         let when = match tag {
-            Some(tag) => When::Is(tag),
-            None => When::Absent,
+            Version::Is(tag) => When::Is(tag),
+            Version::Absent => When::Absent,
+            // nothing says whether it is still what was read
+            Version::Unsaid => {
+                return Err(Error::InvalidRepository(format!(
+                    "the store of {}/{} does not say which version its metadata is, so it \
+                     cannot be changed without losing what another may write",
+                    self.publisher, self.name
+                )));
+            }
         };
-        Ok(self
+        let wrote = self
             .store
-            .put(&metadata_key(platform), &packed, &when)?
-            .is_some())
+            .write_if(&metadata_key(platform), &packed, &when)?;
+        Ok(wrote == Wrote::Written)
     }
 
     fn busy(&self, platform: Platform) -> Error {
@@ -693,8 +719,8 @@ impl<S: Store> Repository<S> {
                         continue;
                     }
                     // one that was listed is not about to be deleted
-                    let kept =
-                        had.contains(&package.id) && self.store.size(&key)? == Some(package.size);
+                    let kept = had.contains(&package.id)
+                        && self.store.size(&key)? == Size::Known(package.size);
                     if !kept {
                         self.store.write(&key, &package.path)?;
                     }

@@ -27,15 +27,37 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tag(pub String);
 
-/// What getting an object gave.
+/// What reading an object that changes gave.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Got {
     /// There is no object under the key.
     Missing,
     /// The object is the version that is known, and was not read.
     Unchanged,
-    /// The object was read, and this is its version.
-    Found(Tag),
+    /// The object was read, and this is its version, where the store says
+    /// one. Without one, there is no telling it from the next version: it
+    /// is read each time, and is not written on a condition.
+    Found(Option<Tag>),
+}
+
+/// What writing an object on a condition did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrote {
+    /// The condition held, and the object was written.
+    Written,
+    /// The condition did not hold, and nothing was written.
+    Conflict,
+}
+
+/// The size of an object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Size {
+    /// There is no object under the key.
+    Missing,
+    /// The object is there, and is this many bytes: which may be none.
+    Known(u64),
+    /// The object is there, and the store does not say how big it is.
+    Unknown,
 }
 
 /// The condition an object that changes is written on.
@@ -63,11 +85,12 @@ pub trait Source {
 
     /// Write the object under `key` to `to`, and say which version it is.
     /// With `known`, an object that is that version is not read. This is for
-    /// an object that changes: metadata.
-    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got>;
+    /// an object that changes: metadata. An archive is read with
+    /// [`Source::read`], which does no more than stream it.
+    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got>;
 
-    /// The size of the object under `key`, if there is one.
-    fn size(&self, key: &str) -> Result<Option<u64>>;
+    /// Whether there is an object under `key`, and its size.
+    fn size(&self, key: &str) -> Result<Size>;
 }
 
 /// A store that is read and written.
@@ -75,10 +98,10 @@ pub trait Store: Source {
     /// Write the file at `from` under `key`, whatever is there.
     fn write(&self, key: &str, from: &Path) -> Result<()>;
 
-    /// Write the file at `from` under `key` if `when` holds. Returns the
-    /// version it now is, or `None` if it was not written. This is for an
-    /// object that changes: metadata.
-    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>>;
+    /// Write the file at `from` under `key` if `when` holds, and say
+    /// whether it did. This is for an object that changes: metadata. The
+    /// version it then is is not said: whoever wants it reads it.
+    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote>;
 
     /// Delete the object under `key`. One that is not there is no error.
     fn delete(&self, key: &str) -> Result<()>;
@@ -93,11 +116,11 @@ impl<S: Source + ?Sized> Source for &S {
         (**self).read(key, to)
     }
 
-    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
-        (**self).get(key, known, to)
+    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+        (**self).read_versioned(key, known, to)
     }
 
-    fn size(&self, key: &str) -> Result<Option<u64>> {
+    fn size(&self, key: &str) -> Result<Size> {
         (**self).size(key)
     }
 }
@@ -107,8 +130,8 @@ impl<S: Store + ?Sized> Store for &S {
         (**self).write(key, from)
     }
 
-    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>> {
-        (**self).put(key, from, when)
+    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote> {
+        (**self).write_if(key, from, when)
     }
 
     fn delete(&self, key: &str) -> Result<()> {
@@ -125,11 +148,11 @@ impl<S: Source + ?Sized> Source for Box<S> {
         (**self).read(key, to)
     }
 
-    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
-        (**self).get(key, known, to)
+    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+        (**self).read_versioned(key, known, to)
     }
 
-    fn size(&self, key: &str) -> Result<Option<u64>> {
+    fn size(&self, key: &str) -> Result<Size> {
         (**self).size(key)
     }
 }
@@ -139,8 +162,8 @@ impl<S: Store + ?Sized> Store for Box<S> {
         (**self).write(key, from)
     }
 
-    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>> {
-        (**self).put(key, from, when)
+    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote> {
+        (**self).write_if(key, from, when)
     }
 
     fn delete(&self, key: &str) -> Result<()> {
@@ -247,7 +270,7 @@ impl Source for FsStore {
         }
     }
 
-    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
         let path = self.path(key)?;
         let mut file = match File::open(&path) {
             Ok(file) => file,
@@ -262,15 +285,15 @@ impl Source for FsStore {
         }
         file.rewind().map_err(io_at(&path))?;
         io::copy(&mut file, to).map_err(io_at(&path))?;
-        Ok(Got::Found(tag))
+        Ok(Got::Found(Some(tag)))
     }
 
-    fn size(&self, key: &str) -> Result<Option<u64>> {
+    fn size(&self, key: &str) -> Result<Size> {
         let path = self.path(key)?;
         match fs::metadata(&path) {
-            Ok(found) if found.is_file() => Ok(Some(found.len())),
-            Ok(_) => Ok(None),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Ok(found) if found.is_file() => Ok(Size::Known(found.len())),
+            Ok(_) => Ok(Size::Missing),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Size::Missing),
             Err(error) => Err(io_at(&path)(error)),
         }
     }
@@ -285,7 +308,7 @@ impl Store for FsStore {
         Ok(())
     }
 
-    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>> {
+    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote> {
         let path = self.path(key)?;
         let dir = path.parent().unwrap_or(&self.root);
         fs::create_dir_all(dir).map_err(io_at(dir))?;
@@ -305,11 +328,11 @@ impl Store for FsStore {
             When::Is(tag) => FsStore::tag(&path)?.as_ref() == Some(tag),
         };
         if !holds {
-            return Ok(None);
+            return Ok(Wrote::Conflict);
         }
 
-        let placed = FsStore::place(from, &path, dir)?;
-        Ok(Some(tag_of(placed).map_err(io_at(&path))?))
+        FsStore::place(from, &path, dir)?;
+        Ok(Wrote::Written)
     }
 
     fn delete(&self, key: &str) -> Result<()> {
@@ -399,7 +422,7 @@ impl Source for MemoryStore {
         }
     }
 
-    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
         check_key(key)?;
         let objects = self.objects.lock().unwrap();
         let Some((bytes, version, _)) = objects.held.get(key) else {
@@ -410,16 +433,16 @@ impl Source for MemoryStore {
             return Ok(Got::Unchanged);
         }
         to.write_all(bytes)?;
-        Ok(Got::Found(tag))
+        Ok(Got::Found(Some(tag)))
     }
 
-    fn size(&self, key: &str) -> Result<Option<u64>> {
+    fn size(&self, key: &str) -> Result<Size> {
         check_key(key)?;
         let objects = self.objects.lock().unwrap();
-        Ok(objects
-            .held
-            .get(key)
-            .map(|(bytes, _, _)| bytes.len() as u64))
+        Ok(match objects.held.get(key) {
+            Some((bytes, _, _)) => Size::Known(bytes.len() as u64),
+            None => Size::Missing,
+        })
     }
 }
 
@@ -442,7 +465,7 @@ impl Store for MemoryStore {
         Ok(())
     }
 
-    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>> {
+    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote> {
         check_key(key)?;
         let bytes = fs::read(from).map_err(io_at(from))?;
         let mut objects = self.objects.lock().unwrap();
@@ -455,9 +478,10 @@ impl Store for MemoryStore {
             When::Is(tag) => held.as_ref() == Some(&tag.0),
         };
         if !holds {
-            return Ok(None);
+            return Ok(Wrote::Conflict);
         }
-        Ok(Some(MemoryStore::store(&mut objects, key, bytes)))
+        MemoryStore::store(&mut objects, key, bytes);
+        Ok(Wrote::Written)
     }
 
     fn delete(&self, key: &str) -> Result<()> {

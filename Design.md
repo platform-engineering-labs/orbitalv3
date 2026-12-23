@@ -875,6 +875,25 @@ listing objects, a store does two things that the rest depends on:
 Only metadata has a version. An archive is written once, under a name that has its version and
 build time, and the `.ops` file is empty: neither changes, so both are read and written plainly.
 
+What a store answers is said outright, and not left to be read out of a number or a missing
+value:
+
+- **Reading an object that changes** gives one of three: there is none; it is the version that
+  is known, and was not read; or it was found, with its version where the store says one.
+- **A version that is not said.** A store that does not say which version an object is, as a
+  web server that sends no `ETag`, gives the object and no version. Such metadata is read each
+  time, since nothing says it is as it was. And it is not changed: a store that cannot say
+  whether metadata is still what was read cannot write it without losing what another may have
+  written, which is `invalid-repository`. A platform that has no metadata yet is written all
+  the same, on the condition that there is still none.
+- **Writing on a condition** gives one of two: it was written, or the condition did not hold and
+  nothing was. It does not say which version the object then is: whoever wants that reads it.
+- **The size of an object** is one of three: there is no object; it is so many bytes, which may
+  be none; or the object is there and the store does not say how big it is. An object whose
+  size is not said is not taken to be empty.
+- **Archives are streamed,** by a read that does no more than that: no version is worked out
+  for what does not change.
+
 ### Over HTTPS
 
 A repository can be read over HTTPS, and not written. This is how what is public is read: it is

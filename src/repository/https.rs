@@ -4,7 +4,7 @@
 //! bucket or a directory, and served by whatever serves it. Nothing is
 //! written this way.
 
-use super::store::{Got, Source, Tag};
+use super::store::{Got, Size, Source, Tag};
 use crate::{Error, Result};
 use std::{
     fmt, io,
@@ -234,7 +234,12 @@ impl Source for HttpSource {
         }
     }
 
-    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn io::Write) -> Result<Got> {
+    fn read_versioned(
+        &self,
+        key: &str,
+        known: Option<&Tag>,
+        to: &mut dyn io::Write,
+    ) -> Result<Got> {
         let Some(response) = self.ask(false, key, known)? else {
             return Ok(Got::Missing);
         };
@@ -247,20 +252,23 @@ impl Source for HttpSource {
             .headers()
             .get(header::ETAG)
             .and_then(|tag| tag.to_str().ok())
-            .unwrap_or_default()
-            .to_string();
+            .filter(|tag| !tag.is_empty())
+            .map(|tag| Tag(tag.to_string()));
         HttpSource::copy(response, to)?;
-        Ok(Got::Found(Tag(tag)))
+        Ok(Got::Found(tag))
     }
 
-    fn size(&self, key: &str) -> Result<Option<u64>> {
-        // An object that is there and whose size is not said is taken to
-        // be empty, so that it is at least known to be there.
-        Ok(self.ask(true, key, None)?.map(|response| {
-            let length = response.headers().get(header::CONTENT_LENGTH);
-            length
-                .and_then(|length| length.to_str().ok()?.parse().ok())
-                .unwrap_or(0)
-        }))
+    fn size(&self, key: &str) -> Result<Size> {
+        Ok(match self.ask(true, key, None)? {
+            None => Size::Missing,
+            Some(response) => {
+                let length = response.headers().get(header::CONTENT_LENGTH);
+                match length.and_then(|length| length.to_str().ok()?.parse().ok()) {
+                    Some(bytes) => Size::Known(bytes),
+                    // it is there, and how big it is is not said
+                    None => Size::Unknown,
+                }
+            }
+        })
     }
 }

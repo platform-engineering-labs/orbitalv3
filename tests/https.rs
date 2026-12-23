@@ -9,7 +9,8 @@ use orbital::{
     build::Builder,
     opki::{Algorithm, DomainTrust, PrivateKey, SigningKey, VerifyPolicy, ca},
     repository::{
-        Got, HttpAuth, HttpSource, MemoryStore, Metadata, Refresh, Repository, Source, Store, Tag,
+        Got, HttpAuth, HttpSource, MemoryStore, Metadata, Refresh, Repository, Size, Source, Store,
+        Tag,
     },
 };
 use pelz::Code;
@@ -99,7 +100,10 @@ fn answer(stream: TcpStream, store: &MemoryStore, rules: &Rules) {
             continue;
         };
         let mut body = Vec::new();
-        match store.get(key, known.as_ref(), &mut body).unwrap() {
+        match store
+            .read_versioned(key, known.as_ref(), &mut body)
+            .unwrap()
+        {
             Got::Missing if rules.forbidden_when_missing => reply("403 Forbidden", None, b""),
             Got::Missing => reply("404 Not Found", None, b""),
             Got::Unchanged => reply(
@@ -107,7 +111,7 @@ fn answer(stream: TcpStream, store: &MemoryStore, rules: &Rules) {
                 known.as_ref().map(|tag| tag.0.as_str()),
                 b"",
             ),
-            Got::Found(tag) => reply("200 OK", Some(&tag.0), &body),
+            Got::Found(tag) => reply("200 OK", tag.as_ref().map(|tag| tag.0.as_str()), &body),
         }
     }
 }
@@ -144,13 +148,13 @@ fn objects_are_read_and_only_when_they_have_changed() {
     );
     assert_eq!(read(&source, "a/big").unwrap(), big);
     assert_eq!(read(&source, "a/none"), None);
-    assert_eq!(source.size(".ops").unwrap(), Some(0));
-    assert_eq!(source.size("a/big").unwrap(), Some(3 << 20));
-    assert_eq!(source.size("a/none").unwrap(), None);
+    assert_eq!(source.size(".ops").unwrap(), Size::Known(0));
+    assert_eq!(source.size("a/big").unwrap(), Size::Known(3 << 20));
+    assert_eq!(source.size("a/none").unwrap(), Size::Missing);
 
     let mut out = Vec::new();
-    let Got::Found(tag) = source
-        .get("linux-arm64/metadata.db.zst", None, &mut out)
+    let Got::Found(Some(tag)) = source
+        .read_versioned("linux-arm64/metadata.db.zst", None, &mut out)
         .unwrap()
     else {
         panic!()
@@ -158,7 +162,7 @@ fn objects_are_read_and_only_when_they_have_changed() {
     assert_eq!(out, b"first");
     let mut again = Vec::new();
     let got = source
-        .get("linux-arm64/metadata.db.zst", Some(&tag), &mut again)
+        .read_versioned("linux-arm64/metadata.db.zst", Some(&tag), &mut again)
         .unwrap();
     assert_eq!((got, again.len()), (Got::Unchanged, 0));
 
@@ -169,12 +173,14 @@ fn objects_are_read_and_only_when_they_have_changed() {
         .unwrap();
     let mut changed = Vec::new();
     let got = source
-        .get("linux-arm64/metadata.db.zst", Some(&tag), &mut changed)
+        .read_versioned("linux-arm64/metadata.db.zst", Some(&tag), &mut changed)
         .unwrap();
-    assert!(matches!(got, Got::Found(new) if new != tag));
+    assert!(matches!(got, Got::Found(Some(new)) if new != tag));
     assert_eq!(changed, b"second");
     assert_eq!(
-        source.get("a/none", Some(&tag), &mut changed).unwrap(),
+        source
+            .read_versioned("a/none", Some(&tag), &mut changed)
+            .unwrap(),
         Got::Missing
     );
 }
@@ -189,9 +195,9 @@ fn a_server_without_tags_is_read_each_time() {
     let source = HttpSource::new(&serve(store, rules), HttpAuth::None).unwrap();
     let mut out = Vec::new();
     let got = source
-        .get("linux-arm64/metadata.db.zst", None, &mut out)
+        .read_versioned("linux-arm64/metadata.db.zst", None, &mut out)
         .unwrap();
-    assert_eq!(got, Got::Found(Tag(String::new())));
+    assert_eq!(got, Got::Found(None));
 }
 
 #[test]
@@ -254,7 +260,7 @@ fn what_a_bucket_forbids_is_not_there() {
     let url = serve(store, rules);
     let source = HttpSource::new(&url, HttpAuth::None).unwrap();
     assert_eq!(read(&source, "a/none"), None);
-    assert_eq!(source.size("a/none").unwrap(), None);
+    assert_eq!(source.size("a/none").unwrap(), Size::Missing);
     // to a reader that said who it is, forbidden is forbidden
     let named = HttpSource::new(&url, HttpAuth::Bearer("t".to_string())).unwrap();
     let mut out = Vec::new();
@@ -399,7 +405,7 @@ fn a_server_is_verified_against_the_certificates_of_the_machine() {
     let source = HttpSource::new("https://static.crates.io", HttpAuth::None).unwrap();
     let got = source.size("there-is-no-such-object");
     match std::env::var("ORBITAL_TLS").as_deref() {
-        Ok("ok") => assert_eq!(got.unwrap(), None),
+        Ok("ok") => assert_eq!(got.unwrap(), Size::Missing),
         Ok("refused") => {
             let error = got.unwrap_err();
             assert_eq!(error.code(), "io");

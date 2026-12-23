@@ -7,7 +7,7 @@
 //! The client is AWS's own, which is asynchronous. It is driven from here on
 //! a runtime of this store's, so that what uses a store need not be.
 
-use super::store::{Got, Object, Source, Store, Tag, When};
+use super::store::{Got, Object, Size, Source, Store, Tag, When, Wrote};
 use crate::{Error, Result, error::io_at};
 use aws_credential_types::provider::error::CredentialsError;
 use aws_sdk_s3::{
@@ -315,10 +315,10 @@ fn region_of(bucket: &str) -> std::result::Result<String, String> {
 
 impl Source for S3Store {
     fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
-        Ok(self.get(key, None, to)? != Got::Missing)
+        Ok(self.read_versioned(key, None, to)? != Got::Missing)
     }
 
-    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
         self.runtime.block_on(async {
             let mut request = self
                 .client
@@ -336,7 +336,10 @@ impl Source for S3Store {
                     return Ok(Got::Missing);
                 }
             };
-            let tag = Tag(found.e_tag().unwrap_or_default().to_string());
+            let tag = found
+                .e_tag()
+                .filter(|tag| !tag.is_empty())
+                .map(|tag| Tag(tag.to_string()));
             while let Some(bytes) = found
                 .body
                 .try_next()
@@ -349,7 +352,7 @@ impl Source for S3Store {
         })
     }
 
-    fn size(&self, key: &str) -> Result<Option<u64>> {
+    fn size(&self, key: &str) -> Result<Size> {
         self.runtime.block_on(async {
             let request = self
                 .client
@@ -357,13 +360,13 @@ impl Source for S3Store {
                 .bucket(&self.bucket)
                 .key(self.key(key));
             match request.send().await {
-                Ok(found) => {
-                    let size = found.content_length().unwrap_or(0);
-                    Ok(Some(u64::try_from(size).unwrap_or(0)))
-                }
+                Ok(found) => Ok(found
+                    .content_length()
+                    .and_then(|size| u64::try_from(size).ok())
+                    .map_or(Size::Unknown, Size::Known)),
                 Err(error) => {
                     self.failed(key, error)?;
-                    Ok(None)
+                    Ok(Size::Missing)
                 }
             }
         })
@@ -402,7 +405,7 @@ impl Store for S3Store {
         })
     }
 
-    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>> {
+    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote> {
         self.writable()?;
         self.runtime.block_on(async {
             let body = ByteStream::from_path(from)
@@ -420,14 +423,16 @@ impl Store for S3Store {
                 When::Is(tag) => request.if_match(&tag.0),
             };
             match request.send().await {
-                Ok(written) => Ok(Some(Tag(written.e_tag().unwrap_or_default().to_string()))),
+                Ok(_) => Ok(Wrote::Written),
                 // The condition did not hold: 412. Or another write of the
                 // object was under way, 409, which comes to the same.
                 // Under `When::Is`, an object that has gone is 404.
-                Err(error) if matches!(status(&error), Some(404 | 409 | 412)) => Ok(None),
+                Err(error) if matches!(status(&error), Some(404 | 409 | 412)) => {
+                    Ok(Wrote::Conflict)
+                }
                 Err(error) => {
                     self.failed(key, error)?;
-                    Ok(None)
+                    Ok(Wrote::Conflict)
                 }
             }
         })

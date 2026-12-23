@@ -5,7 +5,7 @@ use crate::{
     Error, Id, Result,
     archive::Archive,
     error::io_at,
-    repository::{Got, Metadata, Repository, Source, Tag},
+    repository::{Got, Metadata, Repository, Size, Source, Tag},
     tree::{Event, Remote, Tree},
 };
 use opki::{Domain, DomainTrust, KeyId, VerifyPolicy};
@@ -272,11 +272,11 @@ impl Source for Counted<'_> {
         self.source.read(key, &mut counting)
     }
 
-    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
-        self.source.get(key, known, to)
+    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+        self.source.read_versioned(key, known, to)
     }
 
-    fn size(&self, key: &str) -> Result<Option<u64>> {
+    fn size(&self, key: &str) -> Result<Size> {
         self.source.size(key)
     }
 }

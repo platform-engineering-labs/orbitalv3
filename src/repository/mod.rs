@@ -28,4 +28,4 @@ pub use repo::{
 };
 #[cfg(feature = "s3")]
 pub use s3::{S3Credentials, S3Store};
-pub use store::{FsStore, Got, MemoryStore, Object, Source, Store, Tag, When};
+pub use store::{FsStore, Got, MemoryStore, Object, Size, Source, Store, Tag, When, Wrote};

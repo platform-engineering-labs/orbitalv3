@@ -9,8 +9,8 @@ use orbital::{
     build::Builder,
     opki::{Algorithm, DomainTrust, PrivateKey, SigningKey, VerifyPolicy, ca},
     repository::{
-        Channel, FsStore, Got, MARKER, MemoryStore, Metadata, Object, Refresh, Repository, Source,
-        Store, Tag, When,
+        Channel, FsStore, Got, MARKER, MemoryStore, Metadata, Object, Refresh, Repository, Size,
+        Source, Store, Tag, When, Wrote,
     },
 };
 use pelz::Code;
@@ -239,7 +239,7 @@ fn a_repository_is_initialised_before_it_is_used() {
 
     repo.init().unwrap();
     assert!(repo.exists().unwrap());
-    assert_eq!(bare.size(MARKER).unwrap(), Some(0));
+    assert_eq!(bare.size(MARKER).unwrap(), Size::Known(0));
     repo.publish(&[archive], &channels(&["stable"]), 0).unwrap();
     assert_eq!(
         keys(&bare),
@@ -617,7 +617,7 @@ fn a_refresh_fetches_only_what_changed() {
     let packed = world.dir.path().join("other.zst");
     let mut out = File::create(&packed).unwrap();
     other_store
-        .get("linux-arm64/metadata.db.zst", None, &mut out)
+        .read_versioned("linux-arm64/metadata.db.zst", None, &mut out)
         .unwrap();
     out.flush().unwrap();
     world
@@ -710,20 +710,20 @@ struct Raced<'a> {
 }
 
 impl Source for Raced<'_> {
-    fn get(
+    fn read_versioned(
         &self,
         key: &str,
         known: Option<&Tag>,
         to: &mut dyn Write,
     ) -> orbital::Result<orbital::repository::Got> {
-        self.inner.get(key, known, to)
+        self.inner.read_versioned(key, known, to)
     }
 
     fn read(&self, key: &str, to: &mut dyn Write) -> orbital::Result<bool> {
         self.inner.read(key, to)
     }
 
-    fn size(&self, key: &str) -> orbital::Result<Option<u64>> {
+    fn size(&self, key: &str) -> orbital::Result<Size> {
         self.inner.size(key)
     }
 }
@@ -733,12 +733,12 @@ impl Store for Raced<'_> {
         self.inner.write(key, from)
     }
 
-    fn put(&self, key: &str, from: &Path, when: &When) -> orbital::Result<Option<Tag>> {
+    fn write_if(&self, key: &str, from: &Path, when: &When) -> orbital::Result<Wrote> {
         if self.races.get() > 0 {
             self.races.set(self.races.get() - 1);
             (self.other)(self.races.get());
         }
-        self.inner.put(key, from, when)
+        self.inner.write_if(key, from, when)
     }
 
     fn delete(&self, key: &str) -> orbital::Result<()> {
@@ -847,13 +847,13 @@ fn a_store(store: &impl Store, dir: &Path) {
     };
     let read = |key: &str, known: Option<&Tag>| {
         let mut out = Vec::new();
-        let got = store.get(key, known, &mut out).unwrap();
+        let got = store.read_versioned(key, known, &mut out).unwrap();
         (got, String::from_utf8(out).unwrap())
     };
     use orbital::repository::Got;
 
     assert_eq!(read("a/one", None), (Got::Missing, String::new()));
-    assert_eq!(store.size("a/one").unwrap(), None);
+    assert_eq!(store.size("a/one").unwrap(), Size::Missing);
     store.delete("a/one").unwrap();
 
     // a plain write and a plain read, with no version
@@ -863,54 +863,60 @@ fn a_store(store: &impl Store, dir: &Path) {
     assert_eq!(plain, b"first");
     assert!(!store.read("a/none", &mut plain).unwrap());
     let (got, contents) = read("a/one", None);
-    let Got::Found(first) = got else {
+    let Got::Found(Some(first)) = got else {
         panic!("{got:?}")
     };
     assert_eq!(contents, "first");
     assert_eq!(read("a/one", Some(&first)), (Got::Unchanged, String::new()));
-    assert_eq!(store.size("a/one").unwrap(), Some(5));
+    assert_eq!(store.size("a/one").unwrap(), Size::Known(5));
 
     // written only if it is absent, or as it was read
     assert_eq!(
         store
-            .put("a/one", &file("2", "second"), &When::Absent)
+            .write_if("a/one", &file("2", "second"), &When::Absent)
             .unwrap(),
-        None
+        Wrote::Conflict
     );
     let stale = Tag("stale".to_string());
     assert_eq!(
         store
-            .put("a/one", &file("2", "second"), &When::Is(stale))
+            .write_if("a/one", &file("2", "second"), &When::Is(stale))
             .unwrap(),
-        None
+        Wrote::Conflict
     );
     assert_eq!(read("a/one", None).1, "first");
-    let second = store
-        .put("a/one", &file("2", "second"), &When::Is(first.clone()))
-        .unwrap()
-        .unwrap();
+    assert_eq!(
+        store
+            .write_if("a/one", &file("2", "second"), &When::Is(first.clone()))
+            .unwrap(),
+        Wrote::Written
+    );
+    // which version it then is is read, and not said by the write
+    let Got::Found(Some(second)) = read("a/one", None).0 else {
+        panic!()
+    };
     assert_ne!(first, second);
     assert_eq!(
         read("a/one", Some(&first)),
-        (Got::Found(second.clone()), "second".to_string())
+        (Got::Found(Some(second.clone())), "second".to_string())
     );
     assert_eq!(
         store
-            .put("a/one", &file("3", "third"), &When::Is(first))
+            .write_if("a/one", &file("3", "third"), &When::Is(first))
             .unwrap(),
-        None
+        Wrote::Conflict
     );
     assert!(
         store
-            .put("b/two", &file("3", "third"), &When::Absent)
+            .write_if("b/two", &file("3", "third"), &When::Absent)
             .unwrap()
-            .is_some()
+            == Wrote::Written
     );
     assert_eq!(
         store
-            .put("b/two", &file("3", "third"), &When::Absent)
+            .write_if("b/two", &file("3", "third"), &When::Absent)
             .unwrap(),
-        None
+        Wrote::Conflict
     );
     store.write("a/three", &file("4", "")).unwrap();
 
@@ -1342,16 +1348,16 @@ impl Source for Between<'_> {
         self.store.read(key, to)
     }
 
-    fn get(
+    fn read_versioned(
         &self,
         key: &str,
         known: Option<&Tag>,
         to: &mut dyn std::io::Write,
     ) -> orbital::Result<Got> {
-        self.store.get(key, known, to)
+        self.store.read_versioned(key, known, to)
     }
 
-    fn size(&self, key: &str) -> orbital::Result<Option<u64>> {
+    fn size(&self, key: &str) -> orbital::Result<Size> {
         self.store.size(key)
     }
 }
@@ -1361,9 +1367,9 @@ impl Store for Between<'_> {
         self.store.write(key, from)
     }
 
-    fn put(&self, key: &str, from: &Path, when: &When) -> orbital::Result<Option<Tag>> {
-        let written = self.store.put(key, from, when)?;
-        if written.is_some()
+    fn write_if(&self, key: &str, from: &Path, when: &When) -> orbital::Result<Wrote> {
+        let written = self.store.write_if(key, from, when)?;
+        if written == Wrote::Written
             && let Some(then) = self.then.borrow_mut().take()
         {
             then();
@@ -1478,4 +1484,72 @@ fn pruning_that_only_takes_from_a_channel_is_kept() {
     // and with nothing to take, nothing is changed
     let again = world.repo().prune(1, None).unwrap();
     assert!(!again[0].changed && again[0].removed.is_empty());
+}
+
+/// A store that does not say which version an object is.
+struct Unversioned<'a>(&'a MemoryStore);
+
+impl Source for Unversioned<'_> {
+    fn read(&self, key: &str, to: &mut dyn std::io::Write) -> orbital::Result<bool> {
+        self.0.read(key, to)
+    }
+
+    fn read_versioned(
+        &self,
+        key: &str,
+        _known: Option<&Tag>,
+        to: &mut dyn std::io::Write,
+    ) -> orbital::Result<Got> {
+        Ok(match self.0.read_versioned(key, None, to)? {
+            Got::Found(_) => Got::Found(None),
+            other => other,
+        })
+    }
+
+    fn size(&self, key: &str) -> orbital::Result<Size> {
+        self.0.size(key)
+    }
+}
+
+impl Store for Unversioned<'_> {
+    fn write(&self, key: &str, from: &Path) -> orbital::Result<()> {
+        self.0.write(key, from)
+    }
+
+    fn write_if(&self, key: &str, from: &Path, when: &When) -> orbital::Result<Wrote> {
+        self.0.write_if(key, from, when)
+    }
+
+    fn delete(&self, key: &str) -> orbital::Result<()> {
+        self.0.delete(key)
+    }
+
+    fn list(&self, prefix: &str) -> orbital::Result<Vec<Object>> {
+        self.0.list(prefix)
+    }
+}
+
+#[test]
+fn metadata_whose_version_is_not_said_is_read_each_time_and_not_changed() {
+    let world = World::new();
+    world.publish(&["app@1.0.0"], "linux-arm64", &["stable"], 0);
+    let unversioned = Unversioned(&world.store);
+    let repo = repository(&unversioned);
+
+    // read, it is fetched each time: nothing says it is as it was
+    let kept = world.dir.path().join("cache/unversioned.db");
+    let linux = platform("linux-arm64");
+    for _ in 0..2 {
+        let refreshed = repo.refresh(linux, &kept, &world.trust, &policy()).unwrap();
+        assert_eq!(refreshed.state, Refresh::Changed);
+    }
+    // and it is not changed, since nothing would say that another had
+    // changed it in between
+    let more = world.build("app@2.0.0", "linux-arm64");
+    let error = repo.publish(&[more], &channels(&["stable"]), 0);
+    assert_eq!(error.unwrap_err().code(), "invalid-repository");
+    assert_eq!(world.read("linux-arm64", &["stable"]), ["app@1.0.0 stable"]);
+    // a platform that has no metadata yet is written: there is none to lose
+    let mac = world.build("app@1.0.0", "darwin-arm64");
+    repo.publish(&[mac], &channels(&["stable"]), 0).unwrap();
 }

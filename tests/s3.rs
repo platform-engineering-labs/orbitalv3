@@ -15,7 +15,8 @@ use orbital::{
     build::Builder,
     opki::{Algorithm, DomainTrust, PrivateKey, SigningKey, VerifyPolicy, ca},
     repository::{
-        Got, Metadata, Refresh, Repository, S3Credentials, S3Store, Source, Store, Tag, When,
+        Got, Metadata, Refresh, Repository, S3Credentials, S3Store, Size, Source, Store, Tag, When,
+        Wrote,
     },
 };
 use pelz::Code;
@@ -82,12 +83,12 @@ fn a_store_in_a_bucket() {
     };
     let read = |key: &str, known: Option<&Tag>| {
         let mut out = Vec::new();
-        let got = store.get(key, known, &mut out).unwrap();
+        let got = store.read_versioned(key, known, &mut out).unwrap();
         (got, out)
     };
 
     assert_eq!(read("a/one", None).0, Got::Missing);
-    assert_eq!(store.size("a/one").unwrap(), None);
+    assert_eq!(store.size("a/one").unwrap(), Size::Missing);
     store.delete("a/one").unwrap();
 
     store.write("a/one", &file("1", b"first")).unwrap();
@@ -95,8 +96,8 @@ fn a_store_in_a_bucket() {
     assert!(store.read("a/one", &mut plain).unwrap());
     assert_eq!(plain, b"first");
     assert!(!store.read("a/none", &mut plain).unwrap());
-    assert_eq!(store.size("a/one").unwrap(), Some(5));
-    let (Got::Found(first), contents) = read("a/one", None) else {
+    assert_eq!(store.size("a/one").unwrap(), Size::Known(5));
+    let (Got::Found(Some(first)), contents) = read("a/one", None) else {
         panic!()
     };
     assert_eq!(contents, b"first");
@@ -105,58 +106,64 @@ fn a_store_in_a_bucket() {
     // written only if it is absent, or as it was read
     assert_eq!(
         store
-            .put("a/one", &file("2", b"second"), &When::Absent)
+            .write_if("a/one", &file("2", b"second"), &When::Absent)
             .unwrap(),
-        None
+        Wrote::Conflict
     );
     let stale = Tag("\"00000000000000000000000000000000\"".to_string());
     assert_eq!(
         store
-            .put("a/one", &file("2", b"second"), &When::Is(stale.clone()))
+            .write_if("a/one", &file("2", b"second"), &When::Is(stale.clone()))
             .unwrap(),
-        None
+        Wrote::Conflict
     );
     assert_eq!(read("a/one", None).1, b"first");
-    let second = store
-        .put("a/one", &file("2", b"second"), &When::Is(first.clone()))
-        .unwrap()
-        .unwrap();
+    assert_eq!(
+        store
+            .write_if("a/one", &file("2", b"second"), &When::Is(first.clone()))
+            .unwrap(),
+        Wrote::Written
+    );
+    // which version it then is is read, and not said by the write
+    let Got::Found(Some(second)) = read("a/one", None).0 else {
+        panic!()
+    };
     assert_ne!(first, second);
     assert_eq!(
         read("a/one", Some(&first)),
-        (Got::Found(second), b"second".to_vec())
+        (Got::Found(Some(second)), b"second".to_vec())
     );
     assert_eq!(
         store
-            .put("a/one", &file("3", b"third"), &When::Is(first))
+            .write_if("a/one", &file("3", b"third"), &When::Is(first))
             .unwrap(),
-        None
+        Wrote::Conflict
     );
     assert!(
         store
-            .put("b/two", &file("3", b"third"), &When::Absent)
+            .write_if("b/two", &file("3", b"third"), &When::Absent)
             .unwrap()
-            .is_some()
+            == Wrote::Written
     );
     assert_eq!(
         store
-            .put("b/two", &file("3", b"third"), &When::Absent)
+            .write_if("b/two", &file("3", b"third"), &When::Absent)
             .unwrap(),
-        None
+        Wrote::Conflict
     );
     // on a condition that names a version, an object that is gone is not written
     assert_eq!(
         store
-            .put("b/gone", &file("3", b"third"), &When::Is(stale))
+            .write_if("b/gone", &file("3", b"third"), &When::Is(stale))
             .unwrap(),
-        None
+        Wrote::Conflict
     );
     store.write("a/three", &file("4", b"")).unwrap();
 
     // an object that is written in parts
     let big = vec![9u8; (70 << 20) + 17];
     store.write("a/big", &file("big", &big)).unwrap();
-    assert_eq!(store.size("a/big").unwrap(), Some(big.len() as u64));
+    assert_eq!(store.size("a/big").unwrap(), Size::Known(big.len() as u64));
     let mut back = Vec::new();
     assert!(store.read("a/big", &mut back).unwrap());
     assert!(back == big);
@@ -316,17 +323,23 @@ fn without_credentials_a_bucket_is_read_as_anybody_may_and_not_written() {
     let file = dir.path().join("file");
     std::fs::write(&file, b"contents").unwrap();
     // what the bucket does not let anybody read is, to anybody, not there
-    assert_eq!(store.size(".ops").unwrap(), None);
+    assert_eq!(store.size(".ops").unwrap(), Size::Missing);
     let mut out = Vec::new();
     assert!(!store.read("a/one", &mut out).unwrap());
-    assert_eq!(store.get("a/one", None, &mut out).unwrap(), Got::Missing);
+    assert_eq!(
+        store.read_versioned("a/one", None, &mut out).unwrap(),
+        Got::Missing
+    );
     // and nothing is written
     assert_eq!(
         store.write("a/one", &file).unwrap_err().code(),
         "access-denied"
     );
     assert_eq!(
-        store.put("a/one", &file, &When::Absent).unwrap_err().code(),
+        store
+            .write_if("a/one", &file, &When::Absent)
+            .unwrap_err()
+            .code(),
         "access-denied"
     );
     assert_eq!(store.delete("a/one").unwrap_err().code(), "access-denied");

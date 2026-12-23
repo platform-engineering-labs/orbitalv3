@@ -725,10 +725,10 @@ mod obtaining {
     fn size(outside: &Outside, short: &str, on: &str) -> u64 {
         let (name, version) = short.split_once('@').unwrap();
         let key = format!("{on}/{name}@{version}_{BUILT}-{on}.opkg");
-        outside.stores["a.example/main"]
-            .size(&key)
-            .unwrap()
-            .unwrap()
+        match outside.stores["a.example/main"].size(&key).unwrap() {
+            orbital::repository::Size::Known(bytes) => bytes,
+            other => panic!("{other:?}"),
+        }
     }
 
     fn installed(tree: &Tree) -> Vec<String> {
