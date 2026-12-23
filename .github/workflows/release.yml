@@ -1,7 +1,11 @@
 name: Release
 
-# Creates a GitHub release, and the git tag it names, from the main branch.
+# Builds `ops` for each platform, packages and signs it with itself, publishes
+# the packages to the repository, and creates the GitHub release and its tag.
 # Started by hand: Actions -> Release -> Run workflow, with the version to release.
+#
+# With "dry run", everything is built, packaged and signed, and kept as the
+# run's artifacts: nothing is published, tagged or released.
 on:
   workflow_dispatch:
     inputs:
@@ -9,6 +13,16 @@ on:
         description: "The version to release, as a semver tag: v1.2.3 or v1.2.3-rc.1"
         required: true
         type: string
+      channel:
+        description: "The channel the packages are published to"
+        required: true
+        default: stable
+        type: string
+      dry_run:
+        description: "Dry run: build, package and sign, and publish nothing"
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -20,9 +34,20 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   VERSION: ${{ inputs.version }}
+  # where the packages are read from, and where they are published to
+  REPOSITORY: https://hub.platform.engineering/ops/platform.engineering/pel
+  REPOSITORY_PUBLISH: s3://hub.platform.engineering/ops/platform.engineering/pel
+  # where the program alone is put, for setup.sh to fetch: one to a platform,
+  # replaced by each release
+  BINARIES: s3://hub.platform.engineering/get/binaries
+  BINARIES_URL: https://hub.platform.engineering/get/binaries
+  # who publishes, and the opki that publishes the program's signatures: a
+  # commit, until an opki that has `sig publish` is released
+  PUBLISHER: platform.engineering
+  OPKI_REV: ead2916ffe7a31da2c4effad6cf50de40a04ef44
 
 jobs:
-  # Nothing is tagged or published unless every check here passes.
+  # Nothing is built, tagged or published unless every check here passes.
   verify:
     runs-on: ubuntu-latest
     steps:
@@ -46,29 +71,178 @@ jobs:
             echo "::error::tag $VERSION already exists"
             exit 1
           fi
-      - name: Cargo.toml has the same version
+      - name: The crates have the same version
         run: |
-          crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "orbital") | .version')
-          if [ "v$crate" != "$VERSION" ]; then
-            echo "::error::Cargo.toml says $crate but the release is $VERSION: set the version in Cargo.toml on main first"
-            exit 1
-          fi
+          for name in orbital ops; do
+            crate=$(cargo metadata --no-deps --format-version 1 | jq -r --arg name "$name" '.packages[] | select(.name == $name) | .version')
+            if [ "v$crate" != "$VERSION" ]; then
+              echo "::error::the crate $name says $crate but the release is $VERSION: set its version on main first"
+              exit 1
+            fi
+          done
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy -p ops --all-targets -- -D warnings
       - run: cargo test --locked
+      - run: cargo test --locked -p ops
 
-  # So far orbital is a library: the release is the tag and its notes, with nothing to build.
-  release:
+  # `ops`, built for a platform on a machine of that platform, and packaged
+  # and signed with what was just built.
+  build:
     needs: verify
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # The oldest Ubuntu that still gets security updates, so that what
+          # is built runs where the C library is as old as its: to be moved
+          # on when that one no longer does.
+          - platform: linux-x8664
+            runner: ubuntu-22.04
+          - platform: linux-arm64
+            runner: ubuntu-22.04-arm
+          - platform: darwin-arm64
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    env:
+      OPS_PKG_CRT: ${{ secrets.OPS_PKG_CRT }}
+      OPS_PKG_KEY: ${{ secrets.OPS_PKG_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.platform }}
+      - name: Build ops
+        run: cargo build --release --locked -p ops
+      - name: It is for the platform it was built on
+        run: |
+          mkdir -p ops/dist/bin out
+          cp target/release/ops ops/dist/bin/ops
+          ops/dist/bin/ops --version
+      - name: Keep the signing key
+        run: ops/dist/bin/ops keypair import --env OPS_PKG_CRT OPS_PKG_KEY
+      - name: Package and sign
+        run: |
+          # the package's version is the tag's, without its v
+          VERSION="${VERSION#v}" ops/dist/bin/ops opkg build ops/Opkgfile --output-path out --sign
+          for archive in out/*.opkg; do
+            case "$archive" in
+              *-${{ matrix.platform }}.opkg) ;;
+              *) echo "::error::$archive is not for ${{ matrix.platform }}"; exit 1 ;;
+            esac
+            ops/dist/bin/ops opkg info "$archive"
+            ops/dist/bin/ops opkg contents "$archive"
+          done
+          # the program alone, which setup.sh fetches before there is an ops to open a package
+          cp target/release/ops "out/ops-${VERSION#v}-${{ matrix.platform }}"
+      - name: The signing key is not left behind
+        if: always()
+        run: rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/orbital"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ops-${{ matrix.platform }}
+          path: out/
+          if-no-files-found: error
+
+  # The packages, published to the repository. The repository is there
+  # already: it is made once, by hand.
+  publish:
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write # to assume the AWS role through OIDC
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_RELEASE_REGION }}
+      - name: Publish the packages
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          ops="out/ops-${VERSION#v}-linux-x8664"
+          chmod 755 "$ops"
+          "$ops" tree init release "$RUNNER_TEMP/tree"
+          "$ops" repo add "$REPOSITORY" --publish "$REPOSITORY_PUBLISH" --channel "$CHANNEL"
+          "$ops" publish out/*.opkg --channel "$CHANNEL"
+          "$ops" repo check
+
+  # The program alone, and its signatures in DNS: what setup.sh finds and
+  # fetches before there is an ops to open a package. Not for a pre-release:
+  # there is one program to a platform, and it is the newest release.
+  bootstrap:
+    needs: publish
+    if: ${{ !contains(inputs.version, '-') }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write # to assume the AWS role through OIDC
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: opki-${{ env.OPKI_REV }}
+      - name: Install opki
+        run: cargo install --locked --git https://github.com/platform-engineering-labs/opki --rev "$OPKI_REV"
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_RELEASE_REGION }}
+      - name: Put the programs where they are fetched from
+        run: |
+          for platform in linux-x8664 linux-arm64 darwin-arm64; do
+            aws s3 cp "out/ops-${VERSION#v}-$platform" "$BINARIES/$platform/ops" \
+              --content-type application/octet-stream \
+              --cache-control "no-cache"
+          done
+      # Only the name's signature records are changed, and each record takes
+      # the place of the one that was there for the same place.
+      - name: Publish their signatures
+        env:
+          OPS_PKG_KEY: ${{ secrets.OPS_PKG_KEY }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/signer.key.pem"
+          printf '%s\n' "$OPS_PKG_KEY" > "$key"
+          trap 'rm -f "$key"' EXIT
+          for platform in linux-x8664 linux-arm64 darwin-arm64; do
+            opki sig publish "out/ops-${VERSION#v}-$platform" \
+              --name ops \
+              --uri "$BINARIES_URL/$platform/ops" \
+              --tag "ver=${VERSION#v}" --tag "os=${platform%-*}" --tag "arch=${platform#*-}" \
+              --key "$key" --domain "$PUBLISHER" --backend route53 --yes
+          done
+          opki sig list "$PUBLISHER" ops
+
+  # The tag and the GitHub release, once everything is published.
+  release:
+    needs: [publish, bootstrap]
+    # a pre-release has no program alone to publish, and is released all the same
+    if: ${{ always() && needs.publish.result == 'success' && (needs.bootstrap.result == 'success' || needs.bootstrap.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # to create the tag and the release
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
       - name: Create the tag and the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -82,10 +256,10 @@ jobs:
             "${flags[@]}"
       # The script is a release artifact too: a copy that is not on the host
       # the packages come from, to compare the published one with.
-      - name: Attach setup.sh to the release
+      - name: Attach setup.sh and the packages to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$VERSION" ops/setup.sh
+        run: gh release upload "$VERSION" ops/setup.sh out/*.opkg
 
   # The script that gets `ops`, where a person is told to run it from:
   #   curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
@@ -93,7 +267,7 @@ jobs:
   # what it installs is whatever the publisher's records say is newest.
   setup-script:
     needs: release
-    if: ${{ !contains(inputs.version, '-') }}
+    if: ${{ needs.release.result == 'success' && !contains(inputs.version, '-') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

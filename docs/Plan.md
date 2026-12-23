@@ -1314,9 +1314,34 @@ for S3 uses what the machine has, or nothing.
     name, which is said to it and is `platform.engineering` otherwise.
   - **Not run:** `setup.sh` against real DNS and a real download, and its installing of the
     package, since nothing is published; and installing, updating and refreshing through `ops`, which need a publisher in DNS.
-- **Still to do:** the release pipeline, which builds `ops` for each platform, packages and
-  signs it, publishes the archives, the signature records and `setup.sh`; and the repository
-  a new tree is given.
+- **The release workflow** (written 2026-12-23, not run) builds `ops` on a machine of each
+  platform, `linux-x8664`, `linux-arm64` and `darwin-arm64`, packages and signs it with what it
+  built, publishes the packages to the repository, creates the tag and the GitHub release, and
+  publishes `setup.sh`. There is no `darwin-x8664`. With "dry run", which is what it does
+  unless told otherwise, it builds, packages and signs, keeps the result as the run's
+  artifacts, and publishes nothing.
+  - **The signing key** is the signer's, in the secrets `OPS_PKG_CRT` and `OPS_PKG_KEY`.
+  - **The repository is made once, by hand,** before the first release.
+- **Still to do for a release that `setup.sh` can install:**
+  - **The program alone and its signature records** (written 2026-12-23, not run). The
+    workflow puts each platform's program at
+    `s3://hub.platform.engineering/get/binaries/<platform>/ops`, replacing the one before, and
+    publishes its signature at `ops._sig._opki.platform.engineering` with `opki sig publish`,
+    which needs the signer's key and nothing else of the PKI, and changes that one record set.
+    Not for a pre-release. It needs an opki that has `sig publish`, which is written and not
+    released: the workflow builds opki from the commit that has it, until one is.
+  - **TODO: opki as a package** (asked for 2026-12-23). Once there is a repository that works,
+    opki is packaged and published to it as `ops` is, and whatever needs it installs it with
+    `ops` and does not build it. There is a circle in it: the release of `ops` needs opki, to
+    publish the program's signatures, before anything can be installed from the repository.
+    So the first releases build opki from source, as now, and the workflow is changed to
+    install it once it is published.
+  - **TODO: a program for Linux that does not need the C library it was built with.** It is
+    built on the oldest Ubuntu that still gets security updates, so it runs where the C
+    library is as new as its. The Go `ops` needed none. Building against musl would give one that needs none,
+    and is to be tried: the cryptography and SQLite are built from C.
+  - **A bucket whose name has dots** has not been published to by Orbital. It is believed to
+    work, and is to be tried.
 - **The release publishes `setup.sh`** (asked for and written 2026-12-23) to
   `s3://hub.platform.engineering/get/orbital.sh`, which is where it is fetched from to be run:
   `https://hub.platform.engineering/get/orbital.sh`. It is the last job of the release
