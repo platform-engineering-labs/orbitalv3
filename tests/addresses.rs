@@ -77,11 +77,11 @@ impl Case {
                 "address" => found(&self.text.parse()?),
                 "named" => match self.text.parse()? {
                     Named::Address(address) => found(&address),
-                    Named::Shorthand { publisher, name } => Outcome {
+                    Named::Shorthand(repository) => Outcome {
                         result: "ok".to_string(),
                         kind: Some("shorthand".to_string()),
                         uri: None,
-                        repository: Some(format!("{publisher}/{name}")),
+                        repository: Some(repository.to_string()),
                     },
                 },
                 "find" => {

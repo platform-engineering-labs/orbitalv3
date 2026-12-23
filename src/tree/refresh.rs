@@ -4,7 +4,7 @@
 use super::{config::Security, open::Tree, progress::Event, state::State, trust::TrustEntry};
 use crate::{
     Error, Platform, Result,
-    repository::{self, Repository, Source, Store},
+    repository::{self, Repository, RepositoryName, Source, Store},
 };
 use opki::{Domain, DomainTrust, KeyId, VerifyPolicy};
 use std::collections::BTreeMap;
@@ -111,8 +111,8 @@ fn has_chain(trust: &DomainTrust, signer: &KeyId) -> bool {
 /// What refreshing one repository of the trust list gave.
 #[derive(Debug)]
 pub struct Refreshed {
-    /// The repository, as `publisher/reponame`.
-    pub repository: String,
+    /// Which repository.
+    pub repository: RepositoryName,
     /// What it gave for each platform the tree takes packages of, in the
     /// order the tree takes them, or why it could not be refreshed.
     pub platforms: Result<Vec<(Platform, repository::Refreshed)>>,

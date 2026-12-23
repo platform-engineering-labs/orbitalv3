@@ -8,7 +8,9 @@ use orbital::{
     archive::Archive,
     build::{Builder, Contents},
     opki::{Algorithm, Domain, DomainTrust, KeyId, PrivateKey, SigningKey, ca},
-    repository::{Channel, MemoryStore, Metadata, Refresh, Repository, Source, Store},
+    repository::{
+        Channel, MemoryStore, Metadata, Refresh, Repository, RepositoryName, Source, Store,
+    },
     tree::{Access, Refreshed, Remote, Security, Tree, TreeConfig, TrustEntry},
 };
 use pelz::Code;
@@ -204,17 +206,23 @@ impl Remote for Outside {
     }
 
     fn source(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Source + '_>> {
-        self.reached.borrow_mut().push(entry.repository());
-        match self.stores.get(&entry.repository()) {
+        self.reached
+            .borrow_mut()
+            .push(entry.repository().to_string());
+        match self.stores.get(&entry.repository().to_string()) {
             Some(store) => Ok(Box::new(store)),
-            None => Err(orbital::Error::NoSuchRepository(entry.repository())),
+            None => Err(orbital::Error::NoSuchRepository(
+                entry.repository().to_string(),
+            )),
         }
     }
 
     fn store(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Store + '_>> {
-        match self.stores.get(&entry.repository()) {
+        match self.stores.get(&entry.repository().to_string()) {
             Some(store) => Ok(Box::new(store)),
-            None => Err(orbital::Error::NoSuchRepository(entry.repository())),
+            None => Err(orbital::Error::NoSuchRepository(
+                entry.repository().to_string(),
+            )),
         }
     }
 
@@ -371,7 +379,7 @@ fn a_repository_that_cannot_be_refreshed_does_not_stop_the_others() {
     // and one that is not used is not refreshed
     let mut state = tree.state().unwrap();
     let mut unused = state
-        .repository(&"d.example".parse().unwrap(), &"main".parse().unwrap())
+        .repository(&"d.example/main".parse().unwrap())
         .unwrap()
         .unwrap();
     unused.enabled = false;
@@ -482,9 +490,9 @@ mod obtaining {
     use super::*;
     use orbital::{
         engine::{
-            Archives, Chooser, Fetch, NO_BANNER, Open, Treefile, Which, apply, available, contents,
-            find_sudo, info, install_jobs, is_file, obtain, propose, propose_reversal, remove_jobs,
-            resolve, resolve_installed, retry, status, sudo_command, update_jobs,
+            Archives, Chooser, Fetch, NO_BANNER, Open, Treefile, View, Which, apply, available,
+            contents, find_sudo, info, install_jobs, is_file, obtain, propose, propose_reversal,
+            remove_jobs, resolve, resolve_installed, retry, status, sudo_command, update_jobs,
         },
         solve::{Job, Policy},
         tree::{Event, Operation, Progress, Status},
@@ -1145,7 +1153,9 @@ mod obtaining {
 
     fn listed(orbital: &orbital::engine::Orbital) -> Vec<String> {
         let all = orbital.repositories().unwrap();
-        all.iter().map(TrustEntry::repository).collect()
+        all.iter()
+            .map(|entry| entry.repository().to_string())
+            .collect()
     }
 
     #[test]
@@ -1677,33 +1687,39 @@ mod obtaining {
             .unwrap();
         orbital.refresh().unwrap();
 
-        // by its publisher and name, and not by its name alone
-        let next = "a.example/next";
-        assert_eq!(orbital.repository_contents(next, false).unwrap().len(), 0);
-        for (named, code) in [
-            ("c.example/main", "no-such-repository"),
-            ("main", "invalid-repository"),
-            ("Not A Name", "invalid-repository"),
-        ] {
-            let error = orbital.repository_contents(named, false).unwrap_err();
-            assert_eq!(error.code(), code, "{named}");
-        }
+        // a repository is named by its publisher and its name, and not by
+        // its name alone
+        let named = |text: &str| text.parse::<RepositoryName>();
+        assert_eq!(named("main").unwrap_err().code(), "invalid-repository");
+        assert_eq!(
+            named("Not A Name").unwrap_err().code(),
+            "invalid-repository"
+        );
+        let main = named("a.example/main").unwrap();
+        assert_eq!(main.to_string(), "a.example/main");
+        let absent = named("c.example/main").unwrap();
+        assert_eq!(
+            orbital.repository(&absent).err().unwrap().code(),
+            "no-such-repository"
+        );
+
+        // had once, it is read and changed
+        let repository = orbital.repository(&main).unwrap();
+        assert_eq!(repository.name(), main);
+        assert_eq!(repository.entry().priority, 0);
 
         // what the tree takes from it, and everything it has
         assert_eq!(
-            listing(
-                &orbital
-                    .repository_contents("a.example/main", false)
-                    .unwrap()
-            ),
+            listing(&repository.contents(View::Subscribed).unwrap()),
             [
                 "app@1.0.0 linux-arm64 stable",
                 "lib@1.0.0 linux-arm64 stable",
                 "tool@1.0.0 all-all stable"
             ]
         );
+        let all = || listing(&repository.contents(View::All).unwrap());
         assert_eq!(
-            listing(&orbital.repository_contents("a.example/main", true).unwrap()),
+            all(),
             [
                 "tool@1.0.0 all-all stable",
                 "mac@1.0.0 darwin-arm64 stable",
@@ -1712,47 +1728,52 @@ mod obtaining {
             ]
         );
 
-        // published by the name, with a channel added and taken away, and
-        // yanked
+        // published to, with a channel added and taken away, and yanked
         let dev: Channel = "dev".parse().unwrap();
-        let published = orbital
-            .publish(
-                "a.example/main",
-                std::slice::from_ref(&new),
-                std::slice::from_ref(&dev),
-            )
+        let published = repository
+            .publish(std::slice::from_ref(&new), std::slice::from_ref(&dev))
             .unwrap();
         assert_eq!(published[0].added.len(), 1);
         let id = published[0].added[0].clone();
-        let all = |orbital: &orbital::engine::Orbital| {
-            listing(&orbital.repository_contents("a.example/main", true).unwrap())
-        };
-        assert!(all(&orbital).contains(&"new@2.0.0 linux-arm64 dev".to_string()));
-        orbital
-            .set_channel("a.example/main", &id, &stable(), true)
-            .unwrap();
-        assert!(all(&orbital).contains(&"new@2.0.0 linux-arm64 dev,stable".to_string()));
-        orbital
-            .set_channel("a.example/main", &id, &dev, false)
-            .unwrap();
-        assert!(all(&orbital).contains(&"new@2.0.0 linux-arm64 stable".to_string()));
-        orbital.yank("a.example/main", &id).unwrap();
-        assert_eq!(all(&orbital).len(), 4);
+        assert!(all().contains(&"new@2.0.0 linux-arm64 dev".to_string()));
+        repository.add_to_channel(&id, &stable()).unwrap();
+        assert!(all().contains(&"new@2.0.0 linux-arm64 dev,stable".to_string()));
+        repository.remove_from_channel(&id, &dev).unwrap();
+        assert!(all().contains(&"new@2.0.0 linux-arm64 stable".to_string()));
+        // what there is to keep it in order with
+        assert!(
+            repository
+                .check(platform("linux-arm64"))
+                .unwrap()
+                .missing
+                .is_empty()
+        );
+        assert!(repository.prune().unwrap().iter().all(|one| !one.changed));
+        assert!(repository.repair().unwrap().iter().all(|one| !one.changed));
+        repository.yank(&id).unwrap();
+        assert_eq!(all().len(), 4);
 
-        // a repository is made where the entry says, and published to
+        // one that is not made yet is made where its entry says, published
+        // to, and emptied
+        let next = orbital
+            .repository(&named("a.example/next").unwrap())
+            .unwrap();
+        assert!(next.contents(View::Subscribed).unwrap().is_empty());
         assert_eq!(
-            orbital
-                .publish(next, std::slice::from_ref(&new), &[stable()])
+            next.publish(std::slice::from_ref(&new), &[stable()])
                 .unwrap_err()
                 .code(),
             "no-such-repository"
         );
-        orbital.init_repository(next).unwrap();
-        orbital.publish(next, &[new], &[stable()]).unwrap();
+        next.init().unwrap();
+        assert_eq!(next.init().unwrap_err().code(), "repository-exists");
+        next.publish(&[new], &[stable()]).unwrap();
         assert_eq!(
-            listing(&orbital.repository_contents(next, true).unwrap()),
+            listing(&next.contents(View::All).unwrap()),
             ["new@2.0.0 linux-arm64 stable"]
         );
+        next.reset().unwrap();
+        assert!(next.contents(View::All).unwrap().is_empty());
     }
 
     #[test]

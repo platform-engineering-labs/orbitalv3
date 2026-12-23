@@ -7,7 +7,7 @@
 use super::state::{State, db, invalid};
 use crate::{
     Error, Name, Result,
-    repository::{Address, Channel},
+    repository::{Address, Channel, RepositoryName},
 };
 use opki::{Domain, DomainTrust};
 use rusqlite::{OptionalExtension, Transaction as Tx, params};
@@ -56,9 +56,9 @@ impl TrustEntry {
         }
     }
 
-    /// The repository, as `publisher/reponame`.
-    pub fn repository(&self) -> String {
-        format!("{}/{}", self.address.publisher(), self.address.name())
+    /// Which repository it is the entry of.
+    pub fn repository(&self) -> RepositoryName {
+        self.address.repository()
     }
 
     /// # Errors
@@ -149,7 +149,7 @@ impl State {
         self.settled()?;
         let tx = self.conn.transaction().map_err(db)?;
         if exists(&tx, entry.address.publisher(), entry.address.name())? {
-            return Err(Error::RepositoryExists(entry.repository()));
+            return Err(Error::RepositoryExists(entry.repository().to_string()));
         }
         write(&tx, entry)?;
         tx.commit().map_err(db)
@@ -167,7 +167,7 @@ impl State {
         self.settled()?;
         let tx = self.conn.transaction().map_err(db)?;
         if !exists(&tx, entry.address.publisher(), entry.address.name())? {
-            return Err(Error::NoSuchRepository(entry.repository()));
+            return Err(Error::NoSuchRepository(entry.repository().to_string()));
         }
         write(&tx, entry)?;
         tx.commit().map_err(db)
@@ -192,8 +192,9 @@ impl State {
     pub fn set_repositories(
         &mut self,
         entries: &[TrustEntry],
-    ) -> Result<Vec<(String, &'static str)>> {
-        let mut wanted: std::collections::BTreeMap<String, &TrustEntry> = Default::default();
+    ) -> Result<Vec<(RepositoryName, &'static str)>> {
+        let mut wanted: std::collections::BTreeMap<RepositoryName, &TrustEntry> =
+            Default::default();
         for entry in entries {
             entry.validate()?;
             if wanted.insert(entry.repository(), entry).is_some() {
@@ -248,11 +249,12 @@ impl State {
     ///
     /// [`Error::NoSuchRepository`], and [`Error::UnfinishedTransaction`]
     /// while a transaction is open.
-    pub fn remove_repository(&mut self, publisher: &Domain, name: &Name) -> Result<TrustEntry> {
+    pub fn remove_repository(&mut self, repository: &RepositoryName) -> Result<TrustEntry> {
         self.settled()?;
         let entry = self
-            .repository(publisher, name)?
-            .ok_or_else(|| Error::NoSuchRepository(format!("{publisher}/{name}")))?;
+            .repository(repository)?
+            .ok_or_else(|| Error::NoSuchRepository(repository.to_string()))?;
+        let (publisher, name) = (&repository.publisher, &repository.name);
         let tx = self.conn.transaction().map_err(db)?;
         tx.execute(
             "DELETE FROM repository WHERE publisher = ?1 AND name = ?2",
@@ -270,16 +272,24 @@ impl State {
     }
 
     /// The entry of a repository, if it is in the trust list.
-    pub fn repository(&self, publisher: &Domain, name: &Name) -> Result<Option<TrustEntry>> {
-        Ok(self
-            .repositories()?
-            .into_iter()
-            .find(|entry| entry.address.publisher() == publisher && entry.address.name() == name))
+    pub fn repository(&self, repository: &RepositoryName) -> Result<Option<TrustEntry>> {
+        Ok(self.entries(Some(repository))?.into_iter().next())
     }
 
     /// The trust list, in the order the repositories come: by priority, a
     /// lower number first, and then by publisher and name.
     pub fn repositories(&self) -> Result<Vec<TrustEntry>> {
+        self.entries(None)
+    }
+
+    /// The entries of the trust list, or the one of a repository, read by
+    /// its publisher and name, which the list is kept by.
+    fn entries(&self, only: Option<&RepositoryName>) -> Result<Vec<TrustEntry>> {
+        let (publisher, name) = match only {
+            Some(only) => (only.publisher.to_string(), only.name.to_string()),
+            None => (String::new(), String::new()),
+        };
+        let all = only.is_none();
         let mut channels = self
             .conn
             .prepare("SELECT channel FROM repository_channel WHERE publisher = ?1 AND name = ?2")
@@ -288,10 +298,11 @@ impl State {
             .conn
             .prepare(
                 "SELECT publisher, name, address, shorthand, publish, priority, prune, \
-                 enabled, fetch_credential, publish_credential FROM repository",
+                 enabled, fetch_credential, publish_credential FROM repository \
+                 WHERE ?1 OR (publisher = ?2 AND name = ?3)",
             )
             .map_err(db)?;
-        let mut rows = statement.query([]).map_err(db)?;
+        let mut rows = statement.query(params![all, publisher, name]).map_err(db)?;
         let mut entries = Vec::new();
         while let Some(row) = rows.next().map_err(db)? {
             let publisher: String = row.get(0).map_err(db)?;

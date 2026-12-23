@@ -20,6 +20,48 @@ pub enum Kind {
     S3,
 }
 
+/// Which repository: whose it is, and its name. It is written
+/// `publisher/reponame`, and that is how a repository is named wherever one
+/// is: in an address, in the trust list, and in what is said of it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RepositoryName {
+    pub publisher: Domain,
+    pub name: Name,
+}
+
+impl RepositoryName {
+    pub fn new(publisher: Domain, name: Name) -> RepositoryName {
+        RepositoryName { publisher, name }
+    }
+}
+
+impl fmt::Display for RepositoryName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.publisher, self.name)
+    }
+}
+
+impl FromStr for RepositoryName {
+    type Err = Error;
+
+    /// # Errors
+    ///
+    /// [`Error::InvalidRepository`] for what is not a publisher and a
+    /// repository's name with `/` between.
+    fn from_str(text: &str) -> Result<RepositoryName> {
+        let bad = || {
+            Error::InvalidRepository(format!(
+                "{text:?} is not a repository's name: it is publisher/reponame"
+            ))
+        };
+        let (publisher, name) = text.split_once('/').ok_or_else(bad)?;
+        Ok(RepositoryName {
+            publisher: publisher.parse().map_err(|_| bad())?,
+            name: name.parse().map_err(|_| bad())?,
+        })
+    }
+}
+
 /// Where a repository is: a URI whose path ends in the repository's
 /// publisher and name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +91,11 @@ impl Address {
     /// The repository's name, without its publisher.
     pub fn name(&self) -> &Name {
         &self.name
+    }
+
+    /// Which repository it is the address of.
+    pub fn repository(&self) -> RepositoryName {
+        RepositoryName::new(self.publisher.clone(), self.name.clone())
     }
 
     /// The directory of a repository that is in one.
@@ -129,7 +176,7 @@ impl FromStr for Address {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Named {
     /// `publisher/reponame`, which the publisher's records resolve.
-    Shorthand { publisher: Domain, name: Name },
+    Shorthand(RepositoryName),
     /// Where it is.
     Address(Address),
 }
@@ -148,10 +195,10 @@ impl FromStr for Named {
             ))
         };
         let (publisher, name) = text.split_once('/').ok_or_else(bad)?;
-        Ok(Named::Shorthand {
+        Ok(Named::Shorthand(RepositoryName {
             publisher: publisher.parse().map_err(|_| bad())?,
             name: name.parse().map_err(|_| bad())?,
-        })
+        }))
     }
 }
 

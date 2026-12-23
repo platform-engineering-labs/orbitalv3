@@ -1,38 +1,16 @@
-//! A repository of a tree's trust list, by its name: what it has, and
-//! changing it. Publishing reads the trust list and changes nothing of the
-//! tree, so it is done on a tree that was opened to read.
+//! A repository of a tree's trust list: what it has, and changing it.
 
 use crate::{
-    Error, Id, Name, Platform, Result,
-    repository::{Changed, Channel, Entry, Metadata, Published, Refresh, Repository, platforms},
+    Error, Id, Platform, Result,
+    repository::{
+        Changed, Channel, Check, Entry, Metadata, Published, Refresh, Repository, RepositoryName,
+        Store, platforms,
+    },
     tree::{Remote, Tree, TrustEntry, covering, looked_up},
 };
 use opki::{Domain, DomainTrust, VerifyPolicy};
 use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
-
-/// The trust list entry of the repository `named`, as `publisher/reponame`.
-///
-/// # Errors
-///
-/// [`Error::NoSuchRepository`] where the trust list has none of the name,
-/// and [`Error::InvalidRepository`] for what is not a publisher and a
-/// repository's name.
-pub fn repository_named(tree: &Tree, named: &str) -> Result<TrustEntry> {
-    let bad = || {
-        Error::InvalidRepository(format!(
-            "{named:?} is not a repository's name: it is publisher/reponame"
-        ))
-    };
-    let (publisher, name) = named.split_once('/').ok_or_else(bad)?;
-    let publisher: Domain = publisher.parse().map_err(|_| bad())?;
-    let name: Name = name.parse().map_err(|_| bad())?;
-    let entries = tree.state()?.repositories()?;
-    entries
-        .into_iter()
-        .find(|entry| entry.address.publisher() == &publisher && entry.address.name() == &name)
-        .ok_or_else(|| Error::NoSuchRepository(named.to_string()))
-}
 
 /// A package a repository lists, for a platform.
 #[derive(Clone, Debug)]
@@ -104,165 +82,196 @@ pub(crate) fn fresh(
     Ok(copies)
 }
 
-/// What a repository of the trust list has.
+/// Which of what a repository has is listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// What the tree takes from it: the packages its copies of metadata
+    /// list, for the platforms the tree takes, in the channels of the
+    /// entry. Nothing is fetched.
+    Subscribed,
+    /// Everything it has: its metadata is fetched for every platform, as it
+    /// is now, and every package in any channel is listed. The tree's
+    /// copies are left as they are.
+    All,
+}
+
+/// A repository of a tree's trust list: what it has, and changing it.
 ///
-/// - **Without `all`,** what the tree takes from it: the packages its copies
-///   of metadata list, for the platforms the tree takes, in the channels of
-///   the entry. Nothing is fetched.
-/// - **With `all`,** everything it has: its metadata is fetched for every
-///   platform, as it is now, and every package in any channel is listed.
-///   The tree's copies are left as they are.
-///
-/// They are in the order of the platforms, and then as the metadata lists
-/// them.
-///
-/// # Errors
-///
-/// With `all`, what looking up the publisher's trust and reading the
-/// repository give.
-pub fn repository_contents(
-    tree: &Tree,
-    remote: &dyn Remote,
-    entry: &TrustEntry,
-    all: bool,
+/// It is read where its entry says it is, and changed where the entry says
+/// it is published to, which is the same place unless the entry says
+/// another. The tree is read and never changed, so this is had of a tree
+/// that was opened to read.
+pub struct TrustedRepository<'a> {
+    tree: &'a Tree,
+    remote: &'a dyn Remote,
+    entry: TrustEntry,
     now: OffsetDateTime,
-) -> Result<Vec<Listed>> {
-    let (publisher, name) = (entry.address.publisher(), entry.address.name());
-    let mut listed = Vec::new();
-    if !all {
-        let channels: Vec<Channel> = entry.channels.iter().cloned().collect();
-        for platform in tree.config().platform.accepts() {
-            let kept = tree.metadata_path(publisher, name, platform);
-            if !kept.is_file() {
-                continue;
+}
+
+impl<'a> TrustedRepository<'a> {
+    /// The repository `name` of the tree's trust list.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchRepository`] where the trust list has none of the
+    /// name.
+    pub(crate) fn of(
+        tree: &'a Tree,
+        remote: &'a dyn Remote,
+        name: &RepositoryName,
+        now: OffsetDateTime,
+    ) -> Result<TrustedRepository<'a>> {
+        let entry = tree
+            .state()?
+            .repository(name)?
+            .ok_or_else(|| Error::NoSuchRepository(name.to_string()))?;
+        Ok(TrustedRepository {
+            tree,
+            remote,
+            entry,
+            now,
+        })
+    }
+
+    /// Which repository it is.
+    pub fn name(&self) -> RepositoryName {
+        self.entry.repository()
+    }
+
+    /// Its entry in the trust list, as it was when this was had.
+    pub fn entry(&self) -> &TrustEntry {
+        &self.entry
+    }
+
+    /// The repository where it is published to, to change.
+    fn published(&self) -> Result<Repository<Box<dyn Store + 'a>>> {
+        let store = self.remote.store(&self.entry)?;
+        let name = self.name();
+        Ok(Repository::new(store, name.publisher, name.name))
+    }
+
+    /// What it has. They are in the order of the platforms, and then as
+    /// the metadata lists them.
+    ///
+    /// # Errors
+    ///
+    /// For [`View::All`], what looking up the publisher's trust and reading
+    /// the repository give.
+    pub fn contents(&self, view: View) -> Result<Vec<Listed>> {
+        let (tree, entry) = (self.tree, &self.entry);
+        let (publisher, name) = (entry.address.publisher(), entry.address.name());
+        let mut listed = Vec::new();
+        if view == View::Subscribed {
+            let channels: Vec<Channel> = entry.channels.iter().cloned().collect();
+            for platform in tree.config().platform.accepts() {
+                let kept = tree.metadata_path(publisher, name, platform);
+                if !kept.is_file() {
+                    continue;
+                }
+                for entry in Metadata::open_read_only(&kept)?.entries(&channels)? {
+                    listed.push(Listed { platform, entry });
+                }
             }
-            for entry in Metadata::open_read_only(&kept)?.entries(&channels)? {
+            return Ok(listed);
+        }
+        let dir = tempfile::tempdir()?;
+        let mut trust = trust_to_read(tree, self.remote, publisher, self.now)?;
+        let policy = tree.verify_policy(self.now);
+        let every = platforms();
+        let copies = fresh(
+            tree,
+            self.remote,
+            entry,
+            &every,
+            dir.path(),
+            &mut trust,
+            &policy,
+        )?;
+        for (platform, kept) in copies {
+            let metadata = Metadata::open_read_only(&kept)?;
+            let channels = metadata.channels()?;
+            for entry in metadata.entries(&channels)? {
                 listed.push(Listed { platform, entry });
             }
         }
-        return Ok(listed);
+        Ok(listed)
     }
-    let dir = tempfile::tempdir()?;
-    let mut trust = trust_to_read(tree, remote, publisher, now)?;
-    let policy = tree.verify_policy(now);
-    let copies = fresh(
-        tree,
-        remote,
-        entry,
-        &platforms(),
-        dir.path(),
-        &mut trust,
-        &policy,
-    )?;
-    for (platform, kept) in copies {
-        let metadata = Metadata::open_read_only(&kept)?;
-        let channels = metadata.channels()?;
-        for entry in metadata.entries(&channels)? {
-            listed.push(Listed { platform, entry });
+
+    /// Make it, in a store that has nothing in it: see
+    /// [`Repository::init`].
+    pub fn init(&self) -> Result<()> {
+        self.published()?.init()?;
+        log::info!("made the repository {}", self.name());
+        Ok(())
+    }
+
+    /// Empty it: everything in it is deleted. See [`Repository::reset`].
+    pub fn reset(&self) -> Result<()> {
+        self.published()?.reset()?;
+        log::info!("emptied the repository {}", self.name());
+        Ok(())
+    }
+
+    /// Publish archives to it, in `channels`, and prune it to as many
+    /// versions as its entry says: see [`Repository::publish`].
+    pub fn publish(&self, archives: &[PathBuf], channels: &[Channel]) -> Result<Vec<Published>> {
+        let published = self
+            .published()?
+            .publish(archives, channels, self.entry.prune)?;
+        for platform in &published {
+            log::info!(
+                "published to {} for {}: {} added, {} there already, {} pruned",
+                self.name(),
+                platform.platform,
+                platform.added.len(),
+                platform.had.len(),
+                platform.removed.len()
+            );
         }
+        Ok(published)
     }
-    Ok(listed)
-}
 
-/// Make the repository of a trust list entry, where it is published to.
-///
-/// # Errors
-///
-/// What [`Remote::store`] and [`Repository::init`] give.
-pub fn init_repository(remote: &dyn Remote, entry: &TrustEntry) -> Result<()> {
-    let store = remote.store(entry)?;
-    let (publisher, name) = (entry.address.publisher(), entry.address.name());
-    Repository::new(&*store, publisher.clone(), name.clone()).init()?;
-    log::info!("made the repository {}", entry.repository());
-    Ok(())
-}
-
-/// Empty the repository of a trust list entry, where it is published to:
-/// everything in it is deleted. A store that has no repository is left as
-/// it is.
-///
-/// # Errors
-///
-/// What [`Remote::store`] and [`Repository::reset`] give.
-pub fn reset_repository(remote: &dyn Remote, entry: &TrustEntry) -> Result<()> {
-    let store = remote.store(entry)?;
-    let (publisher, name) = (entry.address.publisher(), entry.address.name());
-    Repository::new(&*store, publisher.clone(), name.clone()).reset()?;
-    log::info!("emptied the repository {}", entry.repository());
-    Ok(())
-}
-
-/// Publish archives to the repository of a trust list entry, in `channels`,
-/// and prune it to as many versions as the entry says.
-///
-/// # Errors
-///
-/// What [`Remote::store`] and [`Repository::publish`] give.
-pub fn publish(
-    remote: &dyn Remote,
-    entry: &TrustEntry,
-    archives: &[PathBuf],
-    channels: &[Channel],
-) -> Result<Vec<Published>> {
-    let store = remote.store(entry)?;
-    let (publisher, name) = (entry.address.publisher(), entry.address.name());
-    let published = Repository::new(&*store, publisher.clone(), name.clone()).publish(
-        archives,
-        channels,
-        entry.prune,
-    )?;
-    for platform in &published {
-        log::info!(
-            "published to {} for {}: {} added, {} there already, {} pruned",
-            entry.repository(),
-            platform.platform,
-            platform.added.len(),
-            platform.had.len(),
-            platform.removed.len()
-        );
+    /// Yank a package from it, for every platform that has it.
+    pub fn yank(&self, id: &Id) -> Result<Vec<Changed>> {
+        let changed = self.published()?.yank(id, None)?;
+        log::info!("yanked {id} from {}", self.name());
+        Ok(changed)
     }
-    Ok(published)
-}
 
-/// Yank a package from the repository of a trust list entry, for every
-/// platform that has it.
-///
-/// # Errors
-///
-/// What [`Remote::store`] and [`Repository::yank`] give.
-pub fn yank(remote: &dyn Remote, entry: &TrustEntry, id: &Id) -> Result<Vec<Changed>> {
-    let store = remote.store(entry)?;
-    let (publisher, name) = (entry.address.publisher(), entry.address.name());
-    let changed = Repository::new(&*store, publisher.clone(), name.clone()).yank(id, None)?;
-    log::info!("yanked {id} from {}", entry.repository());
-    Ok(changed)
-}
+    /// Put a package of it in a channel, for every platform that has it.
+    pub fn add_to_channel(&self, id: &Id, channel: &Channel) -> Result<Vec<Changed>> {
+        let changed = self.published()?.add_to_channel(id, channel, None)?;
+        log::info!("{id} is in the channel {channel} of {}", self.name());
+        Ok(changed)
+    }
 
-/// Put a package of the repository of a trust list entry in a channel, or
-/// with `add` false take it from one, for every platform that has it.
-///
-/// # Errors
-///
-/// What [`Remote::store`], [`Repository::add_to_channel`] and
-/// [`Repository::remove_from_channel`] give.
-pub fn set_channel(
-    remote: &dyn Remote,
-    entry: &TrustEntry,
-    id: &Id,
-    channel: &Channel,
-    add: bool,
-) -> Result<Vec<Changed>> {
-    let store = remote.store(entry)?;
-    let (publisher, name) = (entry.address.publisher(), entry.address.name());
-    let repository = Repository::new(&*store, publisher.clone(), name.clone());
-    let changed = match add {
-        true => repository.add_to_channel(id, channel, None)?,
-        false => repository.remove_from_channel(id, channel, None)?,
-    };
-    log::info!(
-        "{id} is {} the channel {channel} of {}",
-        if add { "in" } else { "out of" },
-        entry.repository()
-    );
-    Ok(changed)
+    /// Take a package of it from a channel, for every platform that has
+    /// it. One that is taken from its last channel is removed.
+    pub fn remove_from_channel(&self, id: &Id, channel: &Channel) -> Result<Vec<Changed>> {
+        let changed = self.published()?.remove_from_channel(id, channel, None)?;
+        log::info!("{id} is out of the channel {channel} of {}", self.name());
+        Ok(changed)
+    }
+
+    /// Prune every platform of it to as many versions as its entry says.
+    pub fn prune(&self) -> Result<Vec<Changed>> {
+        self.published()?.prune(self.entry.prune, None)
+    }
+
+    /// Compare a platform's archives with its metadata, and change nothing:
+    /// see [`Repository::check`].
+    pub fn check(&self, platform: Platform) -> Result<Check> {
+        self.published()?.check(platform)
+    }
+
+    /// Make its metadata say what there is: see [`Repository::repair`].
+    pub fn repair(&self) -> Result<Vec<Changed>> {
+        self.published()?.repair(None)
+    }
+
+    /// Delete the archives of a platform that nothing lists and that were
+    /// last written before `before`: see [`Repository::gc`].
+    pub fn gc(&self, platform: Platform, before: std::time::SystemTime) -> Result<Vec<String>> {
+        self.published()?.gc(platform, before)
+    }
 }

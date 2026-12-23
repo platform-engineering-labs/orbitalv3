@@ -120,6 +120,38 @@ impl<S: Store + ?Sized> Store for &S {
     }
 }
 
+impl<S: Source + ?Sized> Source for Box<S> {
+    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
+        (**self).read(key, to)
+    }
+
+    fn get(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+        (**self).get(key, known, to)
+    }
+
+    fn size(&self, key: &str) -> Result<Option<u64>> {
+        (**self).size(key)
+    }
+}
+
+impl<S: Store + ?Sized> Store for Box<S> {
+    fn write(&self, key: &str, from: &Path) -> Result<()> {
+        (**self).write(key, from)
+    }
+
+    fn put(&self, key: &str, from: &Path, when: &When) -> Result<Option<Tag>> {
+        (**self).put(key, from, when)
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        (**self).delete(key)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<Object>> {
+        (**self).list(prefix)
+    }
+}
+
 /// A key is parts with `/` between them, none of them empty, `.` or `..`.
 fn check_key(key: &str) -> Result<()> {
     let sound = !key.is_empty()

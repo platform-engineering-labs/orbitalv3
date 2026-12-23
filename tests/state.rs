@@ -378,7 +378,11 @@ impl Step {
             }
             "remove-repo" => {
                 let (publisher, name) = self.path.as_deref().unwrap().split_once('/').unwrap();
-                state.remove_repository(&publisher.parse().unwrap(), &name.parse()?)?;
+                let repository = orbital::repository::RepositoryName::new(
+                    publisher.parse().unwrap(),
+                    name.parse()?,
+                );
+                state.remove_repository(&repository)?;
                 "ok".to_string()
             }
             "set-trust" => {

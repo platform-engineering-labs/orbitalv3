@@ -7,22 +7,18 @@ use super::{
     files::{Brought, bring},
     names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs},
     read::{PackageStatus, available, contents, info, status},
-    repos::{
-        Listed, init_repository, publish, repository_contents, repository_named, reset_repository,
-        set_channel, yank,
-    },
+    repos::TrustedRepository,
     treefile::Treefile,
 };
 use crate::{
     Error, Header, Id, Manifest, Platform, Request, Result,
-    repository::{Changed, Channel, Published},
+    repository::RepositoryName,
     solve::Installed,
     tree::{
         Access, Cleaned, Progress, Refreshed, Registry, Remote, State, Status, Transaction,
         TransactionId, Tree, TreeConfig, TrustEntry, become_owner, is_tree, tree_of, user_dir,
     },
 };
-use opki::Domain;
 use std::{
     ffi::OsString,
     os::unix::{fs::MetadataExt, process::CommandExt},
@@ -620,13 +616,9 @@ impl Orbital {
     }
 
     /// Take a repository out of the trust list.
-    pub fn remove_repository(
-        &mut self,
-        publisher: &Domain,
-        name: &crate::Name,
-    ) -> Result<TrustEntry> {
+    pub fn remove_repository(&mut self, repository: &RepositoryName) -> Result<TrustEntry> {
         self.tree.writable()?;
-        self.tree.state()?.remove_repository(publisher, name)
+        self.tree.state()?.remove_repository(repository)
     }
 
     /// Destroy the tree: see [`Tree::destroy`]. A tree that the registry
@@ -678,54 +670,17 @@ impl Orbital {
         validate(&*self.remote, path, (self.clock)())
     }
 
-    // --- a repository of the trust list, by its name ---
+    // --- a repository of the trust list ---
 
-    /// What a repository of the trust list has: see
-    /// [`repository_contents`].
-    pub fn repository_contents(&self, named: &str, all: bool) -> Result<Vec<Listed>> {
-        let entry = repository_named(&self.tree, named)?;
-        repository_contents(&self.tree, &*self.remote, &entry, all, (self.clock)())
-    }
-
-    /// Make a repository of the trust list, where it is published to.
-    pub fn init_repository(&self, named: &str) -> Result<()> {
-        init_repository(&*self.remote, &repository_named(&self.tree, named)?)
-    }
-
-    /// Empty a repository of the trust list: everything in it is deleted.
-    /// It is asked for apart from making one, which deletes nothing.
-    pub fn reset_repository(&self, named: &str) -> Result<()> {
-        reset_repository(&*self.remote, &repository_named(&self.tree, named)?)
-    }
-
-    /// Publish archives to a repository of the trust list: see
-    /// [`publish`](super::publish()).
-    pub fn publish(
-        &self,
-        named: &str,
-        archives: &[PathBuf],
-        channels: &[Channel],
-    ) -> Result<Vec<Published>> {
-        let entry = repository_named(&self.tree, named)?;
-        publish(&*self.remote, &entry, archives, channels)
-    }
-
-    /// Yank a package from a repository of the trust list.
-    pub fn yank(&self, named: &str, id: &Id) -> Result<Vec<Changed>> {
-        yank(&*self.remote, &repository_named(&self.tree, named)?, id)
-    }
-
-    /// Put a package of a repository of the trust list in a channel, or
-    /// with `add` false take it from one.
-    pub fn set_channel(
-        &self,
-        named: &str,
-        id: &Id,
-        channel: &Channel,
-        add: bool,
-    ) -> Result<Vec<Changed>> {
-        let entry = repository_named(&self.tree, named)?;
-        set_channel(&*self.remote, &entry, id, channel, add)
+    /// A repository of the trust list, to read what it has and to change
+    /// it: see [`TrustedRepository`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchRepository`] where the trust list has none of the
+    /// name.
+    pub fn repository(&self, name: &RepositoryName) -> Result<TrustedRepository<'_>> {
+        TrustedRepository::of(&self.tree, &*self.remote, name, (self.clock)())
     }
 }
 

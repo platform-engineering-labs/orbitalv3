@@ -6,7 +6,7 @@
 //! being done, and nothing depends on it.
 
 use super::{refresh::Refreshed, state::Operation};
-use crate::Id;
+use crate::{Id, repository::RepositoryName};
 use std::cell::RefCell;
 
 /// Something that happened. More kinds may be added.
@@ -15,8 +15,8 @@ use std::cell::RefCell;
 pub enum Event<'a> {
     /// A repository of the trust list is about to be refreshed.
     Refreshing {
-        /// The repository, as `publisher/reponame`.
-        repository: &'a str,
+        /// Which repository.
+        repository: &'a RepositoryName,
     },
     /// A repository was refreshed, or could not be.
     Refreshed(&'a Refreshed),

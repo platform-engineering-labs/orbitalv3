@@ -18,7 +18,7 @@ mod repo;
 mod s3;
 mod store;
 
-pub use address::{Address, Kind, Named, find};
+pub use address::{Address, Kind, Named, RepositoryName, find};
 #[cfg(feature = "https")]
 pub use https::{HttpAuth, HttpSource};
 pub use metadata::{APPLICATION_ID, Channel, Entry, METADATA_VERSION, Metadata, Pruned, SCHEMA};

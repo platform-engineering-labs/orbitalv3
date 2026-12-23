@@ -1692,27 +1692,33 @@ found, and what it cannot be installed beside is said.
     publisher's name, and kept, as for any publisher.
 - **A Treefile lists no files:** it says the same to everybody, and a path does not.
 
-### A repository of the trust list, by its name
+### A repository of the trust list
 
-What is done to a repository is done to one of the trust list, named as `publisher/reponame`.
-One that the list does not have is `no-such-repository`, and what is not a publisher and a
-repository's name, a name alone among them, is `invalid-repository`.
-
-- **What a repository has.**
-  - What the tree takes from it: the packages its copies of metadata list, for the platforms the
-    tree takes, in the channels of the entry. Nothing is fetched.
-  - Or everything: its metadata is fetched for every platform, as it is now, and every package
-    in any channel is listed. The tree's copies are left as they are.
+- **A repository is named `publisher/reponame`,** and that one name is what it is known by
+  wherever it is: in an address, in a shorthand, in the trust list, in what is said of it and in
+  what is logged. What is not a publisher and a repository's name with `/` between, a name alone
+  among them, is `invalid-repository`.
+- **A repository of the trust list is had once, by its name,** and what is done to it is done
+  to what was had: its entry is looked up once, by the name the list is kept by. One that the
+  list does not have is `no-such-repository`. The tree is read and never changed by this, so it
+  is done on a tree that was opened to read.
+- **It is read where its entry says it is, and changed where the entry says it is published
+  to,** which is the same place unless the entry says another.
+- **What it has** is listed one of two ways:
+  - `subscribed`: what the tree takes from it. The packages its copies of metadata list, for the
+    platforms the tree takes, in the channels of the entry. Nothing is fetched.
+  - `all`: everything. Its metadata is fetched for every platform, as it is now, and every
+    package in any channel is listed. The tree's copies are left as they are.
   - They are in the order of the platforms' names, and then as the metadata lists them, each
     with its platform and its channels.
-- **Changing it** is done where the entry says it is published to, or where it is: making it,
-  emptying it, which is asked for apart, publishing archives to it in channels, with it pruned to as many versions as the entry says,
-  yanking a package, and putting a package in a channel or taking it from one, each as under
-  Changing a repository.
+- **Changing it:** making it; emptying it, which is asked for apart; publishing archives to it
+  in channels, with it pruned to as many versions as the entry says; yanking a package; putting
+  a package in a channel, and taking one from a channel, which are two things and not one with
+  a switch; and keeping it in order, which is pruning, checking, repairing and collecting
+  garbage. Each is as under Changing a repository.
   - What reaches outside the tree gives the store to change, as it gives the one to read. A
     repository in a directory or a bucket can be changed. One that is only read over HTTPS
     cannot, and is `invalid-repository`: its entry says where it is published to.
-  - The tree is read and not changed, so this is done on a tree that was opened to read.
 
 ### Fetching a package without installing it
 
