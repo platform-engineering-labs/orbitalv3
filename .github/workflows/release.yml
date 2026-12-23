@@ -37,8 +37,9 @@ env:
   # where the packages are read from, and where they are published to
   REPOSITORY: https://hub.platform.engineering/ops/platform.engineering/pel
   REPOSITORY_PUBLISH: s3://hub.platform.engineering/ops/platform.engineering/pel
-  # where the program alone is put, for setup.sh to fetch: one to a platform,
-  # replaced by each release
+  # where the program alone is put, for setup.sh to fetch: one to a platform
+  # and a version, at <platform>/ops@<version>, so that what a signature in
+  # DNS points at never changes under it
   BINARIES: s3://hub.platform.engineering/get/binaries
   BINARIES_URL: https://hub.platform.engineering/get/binaries
   # who publishes, and the opki that publishes the program's signatures
@@ -98,8 +99,8 @@ jobs:
       matrix:
         include:
           # The oldest Ubuntu that still gets security updates, so that what
-          # is built runs where the C library is as old as its: to be moved
-          # on when that one no longer does.
+          # is built runs where the C library is as old as its. GitHub stops
+          # offering these machines on 2027-04-17: see docs/Plan.md.
           - platform: linux-x8664
             runner: ubuntu-22.04
           - platform: linux-arm64
@@ -179,7 +180,7 @@ jobs:
 
   # The program alone, and its signatures in DNS: what setup.sh finds and
   # fetches before there is an ops to open a package. Not for a pre-release:
-  # there is one program to a platform, and it is the newest release.
+  # only plain versions are published, so that a script can compare them.
   bootstrap:
     needs: publish
     if: ${{ !contains(inputs.version, '-') }}
@@ -205,12 +206,12 @@ jobs:
       - name: Put the programs where they are fetched from
         run: |
           for platform in linux-x8664 linux-arm64 darwin-arm64; do
-            aws s3 cp "out/ops-${VERSION#v}-$platform" "$BINARIES/$platform/ops" \
+            aws s3 cp "out/ops-${VERSION#v}-$platform" "$BINARIES/$platform/ops@${VERSION#v}" \
               --content-type application/octet-stream \
-              --cache-control "no-cache"
+              --cache-control "public, max-age=31536000, immutable"
           done
-      # Only the name's signature records are changed, and each record takes
-      # the place of the one that was there for the same place.
+      # Only the name's signature records are changed. A release adds its own
+      # beside the ones that are there: setup.sh takes the newest.
       - name: Publish their signatures
         env:
           OPS_PKG_KEY: ${{ secrets.OPS_PKG_KEY }}
@@ -222,7 +223,7 @@ jobs:
           for platform in linux-x8664 linux-arm64 darwin-arm64; do
             opki sig publish "out/ops-${VERSION#v}-$platform" \
               --name ops \
-              --uri "$BINARIES_URL/$platform/ops" \
+              --uri "$BINARIES_URL/$platform/ops@${VERSION#v}" \
               --tag "ver=${VERSION#v}" --tag "os=${platform%-*}" --tag "arch=${platform#*-}" \
               --key "$key" --domain "$PUBLISHER" --backend route53 --yes
           done

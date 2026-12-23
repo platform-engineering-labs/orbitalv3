@@ -1325,9 +1325,18 @@ for S3 uses what the machine has, or nothing.
 - **Still to do for a release that `setup.sh` can install:**
   - **The program alone and its signature records** (written 2026-12-23, not run). The
     workflow puts each platform's program at
-    `s3://hub.platform.engineering/get/binaries/<platform>/ops`, replacing the one before, and
+    `s3://hub.platform.engineering/get/binaries/<platform>/ops@<version>`, and
     publishes its signature at `ops._sig._opki.platform.engineering` with `opki sig publish`,
     which needs the signer's key and nothing else of the PKI, and changes that one record set.
+    - **The version is in where it is put** (decided 2026-12-23). With one place to a
+      platform, a release would change what a record points at before the record says so, or
+      after, and `setup.sh` would refuse the program for as long as the two disagreed. With
+      the version in it, a release adds a program and a record, and nothing that is pointed
+      at changes. `setup.sh` takes the record with the highest version for the machine.
+    - **TODO: the old ones are pruned.** Each release leaves a program in the bucket and a
+      record in DNS. A record set holds about 70, which is some 23 releases on three
+      platforms. The release is to withdraw what is older than the last few, with
+      `opki sig remove`, and delete their programs.
     Not for a pre-release. It needs an opki that has `sig publish`: v0.3.0, released
     2026-12-23, which the workflow builds from source.
   - **TODO: opki as a package** (asked for 2026-12-23). Once there is a repository that works,
@@ -1336,10 +1345,18 @@ for S3 uses what the machine has, or nothing.
     publish the program's signatures, before anything can be installed from the repository.
     So the first releases build opki from source, as now, and the workflow is changed to
     install it once it is published.
-  - **TODO: a program for Linux that does not need the C library it was built with.** It is
-    built on the oldest Ubuntu that still gets security updates, so it runs where the C
-    library is as new as its. The Go `ops` needed none. Building against musl would give one that needs none,
-    and is to be tried: the cryptography and SQLite are built from C.
+  - **TODO: where the program for Linux is built** (looked at 2026-12-23, and left as it is
+    for now). It is built on GitHub's Ubuntu 22.04 machines, so it runs where the C library
+    is 2.35 or newer. Ubuntu 22.04 gets security updates until about May 2027, but GitHub
+    stops offering those machines on 2027-04-17, and they have been deprecated since
+    2026-09-17. Before then it is moved. What was weighed:
+    - the next machines, Ubuntu 24.04, which need a C library of 2.39 or newer;
+    - building in a container of an older system that is still kept up, which needs an older
+      C library and does not depend on what machines GitHub has. This is the one that was
+      recommended;
+    - building against musl, for a program that needs no C library. It is more work, since
+      the cryptography, SQLite and zstd are built from C, it looks users up in the system's
+      files only, and a fault in its C library is ours to release a fix for.
   - **The first default repository is there** (2026-12-23). It was made with `ops repo init`
     and its `s3://` address, in a bucket whose name has dots, which works. A tree that was
     given its `https://` address refreshed from it, with the publisher's trust looked up in
