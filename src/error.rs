@@ -169,6 +169,19 @@ pub enum Error {
     /// Something is asked of a transaction that it cannot do as it stands.
     #[error("the transaction {0}: {1}")]
     InvalidTransaction(String, String),
+    /// A tree whose security is `offline` has no trust snapshot of a
+    /// publisher.
+    #[error(
+        "the tree has no trust snapshot of {0}, and its security is `offline`: one is \
+         fetched by a refresh with the security `default`"
+    )]
+    NoTrust(String),
+    /// A publisher's trust could not be looked up.
+    #[error(
+        "the trust of {0} could not be looked up: {1}. A tree whose security is `offline` \
+         uses the snapshot it has"
+    )]
+    TrustLookup(String, String),
     /// A transaction cannot be reversed as the tree stands.
     #[error("the transaction {0} cannot be reversed: {1}")]
     NotReversible(String, String),
@@ -288,6 +301,8 @@ impl Code for Error {
             Error::NoSuchTransaction(_) => "no-such-transaction",
             Error::InvalidTransaction(..) => "invalid-transaction",
             Error::NotReversible(..) => "not-reversible",
+            Error::NoTrust(_) => "no-trust",
+            Error::TrustLookup(..) => "trust-lookup",
             Error::InvalidKey(_) => "invalid-key",
             Error::KeyExists(_) => "key-exists",
             Error::NoSuchKey(_) => "no-such-key",

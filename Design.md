@@ -324,6 +324,8 @@ Every failure has a code, shared with the Go implementation.
 | `no-such-transaction` | a tree has no transaction of an id |
 | `invalid-transaction` | something is asked of a transaction that it cannot do as it stands |
 | `not-reversible` | a transaction cannot be reversed as the tree stands |
+| `no-trust` | a tree whose security is `offline` has no trust snapshot of a publisher |
+| `trust-lookup` | a publisher's trust could not be looked up |
 | `invalid-key` | a key and a certificate do not go together or the certificate is not a signer's, or a key store is not one, or others can read it |
 | `key-exists` | the key store has a key for a publisher already |
 | `no-such-key` | the key store has no key for a publisher |
@@ -1230,6 +1232,32 @@ package is its publisher's is looked at where it is fetched.
   and groups, and in any other, none.
 
 A tree's database is made with the tree, so that what only reads a new tree finds one.
+
+### Refreshing a tree
+
+A refresh brings the publishers' trust snapshots and the copies of the repositories' metadata
+up to date. It is of a tree that was opened to be changed, is not a transaction, and can be
+done while one is open. What is outside the tree is handed in: how a publisher's trust is
+looked up, and how the store of a repository is reached.
+
+- **Each repository of the trust list that is used is refreshed,** in the order they come. One
+  that is not used is left alone.
+- **The trust** is the publisher's snapshot.
+  - Where the tree's security is `default`, a snapshot that has run out, or that the tree does
+    not have, is looked up again and kept in place of the one there was. A lookup that fails
+    is `trust-lookup`, which names `offline`, and so is one that finds another publisher's.
+  - Where it is `offline`, nothing is looked up. The snapshot the tree has is used, however
+    old it is, and a publisher the tree has none of is `no-trust`.
+  - A publisher is looked up once in a refresh, for all of its repositories, unless the lookup
+    failed, when it is tried again for the next.
+- **The metadata** is refreshed for each platform the tree takes packages of, its own first,
+  into the tree's cache, as a repository is read.
+- **A repository that cannot be refreshed does not stop the others.** What is said for each,
+  in the order of the trust list, is how the metadata of each platform stands, changed,
+  unchanged or absent, with the packages that did not verify, or the error that stopped it.
+- **What only reads looks nothing up.** It can ask for the snapshot the tree has of a
+  publisher, and is told whether that has run out, so that it can say that a package may not
+  verify as it would after a refresh.
 
 ### Reversing a transaction
 

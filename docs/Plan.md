@@ -763,8 +763,11 @@ Work in opki and opki-go, not in orbital (change 4).
   transaction (decided 2026-12-22): one is reversed only while every package it changed is as
   it left it, and the reversal changes no other package, so the solver says whether the rest
   allow it and does not choose. That takes the place of "a request like another" below. Any
-  transaction can be reversed, and `reversible` is how many can be without fetching. **Still
-  to build:** refreshing across the trust list.
+  transaction can be reversed, and `reversible` is how many can be without fetching. Refreshing
+  a tree across its trust list (decided 2026-12-22): what is outside the tree is handed in,
+  the lookup of a publisher's trust and the store of a repository, so that this layer does
+  not use the network, and the resolver that reads DNS is added in layer 7. One repository
+  that fails does not stop the others. With that, layer 6 is built.
 - **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
   needed before this layer is planned.
 - **Finishes, and does not** (decided 2026-12-22):
