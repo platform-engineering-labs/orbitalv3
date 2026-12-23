@@ -31,7 +31,7 @@ AUTHORITY="${OPS_AUTHORITY:-platform.engineering}"
 RESOLVERS="${OPS_SETUP_RESOLVERS:-https://cloudflare-dns.com/dns-query https://dns.google/resolve}"
 # The package `ops` is, and the repository and channel it is installed from.
 PACKAGE="${OPS_PACKAGE:-$AUTHORITY/orbital}"
-REPOSITORY="${OPS_REPOSITORY:-}"
+REPOSITORY="${OPS_REPOSITORY:-https://hub.platform.engineering/ops/platform.engineering/pel}"
 CHANNEL="${OPS_CHANNEL:-stable}"
 NAME="main"
 TREE=""
@@ -52,8 +52,6 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-
-[ -n "$REPOSITORY" ] || die "where the repository ops is installed from has to be said: --repo ADDRESS"
 
 for tool in curl awk sed sort uname mktemp; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is needed, and is not here"

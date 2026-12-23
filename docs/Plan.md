@@ -1270,6 +1270,11 @@ for S3 uses what the machine has, or nothing.
   asked for, and say why it cannot be had: that nothing has the name, that no version meets
   what was asked, or what it is in the way of. The words are the library's, so orbital-go
   says the same.
+- **TODO: a new tree's repositories** (to look at again, 2026-12-23). `ops tree init` makes a
+  tree with no repository, and `setup.sh` adds the default one after. To decide: whether
+  `tree init` gives a new tree the default repository itself, or takes a flag that says which
+  repositories it is given, or says that it is given none. The library takes them already:
+  what a tree is made with can be given the repositories it begins with.
 - **`setup.sh`** (decided 2026-12-21) is one of the release artifacts of `ops`. It:
   1. Fetches the signature records at `ops._sig._opki.<authority>`, with `curl` over
      DNS-over-HTTPS to a resolver that validates DNSSEC, and accepts the answer only when the
@@ -1300,8 +1305,10 @@ for S3 uses what the machine has, or nothing.
     The program it fetched and checked makes the tree, gives it the publisher's repository,
     refreshes it and installs the package of that same version, each with `--tree`. Nothing
     is put in the tree by hand, so what is there is updated as any package is.
-    - **Where the repository is has to be said to it,** with `--repo` or `OPS_REPOSITORY`:
-      there is none yet to be the one it knows. It is given one when the first is published.
+    - **The repository it gives the tree** (said 2026-12-23) is the first default one, which
+      is temporary: read at `https://hub.platform.engineering/ops/platform.engineering/pel`,
+      and published to at `s3://hub.platform.engineering/ops/platform.engineering/pel`.
+      `--repo` or `OPS_REPOSITORY` says another. Its channel is `stable`.
     - **Where it makes the tree,** without being told, is `~/.pel`.
   - **`setup.sh` does not follow delegation:** it reads the records under the publisher's own
     name, which is said to it and is `platform.engineering` otherwise.
@@ -1417,6 +1424,17 @@ through it, and each says only what its file may read.
   of one package looks at every row. It is another index in the file, which is a change to
   what both implementations write, and is made with the next change to the metadata's
   format and not on its own.
+
+- **Moving from the first default repository to one behind the repository server** (asked for
+  2026-12-23). The repository a new tree is given, and that `setup.sh` installs `ops` from,
+  is a temporary one to begin with: a store, in a bucket or on a web server. Once the
+  repository server is rewritten and `ops://` is built, the default is to be a repository
+  behind it. To do then:
+  - what `setup.sh` and a new tree are given is the new address;
+  - trees that have the temporary one are moved to the new one, by `ops` and not by hand,
+    with the packages they have installed left as they are;
+  - the temporary one is kept, read-only, for as long as an `ops` that knows only it may
+    still be in use, and then taken down.
 
 ## Still to decide
 
