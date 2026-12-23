@@ -1,0 +1,110 @@
+//! The commands that are about the transactions of a tree.
+
+use super::{carry_out, changing, parse, reading};
+use crate::{
+    Failure, Result,
+    cli::{self, Cli},
+    out::Out,
+};
+use orbital::tree::{Change, TransactionId};
+use serde_json::json;
+
+/// The transaction that was named, or the one that did not finish.
+fn unfinished(orbital: &orbital::engine::Orbital, id: &Option<String>) -> Result<TransactionId> {
+    match id {
+        Some(id) => parse(id),
+        None => orbital
+            .unfinished()?
+            .ok_or_else(|| Failure::Usage("no transaction is unfinished".to_string())),
+    }
+}
+
+pub fn run(cli: &Cli, out: &Out, command: &cli::Transaction) -> Result<()> {
+    match command {
+        cli::Transaction::List => {
+            let listed = reading(cli, out)?.transactions()?;
+            out.say(
+                json!({"transactions": listed.iter().map(|(id, status)| json!({"id": id.to_string(), "status": status.as_str()})).collect::<Vec<_>>()}),
+                |out| {
+                    let rows = listed
+                        .iter()
+                        .map(|(id, status)| vec![id.to_string(), status.to_string()])
+                        .collect();
+                    match listed.is_empty() {
+                        true => "the tree has no transactions".to_string(),
+                        false => out.table(&["transaction", "status"], rows),
+                    }
+                },
+            );
+            Ok(())
+        }
+        cli::Transaction::Show { id } => {
+            let transaction = reading(cli, out)?.transaction(&parse(id)?)?;
+            out.say(
+                json!({
+                    "id": transaction.id.to_string(),
+                    "status": transaction.status.as_str(),
+                    "reverses": transaction.reverses.map(|id| id.to_string()),
+                    "operations": transaction.operations.iter().map(|operation| json!({
+                        "change": operation.change.as_str(),
+                        "package": operation.package.to_string(),
+                        "done": operation.done,
+                    })).collect::<Vec<_>>(),
+                }),
+                |out| {
+                    let mut lines = vec![format!(
+                        "{} {}",
+                        out.name(&transaction.id.to_string()),
+                        transaction.status
+                    )];
+                    if let Some(reversed) = &transaction.reverses {
+                        lines.push(format!("reverses {reversed}"));
+                    }
+                    let rows = transaction
+                        .operations
+                        .iter()
+                        .map(|operation| {
+                            vec![
+                                match operation.change {
+                                    Change::Install => out.good("install"),
+                                    Change::Remove => out.bad("remove"),
+                                },
+                                operation.package.to_string(),
+                                match operation.done {
+                                    true => "done".to_string(),
+                                    false => out.note("not done"),
+                                },
+                            ]
+                        })
+                        .collect();
+                    lines.push(out.table(&["", "package", ""], rows));
+                    lines.join("\n")
+                },
+            );
+            Ok(())
+        }
+        cli::Transaction::Retry { id } => {
+            let mut orbital = changing(cli, out)?;
+            let id = unfinished(&orbital, id)?;
+            orbital.retry(&id)?;
+            out.say(json!({"finished": id.to_string()}), |out| {
+                format!("{} transaction {id}", out.good("finished:"))
+            });
+            Ok(())
+        }
+        cli::Transaction::Abandon { id } => {
+            let mut orbital = changing(cli, out)?;
+            let id = unfinished(&orbital, id)?;
+            orbital.abandon(&id)?;
+            out.say(json!({"abandoned": id.to_string()}), |_| {
+                format!("abandoned the transaction {id}, as it stood")
+            });
+            Ok(())
+        }
+        cli::Transaction::Reverse { id } => {
+            let mut orbital = changing(cli, out)?;
+            let proposal = orbital.propose_reversal(&parse(id)?)?;
+            carry_out(cli, out, &mut orbital, &proposal)
+        }
+    }
+}

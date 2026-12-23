@@ -1,0 +1,184 @@
+//! What each command does.
+
+mod packages;
+mod transactions;
+mod trees;
+
+use crate::{
+    Failure, Result,
+    cli::{Cli, Command},
+    out::{Out, bytes},
+    progress::Shown,
+    prompt::{Ask, confirm},
+};
+use orbital::{
+    engine::{Applied, Open, Orbital, Proposal},
+    tree::Change,
+};
+use serde_json::{Value, json};
+
+/// Do what was asked.
+pub fn run(cli: &Cli, out: &Out) -> Result<()> {
+    match &cli.command {
+        Command::Install(_)
+        | Command::Remove(_)
+        | Command::Update(_)
+        | Command::Plan { .. }
+        | Command::Apply { .. }
+        | Command::Fetch(_)
+        | Command::Freeze(_)
+        | Command::Thaw(_)
+        | Command::List
+        | Command::Status { .. }
+        | Command::Info { .. }
+        | Command::Contents { .. }
+        | Command::Refresh
+        | Command::Cache { .. } => packages::run(cli, out),
+        Command::Tree { command } => trees::run(cli, out, command),
+        Command::Transaction { command } => transactions::run(cli, out, command),
+        Command::Repo { .. }
+        | Command::Publish(_)
+        | Command::Yank { .. }
+        | Command::Channel { .. }
+        | Command::Opkg { .. }
+        | Command::Keypair { .. } => {
+            Err(Failure::Usage("this command is not built yet".to_string()))
+        }
+    }
+}
+
+/// How the tree that was asked for is opened: the one `--tree` says, or the
+/// current one.
+fn tree(cli: &Cli, out: &Out) -> Open {
+    let open = match &cli.tree {
+        Some(path) => Orbital::at(path),
+        None => Orbital::current(),
+    };
+    let open = open.chooser(Ask {
+        interactive: out.is_interactive(),
+    });
+    match out.is_json() {
+        true => open,
+        false => open.progress(Shown::new(out.is_interactive())),
+    }
+}
+
+/// The tree, to read.
+fn reading(cli: &Cli, out: &Out) -> Result<Orbital> {
+    Ok(tree(cli, out).open()?)
+}
+
+/// The tree, to change: as whoever it is changed by.
+fn changing(cli: &Cli, out: &Out) -> Result<Orbital> {
+    Ok(tree(cli, out).writable().switch_user().open()?)
+}
+
+/// A proposal, as a program reads it.
+fn proposal_json(proposal: &Proposal) -> Value {
+    json!({
+        "operations": proposal.operations().iter().map(|operation| json!({
+            "change": operation.change.as_str(),
+            "package": operation.package.to_string(),
+            "requested": operation.requested,
+        })).collect::<Vec<_>>(),
+        "fetch": proposal.fetch().iter().map(|fetch| json!({
+            "package": fetch.id.to_string(),
+            "size": fetch.size,
+        })).collect::<Vec<_>>(),
+        "marks": proposal.marks().iter().map(|mark| json!({
+            "package": mark.name.to_string(),
+            "requested": mark.requested,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// A proposal, as a person reads it.
+fn proposal_text(out: &Out, proposal: &Proposal) -> String {
+    if proposal.is_noop() {
+        return "there is nothing to do".to_string();
+    }
+    let rows = proposal
+        .operations()
+        .iter()
+        .map(|operation| {
+            let change = match operation.change {
+                Change::Install => out.good("install"),
+                Change::Remove => out.bad("remove"),
+            };
+            let why = match (operation.change, operation.requested) {
+                (Change::Install, true) => "asked for",
+                (Change::Install, false) => "needed",
+                (Change::Remove, _) => "",
+            };
+            vec![
+                change,
+                operation.package.name().to_string(),
+                operation.package.version().to_string(),
+                why.to_string(),
+            ]
+        })
+        .collect();
+    let mut text = out.table(&["", "package", "version", ""], rows);
+    let size: u64 = proposal.fetch().iter().map(|fetch| fetch.size).sum();
+    if !proposal.fetch().is_empty() {
+        text.push_str(&format!(
+            "\n{} to fetch, {}",
+            proposal.fetch().len(),
+            bytes(size)
+        ));
+    }
+    for mark in proposal.marks() {
+        let how = match mark.requested {
+            true => "asked for",
+            false => "no longer asked for",
+        };
+        text.push_str(&format!("\n{} is recorded as {how}", mark.name));
+    }
+    text.trim_start_matches('\n').to_string()
+}
+
+/// Show a proposal and say nothing is done: `plan`.
+fn show(out: &Out, proposal: &Proposal) {
+    out.say(proposal_json(proposal), |out| proposal_text(out, proposal));
+}
+
+/// Show a proposal, ask, and apply it.
+fn carry_out(cli: &Cli, out: &Out, orbital: &mut Orbital, proposal: &Proposal) -> Result<()> {
+    if proposal.is_noop() {
+        out.say(
+            json!({"transaction": null, "operations": [], "marked": []}),
+            |_| "there is nothing to do".to_string(),
+        );
+        return Ok(());
+    }
+    if !out.is_json() {
+        println!("{}", proposal_text(out, proposal));
+    }
+    confirm(out, cli.yes, "Go on?")?;
+    let applied = orbital.apply(proposal)?;
+    done(out, proposal, &applied);
+    Ok(())
+}
+
+/// Say what was applied.
+fn done(out: &Out, proposal: &Proposal, applied: &Applied) {
+    let mut value = proposal_json(proposal);
+    value["transaction"] = match &applied.transaction {
+        Some(id) => json!(id.to_string()),
+        None => Value::Null,
+    };
+    value["marked"] = applied
+        .marked
+        .iter()
+        .map(|mark| json!({"package": mark.name.to_string(), "requested": mark.requested}))
+        .collect();
+    out.say(value, |out| match &applied.transaction {
+        Some(id) => format!("{} transaction {id}", out.good("done:")),
+        None => out.good("done"),
+    });
+}
+
+/// Parse what a command was given, or say what is wrong with it.
+fn parse<T: std::str::FromStr<Err = orbital::Error>>(text: &str) -> Result<T> {
+    Ok(text.parse::<T>()?)
+}

@@ -1,0 +1,392 @@
+//! What `ops` is asked: its commands and their arguments.
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::path::PathBuf;
+
+/// The command line of Orbital, a packaging system.
+#[derive(Debug, Parser)]
+#[command(name = "ops", version, propagate_version = true)]
+pub struct Cli {
+    /// The tree to work on, where it is not the current one.
+    #[arg(long, global = true, value_name = "PATH", env = "OPS_TREE")]
+    pub tree: Option<PathBuf>,
+    /// Say what is found and done as JSON, and ask nothing.
+    #[arg(long, global = true)]
+    pub json: bool,
+    /// Answer yes to whatever would be asked.
+    #[arg(short, long, global = true)]
+    pub yes: bool,
+    /// Say more of what is done: once for what is done, twice for how.
+    #[arg(short, long, global = true, action = clap::ArgAction::Count)]
+    pub verbose: u8,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Install packages: by name, as a file or from a URL.
+    Install(Packages),
+    /// Remove installed packages.
+    Remove(Remove),
+    /// Update installed packages, or all of them.
+    Update(Names),
+    /// Say what a change would do, and do nothing.
+    Plan {
+        #[command(subcommand)]
+        change: Plan,
+    },
+    /// Make the tree be what a Treefile says.
+    Apply {
+        /// The Treefile.
+        #[arg(default_value = "Treefile")]
+        file: PathBuf,
+    },
+    /// Fetch the archives of packages into a directory, installing nothing.
+    Fetch(Fetch),
+    /// Keep installed packages as they are.
+    Freeze(Names),
+    /// Let frozen packages change again.
+    Thaw(Names),
+    /// List what is installed.
+    List,
+    /// Say how a package stands, or every package there is.
+    Status {
+        /// The package. Every package, without one.
+        package: Option<String>,
+    },
+    /// Say what a package is.
+    Info { package: String },
+    /// List what an installed package has in the tree.
+    Contents { package: String },
+    /// Bring what the tree knows of its repositories up to date.
+    Refresh,
+    /// Trees: where packages are installed.
+    Tree {
+        #[command(subcommand)]
+        command: Tree,
+    },
+    /// Transactions: the changes that were made to the tree.
+    Transaction {
+        #[command(subcommand)]
+        command: Transaction,
+    },
+    /// The cache of what was fetched.
+    Cache {
+        #[command(subcommand)]
+        command: Cache,
+    },
+    /// Repositories: where packages come from.
+    Repo {
+        #[command(subcommand)]
+        command: Repo,
+    },
+    /// Publish archives to a repository.
+    Publish(Publish),
+    /// Yank a package from a repository: it is not published again.
+    Yank {
+        /// The package's id: publisher/name@version_buildtime.
+        id: String,
+        #[command(flatten)]
+        of: OfRepository,
+    },
+    /// The channels of a package in a repository.
+    Channel {
+        #[command(subcommand)]
+        command: Channel,
+    },
+    /// Archives: building, signing and reading a package's file.
+    Opkg {
+        #[command(subcommand)]
+        command: Opkg,
+    },
+    /// The keys packages are signed with.
+    Keypair {
+        #[command(subcommand)]
+        command: Keypair,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct Packages {
+    /// Packages: name, publisher/name, either with @version, a file or a URL.
+    #[arg(required = true)]
+    pub packages: Vec<String>,
+    /// Refresh first.
+    #[arg(long)]
+    pub refresh: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct Names {
+    /// Packages: name or publisher/name.
+    pub packages: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct Remove {
+    #[arg(required = true)]
+    pub packages: Vec<String>,
+    /// Remove what needs them too.
+    #[arg(long)]
+    pub dependents: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Plan {
+    /// What installing would do.
+    Install(Packages),
+    /// What removing would do.
+    Remove(Remove),
+    /// What updating would do.
+    Update(Names),
+    /// What applying a Treefile would do.
+    Apply {
+        #[arg(default_value = "Treefile")]
+        file: PathBuf,
+    },
+    /// What reversing a transaction would do.
+    Reverse { id: String },
+}
+
+#[derive(Debug, Args)]
+pub struct Fetch {
+    #[arg(required = true)]
+    pub packages: Vec<String>,
+    /// Where the archives are put.
+    #[arg(long, short, default_value = ".", value_name = "DIR")]
+    pub output: PathBuf,
+    /// The operating system to fetch for, where it is not the tree's.
+    #[arg(long)]
+    pub os: Option<String>,
+    /// The architecture to fetch for, where it is not the tree's.
+    #[arg(long)]
+    pub arch: Option<String>,
+    /// Refresh first.
+    #[arg(long)]
+    pub refresh: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Tree {
+    /// Make a tree, and register it.
+    Init {
+        /// The name it is registered under.
+        name: String,
+        /// Where it is made.
+        path: PathBuf,
+        /// The operating system its packages are for, where it is not the machine's.
+        #[arg(long)]
+        os: Option<String>,
+        /// The architecture its packages are for, where it is not the machine's.
+        #[arg(long)]
+        arch: Option<String>,
+        /// Destroy the tree that is there, and make one in its place.
+        #[arg(long, short)]
+        force: bool,
+    },
+    /// Register a tree that is there.
+    Add { name: String, path: PathBuf },
+    /// List the trees that are registered.
+    List,
+    /// Make a tree the current one.
+    Switch { name: String },
+    /// Forget a tree: nothing of it is deleted.
+    Forget { name: String },
+    /// Destroy a tree: what packages put in it, and what Orbital keeps of it.
+    Destroy {
+        /// The tree. The current one, without a name.
+        name: Option<String>,
+        /// Delete the whole directory, whatever else is in it.
+        #[arg(long)]
+        nuke: bool,
+    },
+    /// Say how the tree is configured, or change it.
+    Config {
+        /// How what is installed is verified.
+        #[arg(long, value_enum)]
+        security: Option<SecurityArg>,
+        /// How many transactions can be reversed.
+        #[arg(long)]
+        reversible: Option<u16>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum SecurityArg {
+    Default,
+    Offline,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Transaction {
+    /// List the transactions, the newest last.
+    List,
+    /// Say what a transaction did.
+    Show { id: String },
+    /// Take up a transaction that did not finish.
+    Retry {
+        /// The transaction. The one that did not finish, without an id.
+        id: Option<String>,
+    },
+    /// Close a transaction that did not finish, as it stands.
+    Abandon { id: Option<String> },
+    /// Undo what a transaction did.
+    Reverse { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Cache {
+    /// Delete what the tree has no more use for.
+    Clean,
+    /// Delete everything in the cache.
+    Clear,
+}
+
+/// Which repository of the tree's.
+#[derive(Debug, Args)]
+pub struct OfRepository {
+    /// The repository: publisher/name. The tree's only one, where it has one.
+    #[arg(long, value_name = "PUBLISHER/NAME")]
+    pub repo: Option<String>,
+    /// The platforms it is done to: every platform that has the package, without.
+    #[arg(long, value_name = "OS-ARCH")]
+    pub platform: Vec<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Repo {
+    /// Add a repository to the tree, by where it is.
+    Add {
+        /// Its address: a file, https or s3 URI that ends in publisher/name.
+        address: String,
+        /// The channels the tree takes from it.
+        #[arg(long, short, required = true)]
+        channel: Vec<String>,
+        /// Where it is published to, where that is not where it is read.
+        #[arg(long)]
+        publish: Option<String>,
+        /// Its place among the tree's repositories: a lower one comes first.
+        #[arg(long, default_value_t = 0)]
+        priority: u32,
+        /// How many versions of a package it is pruned to. 0 prunes nothing.
+        #[arg(long, default_value_t = 0)]
+        prune: u32,
+    },
+    /// Take a repository out of the tree.
+    Remove { name: String },
+    /// List the tree's repositories.
+    List,
+    /// List what a repository has.
+    Contents {
+        name: Option<String>,
+        /// Every platform and channel, read from the repository now.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Make a repository, where there is none.
+    Init { name: Option<String> },
+    /// Empty a repository: everything in it is deleted.
+    Reset { name: Option<String> },
+    /// Prune a repository to as many versions as its entry says.
+    Prune(OfRepository),
+    /// Compare a repository's archives with what it lists.
+    Check(OfRepository),
+    /// Make a repository list what it has.
+    Repair(OfRepository),
+    /// Delete the archives a repository does not list.
+    Gc(OfRepository),
+}
+
+#[derive(Debug, Args)]
+pub struct Publish {
+    /// The archives.
+    #[arg(required = true)]
+    pub archives: Vec<PathBuf>,
+    /// The channels they are published to.
+    #[arg(long, short, required = true)]
+    pub channel: Vec<String>,
+    #[arg(long, value_name = "PUBLISHER/NAME")]
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Channel {
+    /// Put a package in a channel.
+    Add {
+        id: String,
+        channel: String,
+        #[command(flatten)]
+        of: OfRepository,
+    },
+    /// Take a package out of a channel. From its last, it is removed.
+    Remove {
+        id: String,
+        channel: String,
+        #[command(flatten)]
+        of: OfRepository,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Opkg {
+    /// Build an archive from an Opkgfile.
+    Build {
+        /// The Opkgfile.
+        #[arg(default_value = "Opkgfile")]
+        file: PathBuf,
+        /// Where what goes into the package is.
+        #[arg(long, value_name = "DIR")]
+        target_path: Option<PathBuf>,
+        /// Where the archive is put.
+        #[arg(long, default_value = ".", value_name = "DIR")]
+        output_path: PathBuf,
+        /// The operating system it is for, where it is not the machine's.
+        #[arg(long)]
+        os: Option<String>,
+        /// The architecture it is for, where it is not the machine's.
+        #[arg(long)]
+        arch: Option<String>,
+        /// Take only what the Opkgfile declares.
+        #[arg(long)]
+        restrict: bool,
+        /// Sign it with the publisher's key, which the key store has.
+        #[arg(long)]
+        sign: bool,
+    },
+    /// Sign an archive with the publisher's key.
+    Sign { archive: PathBuf },
+    /// Say what an archive is.
+    Info { archive: PathBuf },
+    /// List what an archive has.
+    Contents { archive: PathBuf },
+    /// Extract an archive's files into a directory.
+    Extract {
+        archive: PathBuf,
+        #[arg(long, short, default_value = ".", value_name = "DIR")]
+        output: PathBuf,
+    },
+    /// Check that an archive is whole, and that its publisher made it.
+    Validate { archive: PathBuf },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Keypair {
+    /// Keep a signing key and its certificate.
+    Import {
+        /// The certificate: a file, or with --env the name of a variable.
+        certificate: String,
+        /// The key: a file, or with --env the name of a variable.
+        key: String,
+        /// Read them from the environment.
+        #[arg(long)]
+        env: bool,
+        /// Take the place of a key the publisher has.
+        #[arg(long)]
+        replace: bool,
+    },
+    /// List the keys that are kept.
+    List,
+    /// Delete a publisher's key.
+    Remove { publisher: String },
+}

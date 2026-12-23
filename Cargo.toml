@@ -39,6 +39,11 @@ solve = ["dep:osat"]
 # Opkgfiles, which are written in Pkl and evaluated in process.
 pkl = ["archive", "dep:pklr", "dep:serde_json"]
 
+# The command line is a crate of its own, so that a program that embeds the
+# library does not carry what a terminal needs.
+[workspace]
+members = ["ops"]
+
 [dependencies]
 # Signing and verification, and the types they are written in: the publisher
 # is an opki domain, a file's digest an opki digest, a signature an opki

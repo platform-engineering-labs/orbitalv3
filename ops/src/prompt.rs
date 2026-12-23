@@ -1,0 +1,52 @@
+//! What a person is asked: to go on, and which package a short name means.
+
+use crate::{Failure, Result, out::Out};
+use orbital::{PackageName, Reference, engine::Chooser};
+
+/// Ask whether to go on, unless `--yes` said so already. Where nobody can be
+/// asked, that is an error which names the flag.
+pub fn confirm(out: &Out, yes: bool, question: &str) -> Result<()> {
+    if yes {
+        return Ok(());
+    }
+    if !out.is_interactive() {
+        return Err(Failure::Usage(format!(
+            "{question} There is nobody to ask: say --yes to go on"
+        )));
+    }
+    let answer = dialoguer::Confirm::new()
+        .with_prompt(question)
+        .default(false)
+        .interact()
+        .map_err(|error| Failure::Usage(error.to_string()))?;
+    match answer {
+        true => Ok(()),
+        false => Err(Failure::Declined),
+    }
+}
+
+/// Who chooses when a name without a publisher is more than one package: the
+/// person at the terminal, or nobody.
+pub struct Ask {
+    pub interactive: bool,
+}
+
+impl Chooser for Ask {
+    fn choose(
+        &mut self,
+        name: &Reference,
+        candidates: &[PackageName],
+    ) -> orbital::Result<Option<PackageName>> {
+        if !self.interactive {
+            return Ok(None);
+        }
+        let shown: Vec<String> = candidates.iter().map(ToString::to_string).collect();
+        let chosen = dialoguer::Select::new()
+            .with_prompt(format!("{name} is more than one package"))
+            .items(&shown)
+            .default(0)
+            .interact_opt()
+            .map_err(|error| orbital::Error::Io(std::io::Error::other(error.to_string())))?;
+        Ok(chosen.map(|index| candidates[index].clone()))
+    }
+}

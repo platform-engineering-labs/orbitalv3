@@ -1264,6 +1264,12 @@ for S3 uses what the machine has, or nothing.
   and `transaction abandon`, `tree init`, `tree add`, `tree switch` and `tree forget`. They
   are in `src/error.rs` and `src/tree/registry.rs`, and in orbital-go, and are kept in step
   with the commands as those are named.
+- **TODO: what is said where there is no solution** (2026-12-23). The solver says which job
+  could not be done by its place, "there is no solution: job 0", which is no use to a person:
+  `ops plan install` of a package that no repository has says it. It is to name what was
+  asked for, and say why it cannot be had: that nothing has the name, that no version meets
+  what was asked, or what it is in the way of. The words are the library's, so orbital-go
+  says the same.
 - **`setup.sh`** (decided 2026-12-21) is one of the release artifacts of `ops`. It:
   1. Fetches the signature records at `ops._sig._opki.<authority>`, with `curl` over
      DNS-over-HTTPS to a resolver that validates DNSSEC, and accepts the answer only when the
