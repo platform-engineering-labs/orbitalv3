@@ -233,6 +233,37 @@ impl Tree {
         })
     }
 
+    /// Write the tree's configuration again, as `config`. The platform is
+    /// what a tree is for, and is not changed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ReadOnly`] on a tree that was opened to read, and
+    /// [`Error::InvalidPlatform`] where `config` is for another platform.
+    #[cfg(unix)]
+    pub fn set_config(&mut self, config: &TreeConfig) -> Result<()> {
+        self.writable()?;
+        if config.platform != self.config.platform {
+            return Err(Error::InvalidPlatform(
+                config.platform.to_string(),
+                "the tree is for another platform, which is not changed",
+            ));
+        }
+        if *config == self.config {
+            return Ok(());
+        }
+        let data = self.data_dir();
+        let staged = tempfile::NamedTempFile::new_in(&data).map_err(io_at(&data))?;
+        fs::write(staged.path(), config.to_pkl()).map_err(io_at(&data))?;
+        readable(staged.path(), 0o644)?;
+        let file = data.join(TREE_FILE);
+        staged
+            .persist(&file)
+            .map_err(|error| io_at(&file)(error.error))?;
+        self.config = *config;
+        Ok(())
+    }
+
     /// The directory the tree is in.
     pub fn root(&self) -> &Path {
         &self.root

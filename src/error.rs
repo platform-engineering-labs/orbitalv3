@@ -63,6 +63,9 @@ pub enum Error {
     /// An Opkgfile evaluated, and what it says breaks a rule.
     #[error("invalid Opkgfile: {0}")]
     InvalidOpkgfile(String),
+    /// A Treefile evaluated, and what it says breaks a rule.
+    #[error("invalid Treefile: {0}")]
+    InvalidTreefile(String),
     /// An Opkgfile could not be evaluated.
     #[error("the Opkgfile cannot be evaluated: {0}")]
     Pkl(String),
@@ -321,6 +324,7 @@ impl Code for Error {
             Error::NoSuchTree(_) => "no-such-tree",
             Error::TreeExists(_) => "tree-exists",
             Error::InvalidTree(_) => "invalid-tree",
+            Error::InvalidTreefile(_) => "invalid-treefile",
             Error::Database(_) => "database",
             Error::Opki(err) => err.code(),
         }

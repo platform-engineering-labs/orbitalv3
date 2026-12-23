@@ -326,6 +326,7 @@ Every failure has a code, shared with the Go implementation.
 | `not-reversible` | a transaction cannot be reversed as the tree stands |
 | `ambiguous` | a name without a publisher is the name of more than one package, and nothing chose |
 | `invalid-request` | what was asked for cannot be asked of what it was asked of |
+| `invalid-treefile` | a Treefile evaluated, and is not the shape of one |
 | `no-trust` | a tree whose security is `offline` has no trust snapshot of a publisher |
 | `trust-lookup` | a publisher's trust could not be looked up |
 | `invalid-key` | a key and a certificate do not go together or the certificate is not a signer's, or a key store is not one, or others can read it |
@@ -595,6 +596,8 @@ vectors in `solve.json` hold them to it.
 
 - **A policy:** `updated` or `installed`. It says which candidate of a name is the best one.
 - **A limit** on the search, in decisions.
+- **Whether only what is asked for is to be there,** which it is not unless it is said. With it,
+  the tree is to have what the jobs ask for and what that needs, and nothing more.
 
 ### Candidates, and what meets a requirement
 
@@ -639,6 +642,11 @@ clauses are these, in this order. Each has a reason, which is what an explanatio
 | 4 | For each candidate in order, and each of its requirements in the order of its header. `depends`: not the candidate, or one of the candidates that meet the requirement. `conflicts`: for each other candidate that meets it, not both. | `depends` with the id and the requirement; `conflicts` with the two ids |
 | 5 | For each name by name, and each two of its candidates, the older first: not both. | `one-version` and the two ids |
 
+- **Where only what is asked for is to be there, clause 3 is left out.** What is installed does
+  not stay because it is installed: it stays where something needs it, at the version the policy
+  says, and otherwise it is removed, since every candidate is preferred absent. What is
+  installed does not stand in the way of what is asked for either. A frozen package stays, with
+  what it needs, by clause 2.
 - **A package stays unless it is removed.** Clause 3 keeps an installed name in the tree, at
   some version. So installing a package that conflicts with an installed one has no solution,
   and neither does removing one that another needs: the explanation says which. Removing the
@@ -1086,6 +1094,8 @@ it.
   Otherwise it is `invalid-tree`. A file that cannot be evaluated is `pkl`.
 - **A configuration is written** as a file that amends the schema and says `os` and `arch`, and
   then `security` and `reversible` where they are not what the schema has.
+- **A configuration is written again** on a tree that was opened to be changed, whole and in the
+  place of the one that was there. Its platform is the tree's: another is `invalid-platform`.
 
 ### A tree's own directory, and opening a tree
 
@@ -1517,6 +1527,21 @@ there is one way to work out a change, and installing, removing and updating all
   `no-such-package`.
 - **A proposal with nothing in it** is not an error. Applying it does nothing and records
   nothing.
+- **A proposal of exactly what a tree is to have** is made from requirements, which is what a
+  Treefile's packages are: a package that meets each, what those need, and nothing else.
+  - It is solved with only what is asked for to be there: an `install` job for each requirement,
+    in order, under the policy `installed`. So what is missing is installed, what is installed
+    and needed stays at its version, and what is installed that nothing asked for needs is
+    removed.
+  - A frozen package stays, and has to be wanted: one that neither meets a requirement nor meets
+    what a wanted package needs is `frozen`. It is thawed first, or listed. A package is wanted
+    when it meets one of the requirements, or meets a `depends` requirement of a wanted package.
+  - Its jobs are those `install` jobs, and then a `remove` job for each name that goes and does
+    not come back in another version, by name, so that the transaction says what was done.
+  - A package is recorded as asked for when it meets one of the requirements, and as not when it
+    does not, whatever it was before. The proposal says the names that are asked for. Once it
+    is applied, that is so of what was installed already too; where there is nothing to install
+    or remove, recording that is all that applying it does, and no transaction is made.
 - **Reversing a transaction is proposed** as under Reversing a transaction. Whether the packages
   that stay allow it is looked at when it is proposed, with the headers of what it puts back,
   from the cache or from a repository's metadata.
@@ -1598,6 +1623,92 @@ address says.
   for one.
 - **The time** a snapshot was fetched is the machine's.
 
+### Treefiles
+
+A Treefile says what a tree is to be: its platform, how it verifies, its repositories and its
+packages. Applying one to a path where there is no tree makes the tree, and applying one to a
+tree makes the tree be what it says. The file is all of it: what the tree has that the file does
+not say is taken out.
+
+- **It is written in Pkl** and amends `orbital:/treefile.pkl`, which each implementation carries.
+  Its name is `Treefile`.
+
+  ```pkl
+  amends "orbital:/treefile.pkl"
+
+  repositories {
+    new {
+      address = "https://packages.example/platform.engineering/pel"
+      channels { "stable" }
+    }
+  }
+
+  packages {
+    "platform.engineering/formae"
+    "platform.engineering/pkl@0.31.0"
+  }
+  ```
+
+- **What it says:**
+
+  | Setting | Is | Left out |
+  |---|---|---|
+  | `os` | `darwin` or `linux` | the machine's when a tree is made, and the tree's own after |
+  | `arch` | `arm64` or `x8664` | as `os` |
+  | `security` | `default` or `offline` | `default` |
+  | `reversible` | 0 to 65535 | 5 |
+  | `repositories` | the repositories, each as below | none |
+  | `packages` | the packages, each `publisher/name` or `publisher/name@version` | none |
+
+  **A repository says:**
+
+  | Setting | Is | Left out |
+  |---|---|---|
+  | `address` | where it is, as a URI | it must be said |
+  | `channels` | the channels the tree takes from it | it must be said, with at least one |
+  | `publish` | where to publish to | nowhere else |
+  | `priority` | which comes first: a lower number does | 0 |
+  | `prune` | how many versions a publish keeps | 0, which keeps them all |
+  | `enabled` | whether the tree uses it | `true` |
+  | `fetchCredential`, `publishCredential` | the names of credentials | what the machine has |
+
+- **It reads nothing,** as a tree's configuration reads nothing, so that it says the same to
+  whoever evaluates it, as whichever user.
+- **What it evaluates to is checked again.** A file that does not amend the schema is still a
+  Treefile if it says nothing that is not known: what it leaves out is as the schema has it, but
+  for a repository's address and channels. Otherwise it is `invalid-treefile`, and a value that
+  breaks a rule of its own is that rule's error: `invalid-platform`, `invalid-repository`,
+  `invalid-channel`, `invalid-name`, `invalid-version`. A file that cannot be evaluated is `pkl`.
+  - `os` and `arch` are a machine's: `all` is `invalid-treefile`. Where both are said they are a
+    platform, and `darwin` with `x8664` is `invalid-platform`.
+  - A repository is as an entry of the trust list is, by the same rules. One that is listed
+    twice, by its publisher and name, is `invalid-treefile`.
+  - **A repository is given by where it is.** One given by its shorthand is `invalid-repository`:
+    a shorthand is not looked up from a Treefile yet.
+  - **A package is named with its publisher,** since a file cannot be asked whose a name is: one
+    without is `invalid-treefile`. With a version it is that release, or that build. A name
+    that is listed twice is `invalid-treefile`.
+- **Applying it is in two parts,** as every change to a tree's packages is proposed before it is
+  done.
+  - **The tree and its trust list** are made to be what the file says when the tree is opened
+    with the file.
+    - Where there is no tree, one is made. Its platform is what the file says, and what it does
+      not say is the machine's.
+    - Where there is one, it is opened to be changed, with the user switched where that was
+      asked for. A file that says another operating system or architecture than the tree's is
+      `invalid-platform`: a tree's platform is not changed. The tree's `security` and
+      `reversible` are made to be the file's, and its `tree.pkl` is written again where they
+      differ.
+    - The trust list is made to be the file's repositories, as it is made to be the
+      repositories of a program that says its own.
+    - A tree with a transaction open is `unfinished-transaction`, and nothing of it is changed.
+  - **The packages** are proposed as exactly what the tree is to have, under Proposing a change,
+    and the proposal is applied. Doing both at once refreshes the tree first. A repository that
+    cannot be refreshed does not stop it: what the tree has of it is used.
+- **Applying it again changes nothing,** and makes no transaction.
+- **What a Treefile did to the packages is a transaction** like any other, and is reversed as
+  one. What it did to the trust list and the configuration is not recorded.
+
 ### Orbital on a tree
 
 What a program that embeds the library opens, and what `ops` opens, is Orbital on one tree. It
@@ -1635,9 +1746,9 @@ has what is said above as calls of one thing, and it is where a tree is found, m
   - **Root on a tree that a user owns** becomes that user, and then opens the tree.
   - Where it was not asked for, these are `privileged` and `not-owner`, as opening a tree gives
     them.
-- **What it does:** proposes installing, removing, updating and reversing, and applies a
-  proposal; installs, removes and updates, which are those two together; lists the transactions,
-  shows one, says which is open, takes one up again and closes one; reads what is installed,
+- **What it does:** is opened with a Treefile, and proposes and applies its packages, as under
+  Treefiles; proposes installing, removing, updating and reversing, and applies a proposal;
+  installs, removes and updates, which are those two together; lists the transactions, shows one, says which is open, takes one up again and closes one; reads what is installed,
   how every name stands, how one stands, a package's header and what it has in the tree;
   refreshes; freezes and thaws; cleans and clears the cache; and lists, adds to, changes and
   takes from the trust list.

@@ -2,12 +2,13 @@
 //! what `ops` opens.
 
 use super::{
-    change::{Proposal, apply, propose, propose_reversal, retry},
+    change::{Proposal, apply, propose, propose_exactly, propose_reversal, retry},
     names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs},
     read::{PackageStatus, available, contents, info, status},
+    treefile::Treefile,
 };
 use crate::{
-    Error, Header, Manifest, Request, Result,
+    Error, Header, Manifest, Platform, Request, Result,
     solve::Installed,
     tree::{
         Access, Cleaned, Refreshed, Registry, Remote, State, Status, Transaction, TransactionId,
@@ -205,6 +206,64 @@ impl Open {
         Ok(self.orbital(tree))
     }
 
+    /// Make the tree be what a Treefile says of it, and open it to be
+    /// changed. This is the tree itself and its trust list: its packages
+    /// are [`Orbital::propose_treefile`].
+    ///
+    /// - **Where there is no tree,** one is made, with the file's
+    ///   configuration: what it does not say of the platform is the
+    ///   machine's.
+    /// - **Where there is one,** it is opened to be changed, with the user
+    ///   switched where that was asked for. The platform the file says is
+    ///   the tree's, or that is an error: what it does not say is the
+    ///   tree's own. Its security and how many transactions can be reversed
+    ///   are made to be the file's.
+    /// - **The trust list is made to be the file's repositories,** whatever
+    ///   repositories were given otherwise.
+    ///
+    /// # Errors
+    ///
+    /// What [`Open::init`] and [`Open::open`] give;
+    /// [`Error::InvalidPlatform`] where the tree is for another platform
+    /// than the file says, or the machine's is not one a tree may be for;
+    /// and [`Error::UnfinishedTransaction`] where the tree has a
+    /// transaction open, with nothing changed.
+    pub fn with_treefile(mut self, file: &Treefile) -> Result<Orbital> {
+        self.access = Access::Writable;
+        if !is_tree(&self.root()?) {
+            let machine = Platform::current().ok_or_else(|| {
+                Error::InvalidPlatform(
+                    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+                    "this machine's is not one a tree may be for: the Treefile has to say",
+                )
+            });
+            let config = match (file.os, file.arch) {
+                (Some(os), Some(arch)) => file.config(Platform::new(os, arch)?)?,
+                _ => file.config(machine?)?,
+            };
+            self.repositories = Some(file.repositories.clone());
+            return self.init(&config);
+        }
+        self.repositories = None;
+        let mut orbital = self.open()?;
+        let held = *orbital.tree.config();
+        let differs = file.os.is_some_and(|os| os != held.platform.os)
+            || file.arch.is_some_and(|arch| arch != held.platform.arch);
+        if differs {
+            return Err(Error::InvalidPlatform(
+                held.platform.to_string(),
+                "the tree is for this, and the Treefile for another",
+            ));
+        }
+        let mut state = orbital.tree.state()?;
+        if let Some(open) = state.unfinished()? {
+            return Err(Error::UnfinishedTransaction(open.to_string()));
+        }
+        orbital.tree.set_config(&file.config(held.platform)?)?;
+        reconcile(&mut state, &file.repositories)?;
+        Ok(orbital)
+    }
+
     /// Run the program again under `sudo`, in the place of this one. What
     /// is returned is why that could not be done.
     fn run_again(&self, root: &Path) -> Error {
@@ -328,6 +387,25 @@ impl Orbital {
     pub fn propose_update(&mut self, requests: &[Request]) -> Result<Proposal> {
         let jobs = update_jobs(&self.tree, requests, chooser_of(&mut self.chooser))?;
         propose(&self.tree, &jobs)
+    }
+
+    /// Propose that the tree have exactly the packages a Treefile lists
+    /// and what they need: see [`propose_exactly`]. Nothing is refreshed.
+    pub fn propose_treefile(&self, file: &Treefile) -> Result<Proposal> {
+        propose_exactly(&self.tree, &file.requirements())
+    }
+
+    /// Make the tree's packages be what a Treefile lists: refreshed,
+    /// proposed, and applied. The tree is one that was opened with the
+    /// file: see [`Open::with_treefile`].
+    ///
+    /// A repository that cannot be refreshed does not stop it: what the
+    /// tree has of it is used, and a package that cannot be had is the
+    /// error.
+    pub fn apply_treefile(&mut self, file: &Treefile) -> Result<Option<TransactionId>> {
+        self.refresh()?;
+        let proposal = self.propose_treefile(file)?;
+        self.apply(&proposal)
     }
 
     /// Propose reversing a transaction.

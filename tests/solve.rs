@@ -139,6 +139,9 @@ struct Case {
     /// The most decisions the search may make, if it has a limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     limit: Option<u64>,
+    /// That the tree have only what the jobs ask for and what that needs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    exact: bool,
     expect: Outcome,
 }
 
@@ -185,6 +188,7 @@ impl Case {
                     other => panic!("unknown policy {other}"),
                 },
                 max_decisions: self.limit,
+                exact: self.exact,
             };
             solve::solve(&pool, &installed, &jobs, &options)
         };
@@ -397,6 +401,7 @@ fn cases() -> Vec<Case> {
             jobs,
             policy: policy.to_string(),
             limit: None,
+            exact: false,
             expect,
         });
     };
@@ -1098,6 +1103,7 @@ fn cases() -> Vec<Case> {
             jobs,
             policy: policy.to_string(),
             limit: None,
+            exact: false,
             expect,
         });
     };
@@ -1256,6 +1262,7 @@ fn cases() -> Vec<Case> {
         jobs: vec![install("app")],
         policy: "updated".to_string(),
         limit: Some(0),
+        exact: false,
         expect: Outcome::err("too-hard"),
     });
     out.push(Case {
@@ -1269,8 +1276,147 @@ fn cases() -> Vec<Case> {
         jobs: vec![install("app")],
         policy: "updated".to_string(),
         limit: Some(1),
+        exact: false,
         expect: Outcome::ok(&["app@2.0.0"], &[]),
     });
+
+    // --- only what is asked for is to be there ---
+
+    let mut exact = |name: &str,
+                     policy: &str,
+                     pool: Vec<String>,
+                     installed: Vec<Held>,
+                     jobs: Vec<Asked>,
+                     expect: Outcome| {
+        out.push(Case {
+            name: name.to_string(),
+            host: "linux-arm64".to_string(),
+            pool: pool.into_iter().map(first).collect(),
+            installed,
+            jobs,
+            policy: policy.to_string(),
+            limit: None,
+            exact: true,
+            expect,
+        });
+    };
+    // what nothing asked for needs is removed, whether it was asked for
+    // once or not
+    exact(
+        "exactly-what-is-asked-for-and-what-it-needs",
+        "installed",
+        vec![
+            package("app@1.0.0", &["depends lib"]),
+            package("lib@1.0.0", &[]),
+            package("other@1.0.0", &[]),
+            package("left@1.0.0", &[]),
+        ],
+        vec![
+            asked_for(package("app@1.0.0", &["depends lib"])),
+            held(package("lib@1.0.0", &[])),
+            asked_for(package("other@1.0.0", &[])),
+            held(package("left@1.0.0", &[])),
+        ],
+        vec![install("app")],
+        Outcome::ok(&[], &["left@1.0.0", "other@1.0.0"]),
+    );
+    // what is installed and needed stays at its version
+    exact(
+        "exactly-and-what-is-needed-is-not-updated",
+        "installed",
+        vec![
+            package("app@1.0.0", &["depends lib"]),
+            package("lib@1.0.0", &[]),
+            package("lib@2.0.0", &[]),
+        ],
+        vec![held(package("lib@1.0.0", &[]))],
+        vec![install("app")],
+        Outcome::ok(&["app@1.0.0"], &[]),
+    );
+    exact(
+        "exactly-and-what-is-asked-for-is-not-updated",
+        "installed",
+        vec![package("app@1.0.0", &[]), package("app@2.0.0", &[])],
+        vec![asked_for(package("app@1.0.0", &[]))],
+        vec![install("app")],
+        Outcome::ok(&[], &[]),
+    );
+    exact(
+        "exactly-another-version",
+        "installed",
+        vec![package("app@1.0.0", &[]), package("app@2.0.0", &[])],
+        vec![asked_for(package("app@1.0.0", &[]))],
+        vec![install("app@2.0.0")],
+        Outcome::ok(&["app@2.0.0"], &["app@1.0.0"]),
+    );
+    // the policy is still the policy
+    exact(
+        "exactly-under-updated",
+        "updated",
+        vec![package("app@1.0.0", &[]), package("app@2.0.0", &[])],
+        vec![asked_for(package("app@1.0.0", &[]))],
+        vec![install("app")],
+        Outcome::ok(&["app@2.0.0"], &["app@1.0.0"]),
+    );
+    // what is installed does not stand in the way of what is asked for:
+    // without this, the same is unsolvable
+    exact(
+        "exactly-what-conflicts-with-what-goes",
+        "installed",
+        vec![
+            package("app@1.0.0", &["conflicts other"]),
+            package("other@1.0.0", &[]),
+        ],
+        vec![asked_for(package("other@1.0.0", &[]))],
+        vec![install("app")],
+        Outcome::ok(&["app@1.0.0"], &["other@1.0.0"]),
+    );
+    exact(
+        "exactly-nothing",
+        "installed",
+        vec![
+            package("app@1.0.0", &["depends lib"]),
+            package("lib@1.0.0", &[]),
+        ],
+        vec![
+            asked_for(package("app@1.0.0", &["depends lib"])),
+            held(package("lib@1.0.0", &[])),
+        ],
+        vec![],
+        Outcome::ok(&[], &["app@1.0.0", "lib@1.0.0"]),
+    );
+    // a frozen package stays, with what it needs
+    exact(
+        "exactly-and-a-frozen-package-stays",
+        "installed",
+        vec![
+            package("tool@1.0.0", &["depends lib"]),
+            package("lib@1.0.0", &[]),
+            package("other@1.0.0", &[]),
+        ],
+        vec![
+            frozen(package("tool@1.0.0", &["depends lib"])),
+            held(package("lib@1.0.0", &[])),
+            asked_for(package("other@1.0.0", &[])),
+        ],
+        vec![],
+        Outcome::ok(&[], &["other@1.0.0"]),
+    );
+    exact(
+        "exactly-what-conflicts-with-a-frozen-package",
+        "installed",
+        vec![
+            package("app@1.0.0", &["conflicts other"]),
+            package("other@1.0.0", &[]),
+        ],
+        vec![frozen(package("other@1.0.0", &[]))],
+        vec![install("app")],
+        Outcome::unsolvable(&[
+            job(0),
+            is_frozen("other@1.0.0"),
+            conflict("app@1.0.0", "other@1.0.0"),
+        ]),
+    );
 
     out
 }

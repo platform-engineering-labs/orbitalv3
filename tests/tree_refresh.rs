@@ -466,7 +466,7 @@ mod obtaining {
     use super::*;
     use orbital::{
         engine::{
-            Archives, Chooser, Fetch, NO_BANNER, Open, Which, apply, available, contents,
+            Archives, Chooser, Fetch, NO_BANNER, Open, Treefile, Which, apply, available, contents,
             find_sudo, info, install_jobs, obtain, propose, propose_reversal, remove_jobs, resolve,
             resolve_installed, retry, status, sudo_command, update_jobs,
         },
@@ -1227,6 +1227,149 @@ mod obtaining {
                 .code(),
             "read-only"
         );
+    }
+
+    /// A Treefile for linux-arm64 with the repository of `a.example`, the
+    /// packages `packages`, and `more`.
+    fn treefile(dir: &Path, packages: &[&str], more: &str) -> Treefile {
+        let listed: String = packages
+            .iter()
+            .map(|package| format!("  \"a.example/{package}\"\n"))
+            .collect();
+        let text = format!(
+            "amends \"orbital:/treefile.pkl\"\n\nos = \"linux\"\narch = \"arm64\"\n{more}\
+             repositories {{\n  new {{\n    address = \"https://r.example/a.example/main\"\n    \
+             channels {{ \"stable\" }}\n  }}\n}}\npackages {{\n{listed}}}\n"
+        );
+        let path = dir.join("Treefile");
+        std::fs::write(&path, text).unwrap();
+        Treefile::load(&path).unwrap()
+    }
+
+    /// What is outside, for more than one opening of a tree.
+    struct Shared(std::rc::Rc<Outside>);
+
+    impl Remote for Shared {
+        fn trust(
+            &self,
+            publisher: &Domain,
+            held: Option<&DomainTrust>,
+        ) -> orbital::Result<DomainTrust> {
+            self.0.trust(publisher, held)
+        }
+
+        fn chain(&self, publisher: &Domain, signer: &KeyId) -> orbital::Result<DomainTrust> {
+            self.0.chain(publisher, signer)
+        }
+
+        fn source(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Source + '_>> {
+            self.0.source(entry)
+        }
+    }
+
+    #[test]
+    fn a_treefile_makes_a_tree_and_makes_it_be_what_it_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let outside = std::rc::Rc::new(publisher_only());
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Open::new(Which::At(root.clone()), remote).clock(now)
+        };
+
+        // there is no tree, and one is made with what the file says
+        let file = treefile(dir.path(), &["app"], "");
+        let mut orbital = open().with_treefile(&file).unwrap();
+        assert_eq!(listed(&orbital), ["a.example/main"]);
+        assert_eq!(orbital.tree().config().platform, platform("linux-arm64"));
+        assert!(orbital.installed().unwrap().is_empty());
+        let made = orbital.apply_treefile(&file).unwrap().unwrap();
+        assert_eq!(installed(orbital.tree()), ["app@1.0.0!", "lib@1.0.0"]);
+        // again, and there is nothing to do
+        assert_eq!(orbital.apply_treefile(&file).unwrap(), None);
+        drop(orbital);
+
+        // another file: what it lists that is missing comes, what it does
+        // not list and nothing needs goes, and what stays is asked for as
+        // the file has it
+        let file = treefile(dir.path(), &["tool", "lib"], "reversible = 2\n");
+        let mut orbital = open().with_treefile(&file).unwrap();
+        assert_eq!(orbital.tree().config().reversible, 2);
+        let proposal = orbital.propose_treefile(&file).unwrap();
+        assert_eq!(
+            written(&proposal.operations),
+            ["+tool@1.0.0!", "-app@1.0.0"]
+        );
+        assert_eq!(
+            proposal.jobs,
+            [install("tool"), install("lib"), remove("app", false)]
+        );
+        assert_eq!(installed(orbital.tree()), ["app@1.0.0!", "lib@1.0.0"]);
+        let changed = orbital.apply(&proposal).unwrap().unwrap();
+        assert_eq!(installed(orbital.tree()), ["lib@1.0.0!", "tool@1.0.0!"]);
+        assert_eq!(read(orbital.tree(), "bin/app"), None);
+        drop(orbital);
+        // the configuration was written, and is what the tree is opened with
+        let reader = open().open().unwrap();
+        assert_eq!(reader.tree().config().reversible, 2);
+        // what a Treefile did is a transaction, and is reversed as one
+        assert_eq!(reader.transactions().unwrap().len(), 2);
+        assert!(made < changed);
+        drop(reader);
+
+        // only what is asked for changes: nothing is installed or removed,
+        // and what is installed is recorded as the file has it
+        let file = treefile(dir.path(), &["tool"], "reversible = 2\n");
+        let mut orbital = open().with_treefile(&file).unwrap();
+        orbital.set_frozen(&[request("lib")], true).unwrap();
+        // a frozen package that the file does not want stops it
+        assert_eq!(
+            orbital.propose_treefile(&file).unwrap_err().code(),
+            "frozen"
+        );
+        orbital.set_frozen(&[request("lib")], false).unwrap();
+        orbital.apply_treefile(&file).unwrap().unwrap();
+        assert_eq!(installed(orbital.tree()), ["tool@1.0.0!"]);
+        let file = treefile(dir.path(), &["tool", "lib"], "reversible = 2\n");
+        orbital.apply_treefile(&file).unwrap().unwrap();
+        let file = treefile(dir.path(), &["tool", "app"], "reversible = 2\n");
+        let proposal = orbital.propose_treefile(&file).unwrap();
+        assert_eq!(written(&proposal.operations), ["+app@1.0.0!"]);
+        orbital.apply(&proposal).unwrap().unwrap();
+        // lib stays, since app needs it, and is no longer asked for
+        assert_eq!(
+            installed(orbital.tree()),
+            ["app@1.0.0!", "lib@1.0.0", "tool@1.0.0!"]
+        );
+        drop(orbital);
+
+        // a file for another platform is not this tree's
+        let path = dir.path().join("Treefile");
+        std::fs::write(
+            &path,
+            "amends \"orbital:/treefile.pkl\"\n\nos = \"darwin\"\n",
+        )
+        .unwrap();
+        let other = Treefile::load(&path).unwrap();
+        assert_eq!(
+            open().with_treefile(&other).unwrap_err().code(),
+            "invalid-platform"
+        );
+
+        // a file that says nothing of the platform is of the tree's own,
+        // and one with no repositories and no packages leaves none
+        std::fs::write(&path, "amends \"orbital:/treefile.pkl\"\n").unwrap();
+        let nothing = Treefile::load(&path).unwrap();
+        let mut orbital = open().with_treefile(&nothing).unwrap();
+        assert!(listed(&orbital).is_empty());
+        assert_eq!(orbital.tree().config().reversible, 5);
+        let proposal = orbital.propose_treefile(&nothing).unwrap();
+        assert_eq!(
+            written(&proposal.operations),
+            ["-tool@1.0.0", "-app@1.0.0", "-lib@1.0.0"]
+        );
+        orbital.apply(&proposal).unwrap().unwrap();
+        assert!(orbital.installed().unwrap().is_empty());
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! Where this crate uses Pkl: the modules that an Opkgfile and a tree's
-//! `tree.pkl` amend, and the evaluation of a file against them. Nothing else
+//! Where this crate uses Pkl: the modules that an Opkgfile, a tree's
+//! `tree.pkl` and a Treefile amend, and the evaluation of a file against them. Nothing else
 //! in the crate calls the evaluator.
 //!
 //! Pkl is evaluated in process, by `pklr`: no `pkl` has to be installed.
@@ -13,9 +13,10 @@ use std::{collections::BTreeMap, path::Path};
 const SCHEME: &str = "orbital";
 
 /// The modules, by the path each is served at.
-const MODULES: [(&str, &str); 5] = [
+const MODULES: [(&str, &str); 6] = [
     ("/opkg.pkl", include_str!("../schema/opkg.pkl")),
     ("/tree.pkl", include_str!("../schema/tree.pkl")),
+    ("/treefile.pkl", include_str!("../schema/treefile.pkl")),
     ("/action.pkl", include_str!("../schema/action.pkl")),
     ("/platform.pkl", include_str!("../schema/platform.pkl")),
     (

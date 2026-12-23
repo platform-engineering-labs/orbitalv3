@@ -2,7 +2,7 @@
 
 use super::obtain::{Archives, obtain};
 use crate::{
-    Error, Header, Id, PackageName, Result,
+    Error, Header, Id, Method, PackageName, Requirement, Result,
     archive::Archive,
     error::io_at,
     repository::Metadata,
@@ -36,10 +36,15 @@ pub struct Proposal {
     pub operations: Vec<Operation>,
     /// The packages that would be fetched, in the order they are installed.
     pub fetch: Vec<Fetch>,
+    /// Where the proposal is of everything a tree is to have, as one made
+    /// from a Treefile is: the names that are asked for. Once it is
+    /// applied, a package that is installed is recorded as asked for when
+    /// its name is one of these, and as not when it is not.
+    pub asked: Option<BTreeSet<PackageName>>,
 }
 
 impl Proposal {
-    /// Whether there is nothing to do.
+    /// Whether there is nothing to install or remove.
     pub fn is_empty(&self) -> bool {
         self.operations.is_empty()
     }
@@ -189,13 +194,134 @@ fn needed_first(headers: Vec<&Header>) -> Vec<&Header> {
 pub fn propose(tree: &Tree, jobs: &[Job]) -> Result<Proposal> {
     let pool = pool(tree)?;
     let installed = tree.state()?.installed()?;
-    let policy = Policy::Installed;
     let options = Options {
-        policy,
+        policy: Policy::Installed,
         ..Options::default()
     };
     let solution = solve(&pool, &installed, jobs, &options)?;
+    proposal(tree, &pool, &installed, &solution, jobs.to_vec(), None)
+}
 
+/// The packages a tree has once a solution is done: what is installed and
+/// stays, and what comes.
+fn afterwards<'a>(
+    pool: &'a Pool,
+    installed: &'a [Installed],
+    solution: &crate::solve::Solution,
+) -> Result<Vec<&'a Header>> {
+    let leaving: BTreeSet<&Id> = solution.remove.iter().collect();
+    let mut after = Vec::new();
+    for package in installed {
+        if !leaving.contains(&package.header.id()?) {
+            after.push(&package.header);
+        }
+    }
+    for id in &solution.install {
+        after.push(
+            pool.get(id)
+                .ok_or_else(|| Error::NoSuchPackage(id.to_string()))?,
+        );
+    }
+    Ok(after)
+}
+
+/// Of `after`, the packages that are wanted: those that meet one of
+/// `requirements`, and those that meet what a wanted package needs.
+fn wanted<'a>(after: &[&'a Header], requirements: &[Requirement]) -> Vec<&'a Header> {
+    let mut wanted: Vec<&Header> = Vec::new();
+    let add = |wanted: &mut Vec<&'a Header>, requirement: &Requirement| {
+        for header in after {
+            if meets(header, requirement) && !wanted.iter().any(|held| std::ptr::eq(*held, *header))
+            {
+                wanted.push(header);
+            }
+        }
+    };
+    for requirement in requirements {
+        add(&mut wanted, requirement);
+    }
+    let mut next = 0;
+    while next < wanted.len() {
+        let header = wanted[next];
+        next += 1;
+        for requirement in &header.requirements {
+            if requirement.method == Method::Depends {
+                add(&mut wanted, requirement);
+            }
+        }
+    }
+    wanted
+}
+
+/// Propose that the tree have exactly what `requirements` ask for: a
+/// package that meets each, what those need, and nothing else. This is what
+/// applying a Treefile proposes.
+///
+/// - **It is solved with only what is asked for to be there:** an `install`
+///   job for each requirement, in order, and what is installed does not
+///   stay because it is installed. So what is missing is installed, and
+///   what is installed that nothing asked for needs is removed.
+/// - **What is installed and needed stays as it is:** the policy is
+///   [`Policy::Installed`], and nothing is updated.
+/// - **A frozen package stays,** and has to be wanted: one that neither
+///   meets a requirement nor meets what a wanted package needs is
+///   [`Error::Frozen`]. It is thawed first, or listed.
+/// - **The jobs of the proposal** are those `install` jobs, and then a
+///   `remove` job for each name that goes, by name, so that the transaction
+///   says what was done.
+/// - **Whether a package is recorded as asked for** is whether it meets one
+///   of the requirements, whatever it was before. That is so of what is
+///   installed already too, once the proposal is applied.
+///
+/// # Errors
+///
+/// As [`propose`], and [`Error::Frozen`].
+pub fn propose_exactly(tree: &Tree, requirements: &[Requirement]) -> Result<Proposal> {
+    let pool = pool(tree)?;
+    let installed = tree.state()?.installed()?;
+    let options = Options {
+        policy: Policy::Installed,
+        exact: true,
+        ..Options::default()
+    };
+    let mut jobs: Vec<Job> = requirements.iter().cloned().map(Job::Install).collect();
+    let solution = solve(&pool, &installed, &jobs, &options)?;
+    let after = afterwards(&pool, &installed, &solution)?;
+    let wanted = wanted(&after, requirements);
+    for package in &installed {
+        if package.frozen
+            && !wanted
+                .iter()
+                .any(|held| std::ptr::eq(*held, &package.header))
+        {
+            return Err(Error::Frozen(package.header.id()?.to_string()));
+        }
+    }
+    let coming: BTreeSet<&PackageName> = solution.install.iter().map(|id| &id.name).collect();
+    let going: BTreeSet<&PackageName> = solution
+        .remove
+        .iter()
+        .map(|id| &id.name)
+        .filter(|name| !coming.contains(name))
+        .collect();
+    jobs.extend(going.into_iter().cloned().map(|name| Job::Remove {
+        name,
+        dependents: false,
+    }));
+    proposal(tree, &pool, &installed, &solution, jobs, Some(requirements))
+}
+
+/// The proposal of a solution. With `exactly`, it is of everything the tree
+/// is to have, and a package is asked for when it meets one of them.
+fn proposal(
+    tree: &Tree,
+    pool: &Pool,
+    installed: &[Installed],
+    solution: &crate::solve::Solution,
+    jobs: Vec<Job>,
+    exactly: Option<&[Requirement]>,
+) -> Result<Proposal> {
+    let policy = Policy::Installed;
     let held: BTreeMap<PackageName, &Installed> = installed
         .iter()
         .map(|package| (package.header.package_name(), package))
@@ -218,13 +344,20 @@ pub fn propose(tree: &Tree, jobs: &[Job]) -> Result<Proposal> {
     let mut ids = Vec::new();
     for header in needed_first(incoming) {
         let id = header.id()?;
-        let was = held.get(&id.name).is_some_and(|package| package.requested);
-        let requested = was || asked.iter().any(|requirement| meets(header, requirement));
+        let requested = match exactly {
+            Some(requirements) => requirements
+                .iter()
+                .any(|requirement| meets(header, requirement)),
+            None => {
+                held.get(&id.name).is_some_and(|package| package.requested)
+                    || asked.iter().any(|requirement| meets(header, requirement))
+            }
+        };
         operations.push(Operation::install(id, requested));
     }
     let leaving: BTreeSet<&Id> = solution.remove.iter().collect();
     let mut outgoing = Vec::new();
-    for package in &installed {
+    for package in installed {
         if leaving.contains(&package.header.id()?) {
             outgoing.push(&package.header);
         }
@@ -238,12 +371,27 @@ pub fn propose(tree: &Tree, jobs: &[Job]) -> Result<Proposal> {
         }
     }
     let fetch = to_fetch(tree, &used(tree)?, &ids)?;
+    let asked = match exactly {
+        Some(requirements) => Some(
+            afterwards(pool, installed, solution)?
+                .into_iter()
+                .filter(|header| {
+                    requirements
+                        .iter()
+                        .any(|requirement| meets(header, requirement))
+                })
+                .map(Header::package_name)
+                .collect(),
+        ),
+        None => None,
+    };
     Ok(Proposal {
-        jobs: jobs.to_vec(),
+        jobs,
         policy,
         reverses: None,
         fetch,
         operations,
+        asked,
     })
 }
 
@@ -292,6 +440,7 @@ pub fn propose_reversal(tree: &Tree, id: &TransactionId) -> Result<Proposal> {
         reverses: Some(*id),
         operations: reversal.operations,
         fetch,
+        asked: None,
     })
 }
 
@@ -307,6 +456,10 @@ fn installs(operations: &[Operation]) -> Vec<Id> {
 /// Apply a proposal: get the packages it installs, each verified, and then
 /// begin a transaction and do it. The transaction's id is returned, or
 /// nothing for a proposal with nothing in it, which records nothing.
+///
+/// A proposal that says the names that are asked for has what is installed
+/// recorded so once the transaction is done, and where it has nothing to
+/// install or remove, that is all that is done.
 ///
 /// Nothing is recorded and nothing is written to the tree until every
 /// package is got. What the tree has become since the proposal was made is
@@ -327,25 +480,39 @@ pub fn apply(
     now: OffsetDateTime,
 ) -> Result<Option<TransactionId>> {
     tree.writable()?;
-    if proposal.is_empty() {
+    if proposal.is_empty() && proposal.asked.is_none() {
         return Ok(None);
     }
     if let Some(open) = tree.state()?.unfinished()? {
         return Err(Error::UnfinishedTransaction(open.to_string()));
     }
-    let got = obtain(tree, remote, &installs(&proposal.operations), now)?;
-    let mut archives = Archives::new(&got);
-    let id = TransactionId::now();
-    tree.begin(
-        &id,
-        &proposal.jobs,
-        proposal.policy,
-        proposal.reverses.as_ref(),
-        &proposal.operations,
-        &mut archives,
-    )?;
-    tree.resume(&id, &mut archives)?;
-    Ok(Some(id))
+    let mut done = None;
+    if !proposal.is_empty() {
+        let got = obtain(tree, remote, &installs(&proposal.operations), now)?;
+        let mut archives = Archives::new(&got);
+        let id = TransactionId::now();
+        tree.begin(
+            &id,
+            &proposal.jobs,
+            proposal.policy,
+            proposal.reverses.as_ref(),
+            &proposal.operations,
+            &mut archives,
+        )?;
+        tree.resume(&id, &mut archives)?;
+        done = Some(id);
+    }
+    if let Some(asked) = &proposal.asked {
+        let mut state = tree.state()?;
+        for package in state.installed()? {
+            let name = package.header.package_name();
+            let requested = asked.contains(&name);
+            if package.requested != requested {
+                state.set_requested(&name, requested)?;
+            }
+        }
+    }
+    Ok(done)
 }
 
 /// Take up the open transaction `id` again: get the packages that its

@@ -174,14 +174,20 @@ pub struct Options {
     pub policy: Policy,
     /// The most decisions the search may make. `None` is no limit.
     pub max_decisions: Option<u64>,
+    /// That the tree have only what the jobs ask for and what that needs:
+    /// what is installed does not stay because it is installed, and is
+    /// removed unless something needs it. A frozen package stays.
+    pub exact: bool,
 }
 
 impl Default for Options {
-    /// The policy [`Policy::Updated`], and [`DEFAULT_MAX_DECISIONS`].
+    /// The policy [`Policy::Updated`], [`DEFAULT_MAX_DECISIONS`], and what is
+    /// installed stays.
     fn default() -> Options {
         Options {
             policy: Policy::Updated,
             max_decisions: Some(DEFAULT_MAX_DECISIONS),
+            exact: false,
         }
     }
 }
@@ -368,8 +374,12 @@ pub fn solve(
             );
         }
     }
-    // 3. what is installed stays, at some version, unless it is removed
-    for name in held.keys().filter(|name| !removed.contains_key(*name)) {
+    // 3. what is installed stays, at some version, unless it is removed,
+    // or only what is asked for is to be there
+    let stays = held
+        .keys()
+        .filter(|name| !options.exact && !removed.contains_key(*name));
+    for name in stays {
         let any = of_name(name)
             .into_iter()
             .map(|candidate| candidate.var.positive());

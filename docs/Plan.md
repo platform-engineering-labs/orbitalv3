@@ -1139,6 +1139,22 @@ Work in opki and opki-go, not in orbital (change 4).
   is happening while a change is applied, which is not designed; and running a program again
   under `sudo` is built and its command is tested, and it has not been run.
 
+  **The seventh, Treefiles** (2026-12-23). Decided the same day:
+  - what a file leaves out of the platform is the machine's when a tree is made, so that one
+    file serves every platform;
+  - the trust list is made to be the file's repositories, as for a program that says its own;
+  - **the file is the truth of the packages too:** what is installed and is neither listed nor
+    needed by what is listed is removed. Nothing that stays is updated.
+
+  How it was built: the solver has an option, that only what is asked for is to be there, which
+  leaves out the rule that an installed name stays. It was first built in the engine, by
+  solving with everything kept and then removing what was not needed, and that could not
+  install a listed package that conflicts with an installed one the file drops. A frozen
+  package that the file does not want is an error, and is not removed.
+  **Not done:** a repository given by its shorthand, which waits for shorthands to be looked
+  up at all; a short name for a package; and what a Treefile did to the trust list and the
+  configuration is not recorded and is not reversed.
+
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.
 
