@@ -1349,6 +1349,21 @@ through it, and each says only what its file may read.
   each file as it is put in the tree and as it is taken out, so that `ops` can show them. The
   events can have more kinds added without breaking what listens.
 
+- **Reaching outside a tree from a program that is asynchronous** (issue 2, put off
+  2026-12-23). What looks a publisher's trust up, and each store in a bucket, drives a tokio
+  runtime of its own, and tokio panics where one is driven from a thread that is running
+  asynchronous tasks. Until this is done, such a program calls Orbital from a thread for what
+  blocks, which the documentation of both says. Nothing that is built or planned is such a
+  program: `ops` is not, and a Go program uses orbital-go. To do, when one is:
+  - One thread, with one runtime, that what reaches outside owns and its stores in buckets
+    share. What is asked is sent to it and waited for, so nothing is driven from the thread
+    that asks.
+  - Reading from a bucket gives what it reads back in parts, since what it writes to cannot
+    be handed to another thread. That path is to be tried against a real bucket.
+  - Whether Orbital on a tree can be handed from one thread to another, which it is believed
+    it cannot, is looked at with it: a program that is asynchronous has to make it on the
+    thread it is used on otherwise.
+
 ## Still to decide
 
 - **How orbital-go evaluates Pkl.** Checked on 2026-12-22 against `pkl-go` 0.15.0 and Pkl's
