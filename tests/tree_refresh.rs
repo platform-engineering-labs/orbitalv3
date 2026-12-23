@@ -11,7 +11,7 @@ use orbital::{
     repository::{
         Channel, MemoryStore, Metadata, Refresh, Repository, RepositoryName, Source, Store,
     },
-    tree::{Access, Refreshed, Remote, Security, Tree, TreeConfig, TrustEntry},
+    tree::{Access, Remote, RepositoryRefresh, Security, Tree, TreeConfig, TrustEntry},
 };
 use pelz::Code;
 use std::{
@@ -251,7 +251,7 @@ fn tree(dir: &Path, security: Security, publishers: &[&str]) -> Tree {
 
 /// What a refresh gave, a line for a repository: its name, and then how
 /// each platform's metadata stands, or the code of its error.
-fn said(refreshed: &[Refreshed]) -> Vec<String> {
+fn said(refreshed: &[RepositoryRefresh]) -> Vec<String> {
     refreshed
         .iter()
         .map(|one| {
@@ -756,9 +756,12 @@ mod obtaining {
         // what a package needs comes before it, and is not asked for
         let jobs = [install("app")];
         let proposal = propose(&tree, &jobs).unwrap();
-        assert_eq!(written(&proposal.operations), ["+lib@1.0.0", "+app@1.0.0!"]);
         assert_eq!(
-            proposal.fetch,
+            written(proposal.operations()),
+            ["+lib@1.0.0", "+app@1.0.0!"]
+        );
+        assert_eq!(
+            proposal.fetch(),
             [
                 Fetch {
                     id: id("lib@1.0.0"),
@@ -770,12 +773,15 @@ mod obtaining {
                 },
             ]
         );
-        assert_eq!(proposal.reverses, None);
+        assert_eq!(proposal.reverses(), None);
         // proposing changes nothing
         assert!(installed(&tree).is_empty());
         assert!(tree.state().unwrap().transactions().unwrap().is_empty());
 
-        let applied = apply(&mut tree, &outside, &proposal, NOW).unwrap().unwrap();
+        let applied = apply(&mut tree, &outside, &proposal, NOW)
+            .unwrap()
+            .transaction
+            .unwrap();
         assert_eq!(installed(&tree), ["app@1.0.0!", "lib@1.0.0"]);
         assert_eq!(read(&tree, "bin/app").as_deref(), Some("app 1.0.0"));
         assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 1.0.0"));
@@ -790,8 +796,13 @@ mod obtaining {
 
         // asked for again, there is nothing to do, and nothing is recorded
         let nothing = propose(&tree, &jobs).unwrap();
-        assert!(nothing.is_empty() && nothing.fetch.is_empty());
-        assert_eq!(apply(&mut tree, &outside, &nothing, NOW).unwrap(), None);
+        assert!(nothing.is_empty() && nothing.fetch().is_empty());
+        assert_eq!(
+            apply(&mut tree, &outside, &nothing, NOW)
+                .unwrap()
+                .transaction,
+            None
+        );
         assert_eq!(tree.state().unwrap().transactions().unwrap().len(), 1);
 
         // what another needs is not removed alone, and with it goes first
@@ -799,9 +810,12 @@ mod obtaining {
         assert_eq!(error.code(), "unsolvable");
         let both = propose(&tree, &[remove("lib", true)]).unwrap();
         // whether what is removed was asked for is filled in when it begins
-        assert_eq!(written(&both.operations), ["-app@1.0.0", "-lib@1.0.0"]);
-        assert!(both.fetch.is_empty());
-        apply(&mut tree, &outside, &both, NOW).unwrap().unwrap();
+        assert_eq!(written(both.operations()), ["-app@1.0.0", "-lib@1.0.0"]);
+        assert!(both.fetch().is_empty());
+        apply(&mut tree, &outside, &both, NOW)
+            .unwrap()
+            .transaction
+            .unwrap();
         assert!(installed(&tree).is_empty());
         assert_eq!(read(&tree, "bin/app"), None);
     }
@@ -811,7 +825,10 @@ mod obtaining {
         let dir = tempfile::tempdir().unwrap();
         let (mut outside, mut tree) = world(dir.path(), Security::Default);
         let first = propose(&tree, &[install("app")]).unwrap();
-        apply(&mut tree, &outside, &first, NOW).unwrap().unwrap();
+        apply(&mut tree, &outside, &first, NOW)
+            .unwrap()
+            .transaction
+            .unwrap();
 
         // nothing is newer: updating everything does nothing
         assert!(propose(&tree, &[Job::Upgrade]).unwrap().is_empty());
@@ -823,15 +840,18 @@ mod obtaining {
 
         // installing something else leaves what is installed as it is
         let other = propose(&tree, &[install("tool")]).unwrap();
-        assert_eq!(written(&other.operations), ["+tool@1.0.0!"]);
+        assert_eq!(written(other.operations()), ["+tool@1.0.0!"]);
 
         // an update puts the newer in the place of the older, as it was
         for jobs in [vec![Job::Update(name("lib"))], vec![Job::Upgrade]] {
             let proposal = propose(&tree, &jobs).unwrap();
-            assert_eq!(written(&proposal.operations), ["+lib@2.0.0", "-lib@1.0.0"]);
+            assert_eq!(written(proposal.operations()), ["+lib@2.0.0", "-lib@1.0.0"]);
         }
         let update = propose(&tree, &[Job::Upgrade]).unwrap();
-        let updated = apply(&mut tree, &outside, &update, NOW).unwrap().unwrap();
+        let updated = apply(&mut tree, &outside, &update, NOW)
+            .unwrap()
+            .transaction
+            .unwrap();
         assert_eq!(installed(&tree), ["app@1.0.0!", "lib@2.0.0"]);
         assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 2.0.0"));
 
@@ -845,10 +865,13 @@ mod obtaining {
         outside.stores.remove("a.example/main");
         outside.reached.borrow_mut().clear();
         let back = propose_reversal(&tree, &updated).unwrap();
-        assert_eq!(written(&back.operations), ["+lib@1.0.0", "-lib@2.0.0"]);
-        assert_eq!(back.reverses, Some(updated));
-        assert!(back.fetch.is_empty());
-        let reversed = apply(&mut tree, &outside, &back, NOW).unwrap().unwrap();
+        assert_eq!(written(back.operations()), ["+lib@1.0.0", "-lib@2.0.0"]);
+        assert_eq!(back.reverses(), Some(&updated));
+        assert!(back.fetch().is_empty());
+        let reversed = apply(&mut tree, &outside, &back, NOW)
+            .unwrap()
+            .transaction
+            .unwrap();
         assert!(outside.reached.borrow().is_empty());
         assert_eq!(installed(&tree), ["app@1.0.0!", "lib@1.0.0"]);
         assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 1.0.0"));
@@ -862,7 +885,7 @@ mod obtaining {
 
         // and now the one before it can be: it takes out what it installed
         let all = propose_reversal(&tree, &first_of(&tree)).unwrap();
-        assert_eq!(written(&all.operations), ["-app@1.0.0", "-lib@1.0.0"]);
+        assert_eq!(written(all.operations()), ["-app@1.0.0", "-lib@1.0.0"]);
     }
 
     /// The first transaction of a tree.
@@ -893,10 +916,10 @@ mod obtaining {
         let transaction = "3NnzQ7g1lKPBDW6SDpUWZGSOIGd".parse().unwrap();
         tree.begin(
             &transaction,
-            &proposal.jobs,
-            proposal.policy,
+            proposal.jobs(),
+            proposal.policy(),
             None,
-            &proposal.operations,
+            proposal.operations(),
             &mut Archives::new(&got),
         )
         .unwrap();
@@ -962,7 +985,10 @@ mod obtaining {
         );
 
         let proposal = propose(&tree, &[install("app")]).unwrap();
-        apply(&mut tree, &outside, &proposal, NOW).unwrap().unwrap();
+        apply(&mut tree, &outside, &proposal, NOW)
+            .unwrap()
+            .transaction
+            .unwrap();
         outside.publish("a.example", "lib@2.0.0", "linux-arm64");
         tree.refresh(&outside, NOW).unwrap();
 
@@ -1106,7 +1132,10 @@ mod obtaining {
             ]
         );
         let proposal = propose(&tree, &jobs).unwrap();
-        apply(&mut tree, &outside, &proposal, NOW).unwrap().unwrap();
+        apply(&mut tree, &outside, &proposal, NOW)
+            .unwrap()
+            .transaction
+            .unwrap();
         assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 1.0.0"));
 
         // what is installed of a name is what is removed or updated, and
@@ -1192,13 +1221,23 @@ mod obtaining {
         let refreshed = orbital.refresh().unwrap();
         assert!(refreshed[0].platforms.is_ok());
         let proposal = orbital.propose_install(&[package("app")]).unwrap();
-        assert_eq!(written(&proposal.operations), ["+lib@1.0.0", "+app@1.0.0!"]);
-        let installed = orbital.install(&[package("app")]).unwrap().unwrap();
+        assert_eq!(
+            written(proposal.operations()),
+            ["+lib@1.0.0", "+app@1.0.0!"]
+        );
+        let installed = orbital
+            .install(&[package("app")])
+            .unwrap()
+            .transaction
+            .unwrap();
         assert_eq!(
             read(orbital.tree(), "bin/app").as_deref(),
             Some("app 1.0.0")
         );
-        assert_eq!(orbital.install(&[package("app")]).unwrap(), None);
+        assert_eq!(
+            orbital.install(&[package("app")]).unwrap().transaction,
+            None
+        );
         assert_eq!(orbital.transactions().unwrap().len(), 1);
         assert_eq!(
             orbital.transaction(&installed).unwrap().status,
@@ -1219,7 +1258,7 @@ mod obtaining {
         // freezing, and the cache
         assert_eq!(orbital.freeze(&[named("lib")]).unwrap(), [true]);
         assert_eq!(orbital.freeze(&[named("lib")]).unwrap(), [false]);
-        assert_eq!(orbital.update(&[]).unwrap(), None);
+        assert_eq!(orbital.update(&[]).unwrap().transaction, None);
         assert_eq!(orbital.thaw(&[named("lib")]).unwrap(), [true]);
         assert!(orbital.cache_clean().unwrap().removed.is_empty());
 
@@ -1227,10 +1266,11 @@ mod obtaining {
         let removed = orbital
             .remove(&[named("lib")], Dependents::Remove)
             .unwrap()
+            .transaction
             .unwrap();
         assert!(orbital.installed().unwrap().is_empty());
         let back = orbital.propose_reversal(&removed).unwrap();
-        orbital.apply(&back).unwrap().unwrap();
+        orbital.apply(&back).unwrap().transaction.unwrap();
         assert_eq!(orbital.installed().unwrap().len(), 2);
         drop(orbital);
 
@@ -1316,10 +1356,10 @@ mod obtaining {
         assert_eq!(listed(&orbital), ["a.example/main"]);
         assert_eq!(orbital.tree().config().platform, platform("linux-arm64"));
         assert!(orbital.installed().unwrap().is_empty());
-        let made = orbital.apply_treefile(&file).unwrap().unwrap();
+        let made = orbital.apply_treefile(&file).unwrap().transaction.unwrap();
         assert_eq!(installed(orbital.tree()), ["app@1.0.0!", "lib@1.0.0"]);
         // again, and there is nothing to do
-        assert_eq!(orbital.apply_treefile(&file).unwrap(), None);
+        assert_eq!(orbital.apply_treefile(&file).unwrap().transaction, None);
         drop(orbital);
 
         // another file: what it lists that is missing comes, what it does
@@ -1330,15 +1370,15 @@ mod obtaining {
         assert_eq!(orbital.tree().config().reversible, 2);
         let proposal = orbital.propose_treefile(&file).unwrap();
         assert_eq!(
-            written(&proposal.operations),
+            written(proposal.operations()),
             ["+tool@1.0.0!", "-app@1.0.0"]
         );
         assert_eq!(
-            proposal.jobs,
+            proposal.jobs(),
             [install("tool"), install("lib"), remove("app", false)]
         );
         assert_eq!(installed(orbital.tree()), ["app@1.0.0!", "lib@1.0.0"]);
-        let changed = orbital.apply(&proposal).unwrap().unwrap();
+        let changed = orbital.apply(&proposal).unwrap().transaction.unwrap();
         assert_eq!(installed(orbital.tree()), ["lib@1.0.0!", "tool@1.0.0!"]);
         assert_eq!(read(orbital.tree(), "bin/app"), None);
         drop(orbital);
@@ -1361,14 +1401,14 @@ mod obtaining {
             "frozen"
         );
         orbital.thaw(&[named("lib")]).unwrap();
-        orbital.apply_treefile(&file).unwrap().unwrap();
+        orbital.apply_treefile(&file).unwrap().transaction.unwrap();
         assert_eq!(installed(orbital.tree()), ["tool@1.0.0!"]);
         let file = treefile(dir.path(), &["tool", "lib"], "reversible = 2\n");
-        orbital.apply_treefile(&file).unwrap().unwrap();
+        orbital.apply_treefile(&file).unwrap().transaction.unwrap();
         let file = treefile(dir.path(), &["tool", "app"], "reversible = 2\n");
         let proposal = orbital.propose_treefile(&file).unwrap();
-        assert_eq!(written(&proposal.operations), ["+app@1.0.0!"]);
-        orbital.apply(&proposal).unwrap().unwrap();
+        assert_eq!(written(proposal.operations()), ["+app@1.0.0!"]);
+        orbital.apply(&proposal).unwrap().transaction.unwrap();
         // lib stays, since app needs it, and is no longer asked for
         assert_eq!(
             installed(orbital.tree()),
@@ -1398,10 +1438,10 @@ mod obtaining {
         assert_eq!(orbital.tree().config().reversible, 5);
         let proposal = orbital.propose_treefile(&nothing).unwrap();
         assert_eq!(
-            written(&proposal.operations),
+            written(proposal.operations()),
             ["-tool@1.0.0", "-app@1.0.0", "-lib@1.0.0"]
         );
-        orbital.apply(&proposal).unwrap().unwrap();
+        orbital.apply(&proposal).unwrap().transaction.unwrap();
         assert!(orbital.installed().unwrap().is_empty());
     }
 
@@ -1478,6 +1518,7 @@ mod obtaining {
         orbital
             .apply_treefile(&treefile(dir.path(), &["app"], ""))
             .unwrap()
+            .transaction
             .unwrap();
         assert_eq!(
             take(),
@@ -1501,6 +1542,7 @@ mod obtaining {
         orbital
             .remove(&[named("lib")], Dependents::Remove)
             .unwrap()
+            .transaction
             .unwrap();
         assert_eq!(
             take(),
@@ -1511,7 +1553,11 @@ mod obtaining {
                 "done -lib@1.0.0 2/2",
             ]
         );
-        orbital.install(&[package("lib")]).unwrap().unwrap();
+        orbital
+            .install(&[package("lib")])
+            .unwrap()
+            .transaction
+            .unwrap();
         assert_eq!(
             take(),
             [
@@ -1599,17 +1645,17 @@ mod obtaining {
         let targets = [InstallTarget::File(extra.clone()), package("tool")];
         let proposal = orbital.propose_install(&targets).unwrap();
         assert_eq!(
-            written(&proposal.operations),
+            written(proposal.operations()),
             ["+lib@1.0.0", "+extra@1.0.0!", "+tool@1.0.0!"]
         );
         // what was given is not fetched
         let fetched: Vec<_> = proposal
-            .fetch
+            .fetch()
             .iter()
             .map(|f| f.id.name.name.to_string())
             .collect();
         assert_eq!(fetched, ["lib", "tool"]);
-        orbital.apply(&proposal).unwrap().unwrap();
+        orbital.apply(&proposal).unwrap().transaction.unwrap();
         assert_eq!(
             read(orbital.tree(), "bin/extra").as_deref(),
             Some("extra 1.0.0")
@@ -1618,16 +1664,21 @@ mod obtaining {
         let removed = orbital
             .remove(&[named("extra")], Dependents::Keep)
             .unwrap()
+            .transaction
             .unwrap();
         std::fs::remove_file(&extra).unwrap();
         let back = orbital.propose_reversal(&removed).unwrap();
-        assert!(back.fetch.is_empty());
-        orbital.apply(&back).unwrap().unwrap();
+        assert!(back.fetch().is_empty());
+        orbital.apply(&back).unwrap().transaction.unwrap();
         assert!(read(orbital.tree(), "bin/extra").is_some());
 
         // one at a URL, of a publisher that has no repository in the trust
         // list: it is fetched, and verified against that publisher's trust
-        orbital.install(&[target(url)]).unwrap().unwrap();
+        orbital
+            .install(&[target(url)])
+            .unwrap()
+            .transaction
+            .unwrap();
         assert_eq!(
             read(orbital.tree(), "bin/other").as_deref(),
             Some("other 1.0.0")
@@ -1908,7 +1959,11 @@ mod obtaining {
         let config = TreeConfig::new(platform("linux-arm64")).unwrap();
         let mut orbital = open().init(&config).unwrap();
         orbital.refresh().unwrap();
-        orbital.install(&[package("app")]).unwrap().unwrap();
+        orbital
+            .install(&[package("app")])
+            .unwrap()
+            .transaction
+            .unwrap();
         // something in the tree that no package put there
         std::fs::write(root.join("bin/mine"), "mine").unwrap();
         drop(orbital);
@@ -1922,7 +1977,11 @@ mod obtaining {
 
         // destroyed: what packages put there goes, and what did not stays
         orbital.refresh().unwrap();
-        orbital.install(&[package("tool")]).unwrap().unwrap();
+        orbital
+            .install(&[package("tool")])
+            .unwrap()
+            .transaction
+            .unwrap();
         orbital.destroy().unwrap();
         assert!(!open().ready());
         assert!(!root.join(".ops").exists());
@@ -2124,7 +2183,7 @@ mod obtaining {
         };
         let good = treefile(dir.path(), &["app"], "");
         let mut orbital = open().with_treefile(&good).unwrap();
-        orbital.apply_treefile(&good).unwrap().unwrap();
+        orbital.apply_treefile(&good).unwrap().transaction.unwrap();
         assert_eq!(installed(orbital.tree()), ["app@1.0.0!", "lib@1.0.0"]);
 
         // one that lists a package without its publisher: it is not left
@@ -2214,7 +2273,11 @@ mod obtaining {
             .init(&config)
             .unwrap();
         orbital.refresh().unwrap();
-        orbital.install(&[package("app")]).unwrap().unwrap();
+        orbital
+            .install(&[package("app")])
+            .unwrap()
+            .transaction
+            .unwrap();
         drop(orbital);
 
         // and then opened with none: what only reads the tree needs none
@@ -2238,6 +2301,88 @@ mod obtaining {
                 .code(),
             "invalid-request"
         );
+    }
+
+    #[test]
+    fn a_proposal_says_what_would_change_and_applying_it_what_did() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = treefile(dir.path(), &["app"], "");
+        let mut orbital = Orbital::at(dir.path().join("tree"))
+            .remote(Box::new(publisher_only()))
+            .clock(now)
+            .with_treefile(&file)
+            .unwrap();
+        orbital.refresh().unwrap();
+
+        // packages are installed, and none that stays is recorded anew
+        let proposal = orbital.propose_treefile(&file).unwrap();
+        assert!(!proposal.is_empty() && !proposal.is_noop());
+        assert!(proposal.marks().is_empty());
+        let applied = orbital.apply(&proposal).unwrap();
+        assert!(applied.transaction.is_some() && applied.marked.is_empty());
+        assert!(!applied.is_noop());
+
+        // the same again changes nothing at all
+        let again = orbital.propose_treefile(&file).unwrap();
+        assert!(again.is_empty() && again.is_noop());
+        let applied = orbital.apply(&again).unwrap();
+        assert!(applied.is_noop());
+        assert_eq!(orbital.transactions().unwrap().len(), 1);
+
+        // a file that lists what was only needed: no package is installed
+        // or removed, and yet something would change, which is said
+        let both = treefile(dir.path(), &["app", "lib"], "");
+        let proposal = orbital.propose_treefile(&both).unwrap();
+        assert!(proposal.is_empty() && !proposal.is_noop());
+        let marks: Vec<String> = proposal
+            .marks()
+            .iter()
+            .map(|mark| format!("{} {}", mark.name, mark.requested))
+            .collect();
+        assert_eq!(marks, ["a.example/lib true"]);
+        let applied = orbital.apply(&proposal).unwrap();
+        assert_eq!(applied.transaction, None);
+        assert_eq!(applied.marked, proposal.marks());
+        assert!(!applied.is_noop());
+        assert_eq!(installed(orbital.tree()), ["app@1.0.0!", "lib@1.0.0!"]);
+        assert_eq!(orbital.transactions().unwrap().len(), 1);
+
+        // one that is asked for by name says no such thing
+        let named = orbital.propose_install(&[package("tool")]).unwrap();
+        assert!(named.marks().is_empty() && !named.is_noop());
+        let there = orbital.propose_install(&[package("app")]).unwrap();
+        assert!(there.is_noop());
+    }
+
+    #[test]
+    fn a_refresh_says_whether_it_was_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut orbital = Orbital::at(dir.path().join("tree"))
+            .remote(Box::new(publisher_only()))
+            .managed_repositories(vec![entry("a.example")])
+            .clock(now)
+            .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
+            .unwrap();
+        let report = orbital.refresh().unwrap();
+        assert!(report.is_complete());
+        assert_eq!(report.failures().count(), 0);
+        assert_eq!(report.unverified().count(), 0);
+        assert_eq!(report.repositories().len(), 1);
+
+        // a repository that cannot be refreshed does not stop the other,
+        // and the refresh says that it was not whole, and why
+        let mut unreachable = entry("b.example");
+        unreachable.priority = 1;
+        orbital.add_repository(&unreachable).unwrap();
+        let report = orbital.refresh().unwrap();
+        assert!(!report.is_complete());
+        let failures: Vec<String> = report
+            .failures()
+            .map(|(repository, error)| format!("{repository} {}", error.code()))
+            .collect();
+        assert_eq!(failures, ["b.example/main trust-lookup"]);
+        assert_eq!(report.repositories().len(), 2);
+        assert!(report[0].platforms.is_ok());
     }
 
     #[test]
@@ -2420,7 +2565,10 @@ mod online {
             orbital::Method::Depends,
         ))];
         let proposal = propose(&tree, &jobs).unwrap();
-        apply(&mut tree, &online, &proposal, now).unwrap().unwrap();
+        apply(&mut tree, &online, &proposal, now)
+            .unwrap()
+            .transaction
+            .unwrap();
         let text = std::fs::read_to_string(tree.root().join("bin/lib")).unwrap();
         assert_eq!(text, "lib 1.0.0");
     }

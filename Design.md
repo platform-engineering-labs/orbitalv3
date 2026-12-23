@@ -1321,6 +1321,11 @@ looked up, and how the store of a repository is reached.
     does not verify.
 - **The metadata** is refreshed for each platform the tree takes packages of, its own first,
   into the tree's cache, as a repository is read.
+- **A refresh says whether it was whole.** What it gives is what each repository gave, in the
+  order they come, and with that: the repositories that could not be refreshed, each with why;
+  the packages that repositories list and that did not verify; and whether every repository
+  was refreshed. What refreshing a repository gave and what refreshing one platform of it gave
+  are two things with two names.
 - **A repository that cannot be refreshed does not stop the others.** What is said for each,
   in the order of the trust list, is how the metadata of each platform stands, changed,
   unchanged or absent, with the packages that did not verify, or the error that stopped it.
@@ -1568,6 +1573,14 @@ there is one way to work out a change, and installing, removing and updating all
   `no-such-package`.
 - **A proposal with nothing in it** is not an error. Applying it does nothing and records
   nothing.
+- **A proposal is made by proposing, and read.** Nothing else makes one or changes one, so what
+  is applied is what was proposed.
+- **A proposal says two things apart:** whether it installs or removes no package, and whether
+  it would change nothing at all. They differ for a proposal of exactly what a tree is to have,
+  which may install and remove nothing and still record a package that stays anew, as asked for
+  or as not. It lists those packages, in the order of their names.
+- **Applying says what it did:** the transaction, or none where no package was installed or
+  removed, and the packages that stayed and were recorded anew.
 - **A proposal of exactly what a tree is to have** is made from requirements, which is what a
   Treefile's packages are: a package that meets each, what those need, and nothing else.
   - It is solved with only what is asked for to be there: an `install` job for each requirement,

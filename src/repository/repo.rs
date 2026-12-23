@@ -82,7 +82,7 @@ pub enum Refresh {
 
 /// What a refresh gave.
 #[derive(Debug)]
-pub struct Refreshed {
+pub struct PlatformRefresh {
     pub state: Refresh,
     /// The packages the repository lists whose headers did not verify, in
     /// order. They are not in the metadata that is kept. This is empty when
@@ -288,7 +288,7 @@ impl<S: Source> Repository<S> {
         kept: &Path,
         trust: &DomainTrust,
         policy: &VerifyPolicy,
-    ) -> Result<Refreshed> {
+    ) -> Result<PlatformRefresh> {
         self.refresh_covering(platform, kept, trust, policy, &mut |_| Ok(None))
     }
 
@@ -318,7 +318,7 @@ impl<S: Source> Repository<S> {
         trust: &DomainTrust,
         policy: &VerifyPolicy,
         cover: &mut dyn FnMut(&BTreeSet<KeyId>) -> Result<Option<DomainTrust>>,
-    ) -> Result<Refreshed> {
+    ) -> Result<PlatformRefresh> {
         if trust.domain != self.publisher {
             return Err(Error::NotOfRepository(format!(
                 "the trust is of {}, and the repository is of {}",
@@ -355,7 +355,7 @@ impl<S: Source> Repository<S> {
             false => None,
         };
         let known = noted.clone().filter(|tag| !tag.is_empty()).map(Tag);
-        let done = |state| Refreshed {
+        let done = |state| PlatformRefresh {
             state,
             unverified: Vec::new(),
         };
@@ -454,7 +454,7 @@ impl<S: Source> Repository<S> {
         staged
             .persist(&tag_path)
             .map_err(|error| io_at(&tag_path)(error.error))?;
-        Ok(Refreshed {
+        Ok(PlatformRefresh {
             state: Refresh::Changed,
             unverified,
         })

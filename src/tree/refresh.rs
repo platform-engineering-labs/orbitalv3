@@ -110,12 +110,69 @@ fn has_chain(trust: &DomainTrust, signer: &KeyId) -> bool {
 
 /// What refreshing one repository of the trust list gave.
 #[derive(Debug)]
-pub struct Refreshed {
+pub struct RepositoryRefresh {
     /// Which repository.
     pub repository: RepositoryName,
     /// What it gave for each platform the tree takes packages of, in the
     /// order the tree takes them, or why it could not be refreshed.
-    pub platforms: Result<Vec<(Platform, repository::Refreshed)>>,
+    pub platforms: Result<Vec<(Platform, repository::PlatformRefresh)>>,
+}
+
+/// What refreshing a tree gave: what each repository of the trust list that
+/// is used gave, in the order they come. A repository that could not be
+/// refreshed does not stop the others, so a refresh that returns may not be
+/// whole: [`RefreshReport::is_complete`] says whether it is.
+///
+/// It is read as a slice of what each repository gave.
+#[derive(Debug)]
+pub struct RefreshReport {
+    repositories: Vec<RepositoryRefresh>,
+}
+
+impl RefreshReport {
+    /// What each repository gave, in the order they come.
+    pub fn repositories(&self) -> &[RepositoryRefresh] {
+        &self.repositories
+    }
+
+    /// The repositories that could not be refreshed, each with why, in the
+    /// order they come.
+    pub fn failures(&self) -> impl Iterator<Item = (&RepositoryName, &Error)> {
+        self.repositories
+            .iter()
+            .filter_map(|one| match &one.platforms {
+                Ok(_) => None,
+                Err(error) => Some((&one.repository, error)),
+            })
+    }
+
+    /// The packages that repositories list and that did not verify, each
+    /// with the repository that lists it. They are left out of what the
+    /// tree has to install.
+    pub fn unverified(&self) -> impl Iterator<Item = (&RepositoryName, &repository::Unverified)> {
+        self.repositories.iter().flat_map(|one| {
+            let platforms = one.platforms.as_deref().unwrap_or_default();
+            platforms.iter().flat_map(move |(_, refreshed)| {
+                refreshed
+                    .unverified
+                    .iter()
+                    .map(move |unverified| (&one.repository, unverified))
+            })
+        })
+    }
+
+    /// Whether every repository was refreshed.
+    pub fn is_complete(&self) -> bool {
+        self.failures().next().is_none()
+    }
+}
+
+impl std::ops::Deref for RefreshReport {
+    type Target = [RepositoryRefresh];
+
+    fn deref(&self) -> &[RepositoryRefresh] {
+        &self.repositories
+    }
 }
 
 /// The trust snapshot a tree has for a publisher.
@@ -200,7 +257,7 @@ impl Tree {
         entry: &TrustEntry,
         trust: &mut DomainTrust,
         policy: &VerifyPolicy,
-    ) -> Result<Vec<(Platform, repository::Refreshed)>> {
+    ) -> Result<Vec<(Platform, repository::PlatformRefresh)>> {
         let (publisher, name) = (entry.address.publisher(), entry.address.name());
         let source = remote.source(entry)?;
         let repository = Repository::new(&*source, publisher.clone(), name.clone());
@@ -251,7 +308,7 @@ impl Tree {
     ///   no snapshot of the publisher.
     /// - [`Error::TrustLookup`] where the trust could not be looked up.
     /// - What [`Remote::source`] and [`Repository::refresh`] give.
-    pub fn refresh(&mut self, remote: &dyn Remote, now: OffsetDateTime) -> Result<Vec<Refreshed>> {
+    pub fn refresh(&mut self, remote: &dyn Remote, now: OffsetDateTime) -> Result<RefreshReport> {
         self.writable()?;
         let mut state = self.state()?;
         let policy = self.verify_policy(now);
@@ -275,7 +332,7 @@ impl Tree {
                 trusts.insert(publisher.clone(), trust);
                 refreshed
             });
-            let refreshed = Refreshed {
+            let refreshed = RepositoryRefresh {
                 repository,
                 platforms,
             };
@@ -303,6 +360,6 @@ impl Tree {
             self.report(&Event::Refreshed(&refreshed));
             all.push(refreshed);
         }
-        Ok(all)
+        Ok(RefreshReport { repositories: all })
     }
 }

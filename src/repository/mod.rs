@@ -23,7 +23,7 @@ pub use address::{Address, Kind, Named, RepositoryName, find};
 pub use https::{HttpAuth, HttpSource};
 pub use metadata::{APPLICATION_ID, Channel, Entry, METADATA_VERSION, Metadata, Pruned, SCHEMA};
 pub use repo::{
-    Changed, Check, GRACE, MARKER, METADATA_FILE, Published, Refresh, Refreshed, Repository,
+    Changed, Check, GRACE, MARKER, METADATA_FILE, PlatformRefresh, Published, Refresh, Repository,
     Unverified, platforms,
 };
 #[cfg(feature = "s3")]

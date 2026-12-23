@@ -24,7 +24,8 @@ pub mod treefile;
 
 #[cfg(unix)]
 pub use change::{
-    Fetch, Proposal, apply, pool, propose, propose_exactly, propose_reversal, propose_with, retry,
+    Applied, Fetch, Marked, Proposal, apply, pool, propose, propose_exactly, propose_reversal,
+    propose_with, retry,
 };
 pub use fetch::{fetch, validate};
 pub use files::{Brought, InstallTarget, bring, is_file};

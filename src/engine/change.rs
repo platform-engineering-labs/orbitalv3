@@ -27,32 +27,101 @@ pub struct Fetch {
     pub size: u64,
 }
 
+/// A package that is installed and stays, and is recorded anew as asked
+/// for or as not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Marked {
+    pub name: PackageName,
+    /// Whether it is recorded as asked for from here on.
+    pub requested: bool,
+}
+
 /// A change that is proposed: what was asked for, and what would be done.
 /// It is in no database and has no id; applying it makes a transaction.
+///
+/// It is made by proposing, and read: nothing else makes one, so what is
+/// applied is what was proposed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Proposal {
-    pub jobs: Vec<Job>,
-    pub policy: Policy,
-    /// The transaction it reverses, if it reverses one.
-    pub reverses: Option<TransactionId>,
-    /// What would be done, in order.
-    pub operations: Vec<Operation>,
-    /// The packages that would be fetched, in the order they are installed.
-    pub fetch: Vec<Fetch>,
+    pub(crate) jobs: Vec<Job>,
+    pub(crate) policy: Policy,
+    pub(crate) reverses: Option<TransactionId>,
+    pub(crate) operations: Vec<Operation>,
+    pub(crate) fetch: Vec<Fetch>,
     /// Where the proposal is of everything a tree is to have, as one made
     /// from a Treefile is: the names that are asked for. Once it is
     /// applied, a package that is installed is recorded as asked for when
     /// its name is one of these, and as not when it is not.
-    pub asked: Option<BTreeSet<PackageName>>,
+    pub(crate) asked: Option<BTreeSet<PackageName>>,
+    pub(crate) marks: Vec<Marked>,
     /// The packages it installs that were given as files, and where the
     /// archive of each is. They are not fetched.
-    pub files: BTreeMap<Id, PathBuf>,
+    pub(crate) files: BTreeMap<Id, PathBuf>,
 }
 
 impl Proposal {
-    /// Whether there is nothing to install or remove.
+    /// What was asked for, as jobs.
+    pub fn jobs(&self) -> &[Job] {
+        &self.jobs
+    }
+
+    /// Which candidate of a name was best.
+    pub fn policy(&self) -> Policy {
+        self.policy
+    }
+
+    /// The transaction it reverses, if it reverses one.
+    pub fn reverses(&self) -> Option<&TransactionId> {
+        self.reverses.as_ref()
+    }
+
+    /// What would be done to packages, in order.
+    pub fn operations(&self) -> &[Operation] {
+        &self.operations
+    }
+
+    /// The packages that would be fetched, in the order they are installed.
+    pub fn fetch(&self) -> &[Fetch] {
+        &self.fetch
+    }
+
+    /// The packages that are installed and stay, and would be recorded
+    /// anew as asked for or as not, in the order of their names. Only a
+    /// proposal of everything a tree is to have, as one made from a
+    /// Treefile is, has any.
+    pub fn marks(&self) -> &[Marked] {
+        &self.marks
+    }
+
+    /// Whether no package would be installed or removed. Such a proposal
+    /// may still change which packages are recorded as asked for: see
+    /// [`Proposal::is_noop`].
     pub fn is_empty(&self) -> bool {
         self.operations.is_empty()
+    }
+
+    /// Whether applying it would change nothing at all: no package would
+    /// be installed or removed, and none recorded anew.
+    pub fn is_noop(&self) -> bool {
+        self.operations.is_empty() && self.marks.is_empty()
+    }
+}
+
+/// What applying a proposal did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Applied {
+    /// The transaction that was made, or none where no package was
+    /// installed or removed.
+    pub transaction: Option<TransactionId>,
+    /// The packages that are installed and stayed, and were recorded anew
+    /// as asked for or as not, in the order of their names.
+    pub marked: Vec<Marked>,
+}
+
+impl Applied {
+    /// Whether nothing at all was changed.
+    pub fn is_noop(&self) -> bool {
+        self.transaction.is_none() && self.marked.is_empty()
     }
 }
 
@@ -434,7 +503,7 @@ fn proposal(
         .collect();
     ids.retain(|id| !files.contains_key(*id));
     let fetch = to_fetch(tree, &used(tree)?, &ids)?;
-    let asked = match exactly {
+    let asked: Option<BTreeSet<PackageName>> = match exactly {
         Some(requirements) => Some(
             afterwards(pool, installed, solution)?
                 .into_iter()
@@ -448,6 +517,22 @@ fn proposal(
         ),
         None => None,
     };
+    // what is installed and stays, and would be recorded anew
+    let mut marks = Vec::new();
+    if let Some(asked) = &asked {
+        let touched: BTreeSet<&PackageName> = operations
+            .iter()
+            .map(|operation| &operation.package.name)
+            .collect();
+        for package in installed {
+            let name = package.header.package_name();
+            let requested = asked.contains(&name);
+            if !touched.contains(&name) && package.requested != requested {
+                marks.push(Marked { name, requested });
+            }
+        }
+        marks.sort_by(|one, other| one.name.cmp(&other.name));
+    }
     Ok(Proposal {
         jobs,
         policy,
@@ -455,6 +540,7 @@ fn proposal(
         fetch,
         operations,
         asked,
+        marks,
         files,
     })
 }
@@ -505,6 +591,7 @@ pub fn propose_reversal(tree: &Tree, id: &TransactionId) -> Result<Proposal> {
         operations: reversal.operations,
         fetch,
         asked: None,
+        marks: Vec::new(),
         files: BTreeMap::new(),
     })
 }
@@ -519,8 +606,9 @@ fn installs(operations: &[Operation]) -> Vec<Id> {
 }
 
 /// Apply a proposal: get the packages it installs, each verified, and then
-/// begin a transaction and do it. The transaction's id is returned, or
-/// nothing for a proposal with nothing in it, which records nothing.
+/// begin a transaction and do it. What was done is returned: the
+/// transaction, or none for a proposal that installs and removes nothing,
+/// and the packages that were recorded anew as asked for or as not.
 ///
 /// A proposal that says the names that are asked for has what is installed
 /// recorded so once the transaction is done, and where it has nothing to
@@ -543,15 +631,18 @@ pub fn apply(
     remote: &dyn Remote,
     proposal: &Proposal,
     now: OffsetDateTime,
-) -> Result<Option<TransactionId>> {
+) -> Result<Applied> {
     tree.writable()?;
+    let mut applied = Applied {
+        transaction: None,
+        marked: Vec::new(),
+    };
     if proposal.is_empty() && proposal.asked.is_none() {
-        return Ok(None);
+        return Ok(applied);
     }
     if let Some(open) = tree.state()?.unfinished()? {
         return Err(Error::UnfinishedTransaction(open.to_string()));
     }
-    let mut done = None;
     if !proposal.is_empty() {
         let ids = installs(&proposal.operations);
         let got = obtain_with(tree, remote, &ids, &proposal.files, now)?;
@@ -565,8 +656,8 @@ pub fn apply(
             &proposal.operations,
             &mut archives,
         )?;
+        applied.transaction = Some(id);
         tree.resume(&id, &mut archives)?;
-        done = Some(id);
     }
     if let Some(asked) = &proposal.asked {
         let mut state = tree.state()?;
@@ -575,10 +666,14 @@ pub fn apply(
             let requested = asked.contains(&name);
             if package.requested != requested {
                 state.set_requested(&name, requested)?;
+                applied.marked.push(Marked { name, requested });
             }
         }
+        applied
+            .marked
+            .sort_by(|one, other| one.name.cmp(&other.name));
     }
-    Ok(done)
+    Ok(applied)
 }
 
 /// Take up the open transaction `id` again: get the packages that its

@@ -2,7 +2,7 @@
 //! what `ops` opens.
 
 use super::{
-    change::{Proposal, apply, propose_exactly, propose_reversal, propose_with, retry},
+    change::{Applied, Proposal, apply, propose_exactly, propose_reversal, propose_with, retry},
     fetch::{fetch, validate},
     files::{Brought, InstallTarget, bring},
     names::{
@@ -18,7 +18,7 @@ use crate::{
     repository::RepositoryName,
     solve::Installed,
     tree::{
-        Access, Cleaned, Progress, Refreshed, Registry, Remote, State, Status, Transaction,
+        Access, Cleaned, Progress, RefreshReport, Registry, Remote, State, Status, Transaction,
         TransactionId, Tree, TreeConfig, TrustEntry, become_owner, is_tree, tree_of, user_dir,
     },
 };
@@ -515,7 +515,7 @@ impl Orbital {
     /// A repository that cannot be refreshed does not stop it: what the
     /// tree has of it is used, and a package that cannot be had is the
     /// error.
-    pub fn apply_treefile(&mut self, file: &Treefile) -> Result<Option<TransactionId>> {
+    pub fn apply_treefile(&mut self, file: &Treefile) -> Result<Applied> {
         self.refresh()?;
         let proposal = self.propose_treefile(file)?;
         self.apply(&proposal)
@@ -528,30 +528,26 @@ impl Orbital {
 
     /// Apply a proposal: the transaction it made, or nothing where there
     /// was nothing to do.
-    pub fn apply(&mut self, proposal: &Proposal) -> Result<Option<TransactionId>> {
+    pub fn apply(&mut self, proposal: &Proposal) -> Result<Applied> {
         let now = (self.clock)();
         apply(&mut self.tree, &Lazy(&self.remote), proposal, now)
     }
 
     /// Install `targets`: proposed, and applied.
-    pub fn install(&mut self, targets: &[InstallTarget]) -> Result<Option<TransactionId>> {
+    pub fn install(&mut self, targets: &[InstallTarget]) -> Result<Applied> {
         let proposal = self.propose_install(targets)?;
         self.apply(&proposal)
     }
 
     /// Remove the packages `names` name: proposed, and applied.
-    pub fn remove(
-        &mut self,
-        names: &[Reference],
-        dependents: Dependents,
-    ) -> Result<Option<TransactionId>> {
+    pub fn remove(&mut self, names: &[Reference], dependents: Dependents) -> Result<Applied> {
         let proposal = self.propose_remove(names, dependents)?;
         self.apply(&proposal)
     }
 
     /// Update the packages `names` name, or with none, every installed
     /// package: proposed, and applied.
-    pub fn update(&mut self, names: &[Reference]) -> Result<Option<TransactionId>> {
+    pub fn update(&mut self, names: &[Reference]) -> Result<Applied> {
         let proposal = self.propose_update(names)?;
         self.apply(&proposal)
     }
@@ -618,7 +614,7 @@ impl Orbital {
     // --- the rest ---
 
     /// Refresh the tree.
-    pub fn refresh(&mut self) -> Result<Vec<Refreshed>> {
+    pub fn refresh(&mut self) -> Result<RefreshReport> {
         let now = (self.clock)();
         self.tree.refresh(&Lazy(&self.remote), now)
     }

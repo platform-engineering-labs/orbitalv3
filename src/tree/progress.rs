@@ -5,7 +5,7 @@
 //! thing as it happens. What listens only hears: it cannot stop what is
 //! being done, and nothing depends on it.
 
-use super::{refresh::Refreshed, state::Operation};
+use super::{refresh::RepositoryRefresh, state::Operation};
 use crate::{Id, repository::RepositoryName};
 use std::cell::RefCell;
 
@@ -19,7 +19,7 @@ pub enum Event<'a> {
         repository: &'a RepositoryName,
     },
     /// A repository was refreshed, or could not be.
-    Refreshed(&'a Refreshed),
+    Refreshed(&'a RepositoryRefresh),
     /// A package that is to be installed was in the cache, and verified.
     Cached { id: &'a Id },
     /// A package is being fetched. It is said first with nothing fetched,

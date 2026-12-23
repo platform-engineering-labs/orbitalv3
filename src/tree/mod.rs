@@ -33,7 +33,7 @@ pub use keys::{
 };
 pub use open::{Access, CACHE_DIR, LOCK_FILE, STATE_FILE, Tree, become_owner, may_write};
 pub use progress::{Event, Progress};
-pub use refresh::{Refreshed, Remote, Snapshot};
+pub use refresh::{RefreshReport, Remote, RepositoryRefresh, Snapshot};
 #[cfg(feature = "engine")]
 pub(crate) use refresh::{covering, looked_up};
 pub use registry::{
