@@ -78,7 +78,8 @@ and osat already followed:
 | 6 | Tree: state, trust, cache, lock, transactions | `orbital` | `orbital-go` |
 | 7 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` |
 | 8 | Credentials: **put off** (2026-12-23), see the TODO at the end of this plan | `orbital` | `orbital-go` |
-| 9 | CLI, bootstrap, retiring pel-manager, migration from v2 | `ops` binary | none |
+| 9 | CLI and bootstrap | `ops` binary | none |
+| 10 | Cleanup: retiring pel-manager, and migration from v2 | `ops` binary | none |
 
 Layers 1 and 4 do no I/O. Layer 2 comes after layer 1 because the bootstrap record describes the
 signature action, which layer 1 defines.
@@ -1218,19 +1219,14 @@ for S3 uses what the machine has, or nothing.
 - **TODO: signing keys.** They are kept in `~/.config/orbital/signing.db`, not encrypted. A store
   with backends is where they belong: see layer 6.
 
-### Layer 9: CLI, bootstrap and migration
+### Layer 9: CLI and bootstrap
 
-- **Scope:** the `ops` binary in Rust, packaging it with itself, the release pipeline, and moving
-  existing trees and repositories from v2. No Go counterpart.
-- **Design changes:** `ops` replaces pel-manager (change 6). What pel-manager does today, and `ops`
-  must then do:
-  - It is fetched by a shell script as a single binary and runs with no tree and no `pkl` installed.
-  - It creates the tree at `/opt/pel` with two repositories built in, and takes a `--channel`,
-    an `--install-path` and a `--yes` flag.
-  - It installs, updates, removes and lists, with an interactive picker limited to `formae`,
-    `orbital` and `pkl`.
-  - `formae.sh` runs `pelmgr install formae standard`. A Treefile replaces this.
-  - Commands for the trust list replace editing `tree.pkl` and replace the `pki trust` commands.
+- **Scope:** the `ops` binary in Rust, packaging it with itself, and the release pipeline. No Go
+  counterpart. Retiring pel-manager and moving what exists from v2 were here, and were moved to
+  a layer of their own, the last, on 2026-12-23: they are serious work, and are done once
+  `ops` is.
+- **Commands for the trust list** replace editing `tree.pkl` and replace the `pki trust`
+  commands.
 - **`setup.sh`** (decided 2026-12-21) is one of the release artifacts of `ops`. It:
   1. Fetches the signature records at `ops._sig._opki.<authority>`, with `curl` over
      DNS-over-HTTPS to a resolver that validates DNSSEC, and accepts the answer only when the
@@ -1256,6 +1252,23 @@ for S3 uses what the machine has, or nothing.
     `/dev/tty`, and takes the path and a "yes" as arguments for unattended use.
 - **Finishes:** `tree init --os` and `--arch`, which are declared and never take effect; a `--json`
   output mode.
+
+### Layer 10: cleanup
+
+Made a layer of its own on 2026-12-23. It is the last, and is not begun until `ops` is built
+and released. No Go counterpart.
+
+- **Scope:** retiring pel-manager, and moving the trees and the repositories that exist from v2.
+- **Retiring pel-manager.** `ops` takes its place (change 6). What pel-manager does today, and
+  `ops` must do before it goes:
+  - It is fetched by a shell script as a single binary and runs with no tree and no `pkl` installed.
+  - It creates the tree at `/opt/pel` with two repositories built in, and takes a `--channel`,
+    an `--install-path` and a `--yes` flag.
+  - It installs, updates, removes and lists, with an interactive picker limited to `formae`,
+    `orbital` and `pkl`.
+  - `formae.sh` runs `pelmgr install formae standard`. A Treefile replaces this.
+- **Migration from v2:** the trees that are installed, and the repositories and what is
+  published in them, neither of which this orbital reads as they are. It is not designed.
 - **Last step:** archive pelx and pel-manager once the migration is complete.
 
 ## Pkl in one place
