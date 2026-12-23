@@ -26,6 +26,7 @@ use crate::{
         TransactionId, Tree, TreeConfig, TrustEntry, become_owner, is_tree, tree_of, user_dir,
     },
 };
+use std::cell::RefCell;
 use std::{
     cell::OnceCell,
     ffi::OsString,
@@ -72,10 +73,10 @@ pub struct Open {
     force: bool,
     registry: Option<PathBuf>,
     sudo: Option<PathBuf>,
-    chooser: Option<Box<dyn Chooser>>,
+    chooser: RefCell<Option<Box<dyn Chooser>>>,
     progress: Option<Box<dyn Progress>>,
     remote: Option<Box<dyn Remote>>,
-    clock: fn() -> OffsetDateTime,
+    clock: Box<dyn Fn() -> OffsetDateTime>,
 }
 
 impl Open {
@@ -90,10 +91,10 @@ impl Open {
             force: false,
             registry: None,
             sudo: None,
-            chooser: None,
+            chooser: RefCell::new(None),
             progress: None,
             remote: None,
-            clock: OffsetDateTime::now_utc,
+            clock: Box::new(OffsetDateTime::now_utc),
         }
     }
 
@@ -105,8 +106,8 @@ impl Open {
     /// the standard one, which reads DNS and reaches a repository where its
     /// address says, where this was built with `dns`. Where it was not, what
     /// has to reach outside is [`Error::InvalidRequest`], and says so.
-    pub fn remote(mut self, remote: Box<dyn Remote>) -> Open {
-        self.remote = Some(remote);
+    pub fn remote(mut self, remote: impl Remote + 'static) -> Open {
+        self.remote = Some(Box::new(remote));
         self
     }
 
@@ -123,6 +124,10 @@ impl Open {
     /// `ops` says none, and the list is the user's.
     ///
     /// For a tree that is made, they are the repositories it begins with.
+    ///
+    /// A tree that is opened with a Treefile has the Treefile's, and not
+    /// these. And a tree with a change that was begun and not finished is
+    /// opened with its trust list as it is, until the change is finished.
     pub fn managed_repositories(mut self, repositories: Vec<TrustEntry>) -> Open {
         self.repositories = Some(repositories);
         self
@@ -137,7 +142,8 @@ impl Open {
     }
 
     /// To make a tree where there is one already: the one that is there is
-    /// destroyed first, as [`Tree::destroy`] does it.
+    /// destroyed first, as [`Tree::destroy`] does it. It is of making a tree
+    /// only: opening one takes no notice of it.
     pub fn force(mut self) -> Open {
         self.force = true;
         self
@@ -159,22 +165,23 @@ impl Open {
 
     /// Who chooses when a name without a publisher is more than one
     /// package.
-    pub fn chooser(mut self, chooser: Box<dyn Chooser>) -> Open {
-        self.chooser = Some(chooser);
+    pub fn chooser(mut self, chooser: impl Chooser + 'static) -> Open {
+        self.chooser = RefCell::new(Some(Box::new(chooser)));
         self
     }
 
     /// What listens to what is done to the tree: a refresh, getting
     /// packages, and a transaction. It only hears, and cannot stop any of
     /// it.
-    pub fn progress(mut self, progress: Box<dyn Progress>) -> Open {
-        self.progress = Some(progress);
+    pub fn progress(mut self, progress: impl Progress + 'static) -> Open {
+        self.progress = Some(Box::new(progress));
         self
     }
 
-    /// What the time is, where it is not the machine's.
-    pub fn clock(mut self, clock: fn() -> OffsetDateTime) -> Open {
-        self.clock = clock;
+    /// What the time is, where it is not the machine's: asked each time
+    /// the time is needed.
+    pub fn clock(mut self, clock: impl Fn() -> OffsetDateTime + 'static) -> Open {
+        self.clock = Box::new(clock);
         self
     }
 
@@ -322,8 +329,8 @@ impl Open {
         self.repositories = None;
         let mut orbital = self.open()?;
         let held = *orbital.tree.config();
-        let differs = file.os.is_some_and(|os| os != held.platform.os)
-            || file.arch.is_some_and(|arch| arch != held.platform.arch);
+        let differs = file.os.is_some_and(|os| os != held.platform.os())
+            || file.arch.is_some_and(|arch| arch != held.platform.arch());
         if differs {
             return Err(Error::InvalidPlatform(
                 held.platform.to_string(),
@@ -411,8 +418,8 @@ pub struct Orbital {
     /// What reaches outside the tree: the one that was given, or the
     /// standard one, made the first time something has to reach outside.
     remote: OnceCell<Box<dyn Remote>>,
-    chooser: Option<Box<dyn Chooser>>,
-    clock: fn() -> OffsetDateTime,
+    chooser: RefCell<Option<Box<dyn Chooser>>>,
+    clock: Box<dyn Fn() -> OffsetDateTime>,
     /// Where the registry of trees is, where it is not the user's.
     registry: Option<PathBuf>,
     /// Where packages that were given by a URL are fetched to: it goes
@@ -482,7 +489,11 @@ impl Orbital {
         }
         // read once, for the names and for the solving
         let catalog = Catalog::of(&self.tree)?;
-        let jobs = install_jobs_in(&catalog, &requests, chooser_of(&mut self.chooser))?;
+        let jobs = install_jobs_in(
+            &catalog,
+            &requests,
+            chooser_of(&mut self.chooser.borrow_mut()),
+        )?;
         propose_from(&self.tree, catalog, &jobs, &brought)
     }
 
@@ -502,20 +513,20 @@ impl Orbital {
 
     /// Propose removing the packages `names` name, and with
     /// [`Dependents::Remove`] what needs each too.
-    pub fn propose_remove(
-        &mut self,
-        names: &[Reference],
-        dependents: Dependents,
-    ) -> Result<Proposal> {
-        let chooser = chooser_of(&mut self.chooser);
-        let jobs = remove_jobs(&self.tree, names, dependents, chooser)?;
+    pub fn propose_remove(&self, names: &[Reference], dependents: Dependents) -> Result<Proposal> {
+        let mut chooser = self.chooser.borrow_mut();
+        let jobs = remove_jobs(&self.tree, names, dependents, chooser_of(&mut chooser))?;
         propose_with(&self.tree, &jobs, &[])
     }
 
     /// Propose updating the packages `names` name, or with none, every
     /// installed package.
-    pub fn propose_update(&mut self, names: &[Reference]) -> Result<Proposal> {
-        let jobs = update_jobs(&self.tree, names, chooser_of(&mut self.chooser))?;
+    pub fn propose_update(&self, names: &[Reference]) -> Result<Proposal> {
+        let jobs = update_jobs(
+            &self.tree,
+            names,
+            chooser_of(&mut self.chooser.borrow_mut()),
+        )?;
         propose_with(&self.tree, &jobs, &[])
     }
 
@@ -605,26 +616,40 @@ impl Orbital {
         self.tree.state()?.installed()
     }
 
+    /// The trust snapshot the tree has for a publisher, if it has one, and
+    /// whether it has run out: see [`Tree::snapshot`]. Nothing is looked
+    /// up.
+    pub fn snapshot(&self, publisher: &opki::Domain) -> Result<Option<crate::tree::Snapshot>> {
+        self.tree.snapshot(publisher, (self.clock)())
+    }
+
+    /// Write the tree's configuration again, as `config`: see
+    /// [`Tree::set_config`]. The platform is what a tree is for, and is
+    /// not changed.
+    pub fn set_config(&mut self, config: &TreeConfig) -> Result<()> {
+        self.tree.set_config(config)
+    }
+
     /// How every name stands.
     pub fn available(&self) -> Result<Vec<PackageStatus>> {
         available(&self.tree)
     }
 
     /// How a name stands.
-    pub fn status(&mut self, name: &Reference) -> Result<PackageStatus> {
-        let name = resolve(&self.tree, name, chooser_of(&mut self.chooser))?;
+    pub fn status(&self, name: &Reference) -> Result<PackageStatus> {
+        let name = resolve(&self.tree, name, chooser_of(&mut self.chooser.borrow_mut()))?;
         status(&self.tree, &name)
     }
 
     /// The header of the package a name names.
-    pub fn info(&mut self, name: &Reference) -> Result<Header> {
-        let name = resolve(&self.tree, name, chooser_of(&mut self.chooser))?;
+    pub fn info(&self, name: &Reference) -> Result<Header> {
+        let name = resolve(&self.tree, name, chooser_of(&mut self.chooser.borrow_mut()))?;
         info(&self.tree, &name)
     }
 
     /// What the installed package a name names has in the tree.
-    pub fn contents(&mut self, name: &Reference) -> Result<Manifest> {
-        let name = resolve_installed(&self.tree, name, chooser_of(&mut self.chooser))?;
+    pub fn contents(&self, name: &Reference) -> Result<Manifest> {
+        let name = resolve_installed(&self.tree, name, chooser_of(&mut self.chooser.borrow_mut()))?;
         contents(&self.tree, &name)
     }
 
@@ -652,7 +677,8 @@ impl Orbital {
         self.tree.writable()?;
         let mut changed = Vec::new();
         for name in names {
-            let name = resolve_installed(&self.tree, name, chooser_of(&mut self.chooser))?;
+            let name =
+                resolve_installed(&self.tree, name, chooser_of(&mut self.chooser.borrow_mut()))?;
             changed.push(self.tree.state()?.set_frozen(&name, frozen)?);
         }
         Ok(changed)
@@ -740,7 +766,11 @@ impl Orbital {
                         Some(catalog) => catalog,
                         None => catalog.insert(Catalog::of(&self.tree)?),
                     };
-                    resolve_in(catalog, &request.reference, chooser_of(&mut self.chooser))?
+                    resolve_in(
+                        catalog,
+                        &request.reference,
+                        chooser_of(&mut self.chooser.borrow_mut()),
+                    )?
                 }
             };
             requirements.push(request.requirement(name));

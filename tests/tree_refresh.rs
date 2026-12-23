@@ -90,13 +90,13 @@ fn build_needing(
         .unwrap();
     let on = platform(on);
     let header = Header {
-        name: id.name.name,
-        version: id.version,
-        publisher: id.name.publisher,
+        name: id.name().name.clone(),
+        version: id.version().clone(),
+        publisher: id.name().publisher.clone(),
         originator: None,
         license: None,
-        arch: on.arch,
-        os: on.os,
+        arch: on.arch(),
+        os: on.os(),
         summary: String::new(),
         description: String::new(),
         requirements: needs
@@ -440,7 +440,7 @@ fn what_a_key_the_publisher_does_not_have_signed_is_left_out() {
         .1
         .unverified
         .iter()
-        .map(|one| one.id.name.to_string())
+        .map(|one| one.id.name().to_string())
         .collect();
     assert_eq!(left_out, ["a.example/tool"]);
     assert_eq!(kept(&tree, "a.example", "linux-arm64"), ["lib@1.0.0"]);
@@ -713,7 +713,7 @@ mod obtaining {
         operations
             .iter()
             .map(|operation| {
-                let version = operation.package.version.to_string();
+                let version = operation.package.version().to_string();
                 format!(
                     "{}{}@{}{}",
                     if operation.change.as_str() == "install" {
@@ -721,7 +721,7 @@ mod obtaining {
                     } else {
                         "-"
                     },
-                    operation.package.name.name,
+                    operation.package.name().name,
                     version.replace(&format!("_{BUILT}"), ""),
                     if operation.requested { "!" } else { "" }
                 )
@@ -1214,7 +1214,7 @@ mod obtaining {
         let config = TreeConfig::new(platform("linux-arm64")).unwrap();
         let open = || {
             Orbital::at(root.clone())
-                .remote(Box::new(publisher_only()))
+                .remote(publisher_only())
                 .clock(now)
         };
 
@@ -1467,10 +1467,10 @@ mod obtaining {
     impl Progress for Heard {
         fn event(&mut self, event: &Event<'_>) {
             let short = |id: &Id| {
-                let version = id.version.to_string();
+                let version = id.version().to_string();
                 format!(
                     "{}@{}",
-                    id.name.name,
+                    id.name().name,
                     version.replace(&format!("_{BUILT}"), "")
                 )
             };
@@ -1522,9 +1522,9 @@ mod obtaining {
         let root = dir.path().join("tree");
         let heard = std::rc::Rc::new(RefCell::new(Vec::new()));
         let mut orbital = Orbital::at(root)
-            .remote(Box::new(publisher_only()))
+            .remote(publisher_only())
             .clock(now)
-            .progress(Box::new(Heard(heard.clone())))
+            .progress(Heard(heard.clone()))
             .with_treefile(&treefile(dir.path(), &["app"], ""))
             .unwrap();
         let take = || std::mem::take(&mut *heard.borrow_mut());
@@ -1624,7 +1624,7 @@ mod obtaining {
         outside.at.insert(url.to_string(), other.clone());
 
         let mut orbital = Orbital::at(dir.path().join("tree"))
-            .remote(Box::new(outside))
+            .remote(outside)
             .managed_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
@@ -1668,7 +1668,7 @@ mod obtaining {
         let fetched: Vec<_> = proposal
             .fetch()
             .iter()
-            .map(|f| f.id.name.name.to_string())
+            .map(|f| f.id.name().name.to_string())
             .collect();
         assert_eq!(fetched, ["lib", "tool"]);
         orbital.apply(&proposal).unwrap().transaction.unwrap();
@@ -1775,7 +1775,7 @@ mod obtaining {
         next.address = "https://r.example/a.example/next".parse().unwrap();
         next.priority = 1;
         let mut orbital = Orbital::at(dir.path().join("tree"))
-            .remote(Box::new(outside))
+            .remote(outside)
             .managed_repositories(vec![entry("a.example"), entry("b.example"), next])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
@@ -1845,8 +1845,22 @@ mod obtaining {
         );
         assert!(repository.prune().unwrap().iter().all(|one| !one.changed));
         assert!(repository.repair().unwrap().iter().all(|one| !one.changed));
-        repository.yank(&id).unwrap();
+        // what changes it is done to the platforms that are said, and one
+        // that does not have the package has nothing to yank
+        let elsewhere = orbital
+            .repository(&main)
+            .unwrap()
+            .on(&[platform("linux-x8664")]);
+        assert_eq!(elsewhere.yank(&id).unwrap_err().code(), "no-such-package");
+        let here = orbital
+            .repository(&main)
+            .unwrap()
+            .on(&[platform("linux-arm64")]);
+        assert_eq!(here.yank(&id).unwrap().len(), 1);
         assert_eq!(all().len(), 4);
+        // the trust the tree has of the publisher is read through it
+        let publisher: Domain = "a.example".parse().unwrap();
+        assert!(orbital.snapshot(&publisher).unwrap().is_some());
 
         // one that is not made yet is made where its entry says, published
         // to, and emptied
@@ -1944,7 +1958,7 @@ mod obtaining {
 
         // an archive that is in no tree is checked against its publisher
         assert_eq!(
-            orbital.validate(&got[0]).unwrap().name.to_string(),
+            orbital.validate(&got[0]).unwrap().name().to_string(),
             "a.example/mac"
         );
         assert_eq!(
@@ -2007,7 +2021,7 @@ mod obtaining {
         // a tree that has nothing else in it goes with its directory
         let other = dir.path().join("other");
         let empty = Orbital::at(other.clone())
-            .remote(Box::new(publisher_only()))
+            .remote(publisher_only())
             .init(&config)
             .unwrap();
         empty.destroy().unwrap();
@@ -2028,7 +2042,7 @@ mod obtaining {
         let second = dir.path().join("second");
         drop(
             Orbital::at(second.clone())
-                .remote(Box::new(publisher_only()))
+                .remote(publisher_only())
                 .init(&config)
                 .unwrap(),
         );
@@ -2047,9 +2061,7 @@ mod obtaining {
         let orbital = open().registry(&kept).init(&config).unwrap();
         registry.add(&name, &root).unwrap();
         registry.switch(&name).unwrap();
-        let current = Orbital::current()
-            .remote(Box::new(publisher_only()))
-            .registry(&kept);
+        let current = Orbital::current().remote(publisher_only()).registry(&kept);
         assert_eq!(
             current.root().unwrap(),
             std::fs::canonicalize(&root).unwrap()
@@ -2102,7 +2114,7 @@ mod obtaining {
         let config = TreeConfig::new(platform("linux-arm64")).unwrap();
         let open = |root: &Path| {
             Orbital::at(root.to_path_buf())
-                .remote(Box::new(publisher_only()))
+                .remote(publisher_only())
                 .registry(&kept)
         };
         drop(open(&root).init(&config).unwrap());
@@ -2248,7 +2260,7 @@ mod obtaining {
         outside.publisher("b.example");
         outside.publish("b.example", "tool@1.0.0", "all-all");
         let mut orbital = Orbital::at(dir.path().join("tree"))
-            .remote(Box::new(outside))
+            .remote(outside)
             .managed_repositories(vec![entry("a.example"), entry("b.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
@@ -2283,7 +2295,7 @@ mod obtaining {
         let config = TreeConfig::new(platform("linux-arm64")).unwrap();
         // made and changed with what reaches outside it given
         let mut orbital = Orbital::at(&root)
-            .remote(Box::new(publisher_only()))
+            .remote(publisher_only())
             .managed_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&config)
@@ -2297,7 +2309,7 @@ mod obtaining {
         drop(orbital);
 
         // and then opened with none: what only reads the tree needs none
-        let mut orbital = Orbital::at(&root).open().unwrap();
+        let orbital = Orbital::at(&root).open().unwrap();
         assert_eq!(orbital.path(), root);
         assert_eq!(orbital.installed().unwrap().len(), 2);
         assert_eq!(orbital.available().unwrap().len(), 3);
@@ -2324,7 +2336,7 @@ mod obtaining {
         let dir = tempfile::tempdir().unwrap();
         let file = treefile(dir.path(), &["app"], "");
         let mut orbital = Orbital::at(dir.path().join("tree"))
-            .remote(Box::new(publisher_only()))
+            .remote(publisher_only())
             .clock(now)
             .with_treefile(&file)
             .unwrap();
@@ -2374,7 +2386,7 @@ mod obtaining {
     fn a_refresh_says_whether_it_was_whole() {
         let dir = tempfile::tempdir().unwrap();
         let mut orbital = Orbital::at(dir.path().join("tree"))
-            .remote(Box::new(publisher_only()))
+            .remote(publisher_only())
             .managed_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
@@ -2434,7 +2446,7 @@ mod obtaining {
             fetcher: Shared(outside.clone()),
         };
         let mut orbital = Orbital::at(dir.path().join("tree"))
-            .remote(Box::new(remote))
+            .remote(remote)
             .managed_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
@@ -2573,7 +2585,7 @@ mod obtaining {
             fetcher: Shared(outside.clone()),
         };
         let mut orbital = Orbital::at(dir.path().join("tree"))
-            .remote(Box::new(remote))
+            .remote(remote)
             .managed_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
@@ -2611,7 +2623,7 @@ mod obtaining {
         let root = dir.path().join("tree");
         // the same repository twice: nothing is made, and nothing is left
         let made = Orbital::at(&root)
-            .remote(Box::new(publisher_only()))
+            .remote(publisher_only())
             .managed_repositories(vec![entry("a.example"), entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap());
@@ -2623,7 +2635,7 @@ mod obtaining {
     fn a_repository_with_nothing_left_in_it_is_listed_as_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let mut orbital = Orbital::at(dir.path().join("tree"))
-            .remote(Box::new(publisher_only()))
+            .remote(publisher_only())
             .managed_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
@@ -2647,7 +2659,7 @@ mod obtaining {
         let config = TreeConfig::new(platform("linux-arm64")).unwrap();
         let open = || {
             Orbital::at(root.clone())
-                .remote(Box::new(publisher_only()))
+                .remote(publisher_only())
                 .clock(now)
         };
         let mut orbital = open()

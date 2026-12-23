@@ -55,13 +55,13 @@ fn build(dir: &Path, short: &str, on: &str, key: Option<&PrivateKey>) -> PathBuf
     let id = id(short);
     let on = platform(on);
     let header = Header {
-        name: id.name.name,
-        version: id.version,
-        publisher: id.name.publisher,
+        name: id.name().name.clone(),
+        version: id.version().clone(),
+        publisher: id.name().publisher.clone(),
         originator: None,
         license: None,
-        arch: on.arch,
-        os: on.os,
+        arch: on.arch(),
+        os: on.os(),
         summary: String::new(),
         description: String::new(),
         requirements: Vec::new(),
@@ -1338,7 +1338,7 @@ mod interop {
         let unverified = refreshed
             .unverified
             .iter()
-            .map(|left| left.id.name.name.to_string())
+            .map(|left| left.id.name().name.to_string())
             .collect();
         let metadata = Metadata::open_read_only(&kept_at).unwrap();
         let mut listed = Vec::new();

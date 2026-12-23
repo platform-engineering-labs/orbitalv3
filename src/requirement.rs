@@ -105,14 +105,36 @@ impl fmt::Display for Operator {
 /// method, then operator, then version.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Requirement {
-    pub name: PackageName,
-    pub method: Method,
-    pub operator: Operator,
+    pub(crate) name: PackageName,
+    pub(crate) method: Method,
+    pub(crate) operator: Operator,
     /// Absent for [`Operator::Any`], present for the others.
-    pub version: Option<Version>,
+    pub(crate) version: Option<Version>,
 }
 
 impl Requirement {
+    /// The package it is about.
+    pub fn name(&self) -> &PackageName {
+        &self.name
+    }
+
+    /// What it says of the package: that it is needed, stood in for, or
+    /// not to be there.
+    pub fn method(&self) -> Method {
+        self.method
+    }
+
+    /// Which versions it is about, with [`Requirement::version`].
+    pub fn operator(&self) -> Operator {
+        self.operator
+    }
+
+    /// The version its operator is of: none for [`Operator::Any`], and one
+    /// for the others.
+    pub fn version(&self) -> Option<&Version> {
+        self.version.as_ref()
+    }
+
     /// A requirement about any version of a package.
     pub fn any(name: PackageName, method: Method) -> Requirement {
         Requirement {

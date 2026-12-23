@@ -148,8 +148,8 @@ impl Metadata {
             params![
                 publisher.to_string(),
                 name.as_str(),
-                platform.os.as_str(),
-                platform.arch.as_str()
+                platform.os().as_str(),
+                platform.arch().as_str()
             ],
         )
         .map_err(db)?;

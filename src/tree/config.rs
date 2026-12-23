@@ -72,7 +72,8 @@ impl TreeConfig {
     pub fn to_pkl(&self) -> String {
         let mut text = format!(
             "amends \"orbital:/tree.pkl\"\n\nos = \"{}\"\narch = \"{}\"\n",
-            self.platform.os, self.platform.arch
+            self.platform.os(),
+            self.platform.arch()
         );
         if self.security != Security::Default {
             text.push_str(&format!("security = \"{}\"\n", self.security.as_str()));

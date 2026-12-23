@@ -95,11 +95,40 @@ impl fmt::Display for Arch {
 ///   and every operating system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Platform {
-    pub os: Os,
-    pub arch: Arch,
+    os: Os,
+    arch: Arch,
 }
 
 impl Platform {
+    /// Linux on x86-64.
+    pub const LINUX_X8664: Platform = Platform::unchecked(Os::Linux, Arch::X8664);
+    /// Linux on 64-bit ARM.
+    pub const LINUX_ARM64: Platform = Platform::unchecked(Os::Linux, Arch::Arm64);
+    /// Linux on any architecture.
+    pub const LINUX_ALL: Platform = Platform::unchecked(Os::Linux, Arch::All);
+    /// macOS on Apple silicon.
+    pub const DARWIN_ARM64: Platform = Platform::unchecked(Os::Darwin, Arch::Arm64);
+    /// macOS on any architecture.
+    pub const DARWIN_ALL: Platform = Platform::unchecked(Os::Darwin, Arch::All);
+    /// Every operating system and architecture.
+    pub const ALL: Platform = Platform::unchecked(Os::All, Arch::All);
+
+    /// The pair as it is, which may be no platform: what a header that has
+    /// not been checked says it is for.
+    pub(crate) const fn unchecked(os: Os, arch: Arch) -> Platform {
+        Platform { os, arch }
+    }
+
+    /// The operating system.
+    pub fn os(self) -> Os {
+        self.os
+    }
+
+    /// The architecture.
+    pub fn arch(self) -> Arch {
+        self.arch
+    }
+
     /// The platform of `os` and `arch`.
     ///
     /// # Errors
@@ -144,20 +173,18 @@ impl Platform {
             && (self.arch == Arch::All || self.arch == host.arch)
     }
 
-    /// The platforms whose packages run on this host, most specific first:
-    /// `os-arch`, `os-all`, `all-all`.
-    pub fn accepts(self) -> [Platform; 3] {
-        [
-            self,
-            Platform {
-                os: self.os,
-                arch: Arch::All,
-            },
-            Platform {
-                os: Os::All,
-                arch: Arch::All,
-            },
-        ]
+    /// The platforms whose packages run where this one's do, most specific
+    /// first and each once: `os-arch`, `os-all`, `all-all` for a machine's
+    /// platform, `os-all`, `all-all` for one of every architecture, and
+    /// `all-all` alone for that.
+    pub fn accepts(self) -> Vec<Platform> {
+        let mut accepted = vec![self];
+        for wider in [Platform::unchecked(self.os, Arch::All), Platform::ALL] {
+            if !accepted.contains(&wider) {
+                accepted.push(wider);
+            }
+        }
+        accepted
     }
 }
 

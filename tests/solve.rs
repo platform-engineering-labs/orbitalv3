@@ -270,8 +270,8 @@ fn package_on(platform: &str, short: &str, requirements: &[&str]) -> String {
         publisher: package.publisher,
         originator: None,
         license: None,
-        arch: platform.arch,
-        os: platform.os,
+        arch: platform.arch(),
+        os: platform.os(),
         summary: String::new(),
         description: String::new(),
         requirements: requirements
@@ -1422,14 +1422,3 @@ fn cases() -> Vec<Case> {
 }
 
 vector_tests!("testdata/vectors/solve.json", Layout::Pretty);
-
-#[test]
-fn a_job_to_install_is_held_to_the_rules_of_a_requirement() {
-    let pool = Pool::new("linux-arm64".parse().unwrap()).unwrap();
-    let name: PackageName = "a.example/app".parse().unwrap();
-    // an operator that needs a version, and none
-    let mut asked = Requirement::any(name, orbital::Method::Depends);
-    asked.operator = orbital::Operator::Gte;
-    let error = solve::solve(&pool, &[], &[Job::Install(asked)], &Options::default());
-    assert_eq!(pelz::Code::code(&error.unwrap_err()), "invalid-requirement");
-}

@@ -23,12 +23,22 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// The id of the build this is the manifest of. A manifest is made of a
+    /// header that has one.
+    pub fn id(&self) -> crate::Id {
+        self.header
+            .id()
+            .expect("a manifest is made of a header with a build time")
+    }
+
     /// A manifest from a header and actions in any order.
     ///
     /// # Errors
     ///
     /// If the header is not valid, or the actions together break the rules.
     pub fn new(mut header: Header, actions: Vec<Action>) -> Result<Manifest> {
+        // said here, so that a manifest's id is there to be read
+        header.id()?;
         header.validate()?;
         header.requirements.sort();
 

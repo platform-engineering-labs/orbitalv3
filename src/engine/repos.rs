@@ -112,6 +112,8 @@ pub struct TrustedRepository<'a> {
     remote: Lazy<'a>,
     entry: TrustEntry,
     now: OffsetDateTime,
+    /// The platforms what changes it is done to, where they were said.
+    platforms: Option<Vec<Platform>>,
 }
 
 impl<'a> TrustedRepository<'a> {
@@ -136,7 +138,29 @@ impl<'a> TrustedRepository<'a> {
             remote: Lazy(remote),
             entry,
             now,
+            platforms: None,
         })
+    }
+
+    /// The same repository, with what changes it done to `platforms` only,
+    /// and not to every platform that has what the change is about: yanking,
+    /// the channels of a package, pruning and repairing.
+    pub fn on(mut self, platforms: &[Platform]) -> TrustedRepository<'a> {
+        self.platforms = Some(platforms.to_vec());
+        self
+    }
+
+    /// The same repository, pruned to `count` versions and not to as many
+    /// as its entry says, when it is published to and when it is pruned.
+    /// 0 is to prune nothing.
+    pub fn pruning(mut self, count: u32) -> TrustedRepository<'a> {
+        self.entry.prune = count;
+        self
+    }
+
+    /// The platforms what changes it is done to: none is every platform.
+    fn platforms(&self) -> Option<&[Platform]> {
+        self.platforms.as_deref()
     }
 
     /// Which repository it is.
@@ -228,16 +252,19 @@ impl<'a> TrustedRepository<'a> {
         Ok(published)
     }
 
-    /// Yank a package from it, for every platform that has it.
+    /// Yank a package from it, for every platform that has it, or for the
+    /// platforms [`TrustedRepository::on`] said.
     pub fn yank(&self, id: &Id) -> Result<Vec<Changed>> {
-        let changed = self.published()?.yank(id, None)?;
+        let changed = self.published()?.yank(id, self.platforms())?;
         log::info!("yanked {id} from {}", self.name());
         Ok(changed)
     }
 
     /// Put a package of it in a channel, for every platform that has it.
     pub fn add_to_channel(&self, id: &Id, channel: &Channel) -> Result<Vec<Changed>> {
-        let changed = self.published()?.add_to_channel(id, channel, None)?;
+        let changed = self
+            .published()?
+            .add_to_channel(id, channel, self.platforms())?;
         log::info!("{id} is in the channel {channel} of {}", self.name());
         Ok(changed)
     }
@@ -245,14 +272,16 @@ impl<'a> TrustedRepository<'a> {
     /// Take a package of it from a channel, for every platform that has
     /// it. One that is taken from its last channel is removed.
     pub fn remove_from_channel(&self, id: &Id, channel: &Channel) -> Result<Vec<Changed>> {
-        let changed = self.published()?.remove_from_channel(id, channel, None)?;
+        let changed = self
+            .published()?
+            .remove_from_channel(id, channel, self.platforms())?;
         log::info!("{id} is out of the channel {channel} of {}", self.name());
         Ok(changed)
     }
 
     /// Prune every platform of it to as many versions as its entry says.
     pub fn prune(&self) -> Result<Vec<Changed>> {
-        self.published()?.prune(self.entry.prune, None)
+        self.published()?.prune(self.entry.prune, self.platforms())
     }
 
     /// Compare a platform's archives with its metadata, and change nothing:
@@ -263,7 +292,7 @@ impl<'a> TrustedRepository<'a> {
 
     /// Make its metadata say what there is: see [`Repository::repair`].
     pub fn repair(&self) -> Result<Vec<Changed>> {
-        self.published()?.repair(None)
+        self.published()?.repair(self.platforms())
     }
 
     /// Delete the archives of a platform that nothing lists and that were

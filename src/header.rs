@@ -62,10 +62,7 @@ impl Header {
 
     /// The platform the package is for.
     pub fn platform(&self) -> Platform {
-        Platform {
-            os: self.os,
-            arch: self.arch,
-        }
+        Platform::unchecked(self.os, self.arch)
     }
 
     /// Check every rule a header has to keep.

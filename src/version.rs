@@ -38,6 +38,37 @@ impl Version {
         &self.pre
     }
 
+    /// This version with the pre-release `pre`, like `rc.1`, or with none
+    /// for the empty string.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidVersion`] for what is not dot-separated identifiers
+    /// of letters, digits and hyphens, with no leading zero on a number.
+    pub fn with_pre_release(mut self, pre: &str) -> Result<Version> {
+        if !pre.is_empty() && !pre.split('.').all(identifier) {
+            return Err(Error::InvalidVersion(
+                format!("{}-{pre}", self.semver()),
+                "a pre-release identifier is not valid",
+            ));
+        }
+        self.pre = pre.to_string();
+        Ok(self)
+    }
+
+    /// The release this is a build of: the same, without the build time.
+    pub fn release(&self) -> Version {
+        Version {
+            build_time: None,
+            ..self.clone()
+        }
+    }
+
+    /// Whether this says which build it is: it has a build time.
+    pub fn is_build(&self) -> bool {
+        self.build_time.is_some()
+    }
+
     /// This version as a build made at `time`.
     pub fn at(mut self, time: BuildTime) -> Version {
         self.build_time = Some(time);
@@ -121,6 +152,15 @@ impl PartialOrd for Version {
     }
 }
 
+/// Whether text is one identifier of a pre-release.
+fn identifier(identifier: &str) -> bool {
+    !identifier.is_empty()
+        && identifier
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !(numeric(identifier) && identifier.len() > 1 && identifier.starts_with('0'))
+}
+
 impl FromStr for Version {
     type Err = Error;
 
@@ -167,13 +207,6 @@ impl FromStr for Version {
             return Err(bad("must be major.minor.patch"));
         }
 
-        let identifier = |identifier: &str| {
-            !identifier.is_empty()
-                && identifier
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                && !(numeric(identifier) && identifier.len() > 1 && identifier.starts_with('0'))
-        };
         if !pre.is_empty() && !pre.split('.').all(identifier) {
             return Err(bad("a pre-release identifier is not valid"));
         }
@@ -243,6 +276,53 @@ impl BuildTime {
         })
     }
 
+    /// The year, from 0 to 9999.
+    pub fn year(self) -> u16 {
+        self.year
+    }
+
+    /// The month, from 1.
+    pub fn month(self) -> u8 {
+        self.month
+    }
+
+    /// The day of the month, from 1.
+    pub fn day(self) -> u8 {
+        self.day
+    }
+
+    pub fn hour(self) -> u8 {
+        self.hour
+    }
+
+    pub fn minute(self) -> u8 {
+        self.minute
+    }
+
+    pub fn second(self) -> u8 {
+        self.second
+    }
+
+    /// The count of seconds since 1970-01-01T00:00:00Z.
+    pub fn to_unix_seconds(self) -> i64 {
+        // days from the civil date, after Howard Hinnant's
+        // "chrono-Compatible Low-Level Date Algorithms"
+        let (year, month, day) = (
+            i64::from(self.year) - i64::from(self.month <= 2),
+            i64::from(self.month),
+            i64::from(self.day),
+        );
+        let era = year.div_euclid(400);
+        let year_of_era = year.rem_euclid(400);
+        let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        let days = era * 146_097 + day_of_era - 719_468;
+        days * 86_400
+            + i64::from(self.hour) * 3_600
+            + i64::from(self.minute) * 60
+            + i64::from(self.second)
+    }
+
     /// The build time for a count of seconds since 1970-01-01T00:00:00Z, or
     /// `None` outside the years 0 to 9999.
     pub fn from_unix_seconds(seconds: i64) -> Option<BuildTime> {
@@ -300,6 +380,31 @@ impl BuildTime {
             number(11..13)? as u8,
             number(13..15)? as u8,
         )
+    }
+}
+
+impl From<BuildTime> for time::OffsetDateTime {
+    fn from(built: BuildTime) -> time::OffsetDateTime {
+        time::OffsetDateTime::from_unix_timestamp(built.to_unix_seconds())
+            .expect("a build time is in the years 0 to 9999")
+    }
+}
+
+impl TryFrom<time::OffsetDateTime> for BuildTime {
+    type Error = Error;
+
+    /// To the second: what is less than one is dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidVersion`] outside the years 0 to 9999.
+    fn try_from(at: time::OffsetDateTime) -> Result<BuildTime> {
+        BuildTime::from_unix_seconds(at.unix_timestamp()).ok_or_else(|| {
+            Error::InvalidVersion(
+                at.to_string(),
+                "the build time is not in the years 0 to 9999",
+            )
+        })
     }
 }
 

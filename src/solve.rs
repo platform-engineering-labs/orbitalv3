@@ -752,3 +752,21 @@ fn removals(
     }
     Ok(removed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_to_install_is_held_to_the_rules_of_a_requirement() {
+        let pool = Pool::new("linux-arm64".parse().unwrap()).unwrap();
+        // an operator that needs a version, and none: what no program can
+        // make, and is looked for all the same
+        let asked = Requirement {
+            operator: Operator::Gte,
+            ..Requirement::any("a.example/app".parse().unwrap(), Method::Depends)
+        };
+        let error = solve(&pool, &[], &[Job::Install(asked)], &Options::default());
+        assert!(matches!(error, Err(Error::InvalidRequirement(_))));
+    }
+}

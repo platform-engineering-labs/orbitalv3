@@ -287,8 +287,8 @@ impl Treefile {
     /// may be for.
     pub fn config(&self, machine: Platform) -> Result<TreeConfig> {
         let platform = Platform::new(
-            self.os.unwrap_or(machine.os),
-            self.arch.unwrap_or(machine.arch),
+            self.os.unwrap_or(machine.os()),
+            self.arch.unwrap_or(machine.arch()),
         )?;
         Ok(TreeConfig {
             security: self.security,

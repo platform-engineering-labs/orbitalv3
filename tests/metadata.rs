@@ -210,13 +210,13 @@ fn header_of(short: &str, platform: &str, summary: &str) -> String {
     let id: Id = id(short).parse().unwrap();
     let platform: Platform = platform.parse().unwrap();
     let header = Header {
-        name: id.name.name,
-        version: id.version,
-        publisher: id.name.publisher,
+        name: id.name().name.clone(),
+        version: id.version().clone(),
+        publisher: id.name().publisher.clone(),
         originator: None,
         license: None,
-        arch: platform.arch,
-        os: platform.os,
+        arch: platform.arch(),
+        os: platform.os(),
         summary: summary.to_string(),
         description: String::new(),
         requirements: Vec::new(),

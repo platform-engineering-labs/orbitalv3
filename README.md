@@ -117,7 +117,7 @@ let remote = Provided {
     backends: Online::new()?,  // Backends: the stores of repositories
     fetcher: Online::new()?,   // Fetcher: a file by its URL
 };
-let orbital = Orbital::at("/opt/pel").remote(Box::new(remote)).open()?;
+let orbital = Orbital::at("/opt/pel").remote(remote).open()?;
 ```
 
 ### Moving from the names before the review of December 2026
@@ -148,6 +148,14 @@ Nothing was released under the old names, so they are gone and not deprecated.
 | `impl Remote for ..` | implement `TrustLookup`, `Backends` and `Fetcher`, which together are a `Remote`; `Provided { trust, backends, fetcher }` makes one of three that are apart |
 | a repository was changed through its store only | `Backends::operations(entry)` gives its `repository::Operations`, which is the repository in the store unless said otherwise |
 | each name read the tree's metadata | `Catalog::of(&tree)` once, and `resolve_in`, `install_jobs_in`, `propose_from` |
+| `.remote(Box::new(r))`, `.chooser(Box::new(c))`, `.progress(Box::new(p))`, `.clock(fn)` | `.remote(r)`, `.chooser(c)`, `.progress(p)`, and `.clock(..)` takes any closure |
+| `status`, `info`, `contents`, `propose_remove`, `propose_update` took `&mut self` | they take `&self` |
+| a repository handle changed every platform | `.on(&[platform])` says which, and `.pruning(count)` how many versions are kept |
+| `platform.os`, `platform.arch`, `Platform { .. }` | `platform.os()`, `platform.arch()`, `Platform::new(..)?` or `Platform::LINUX_ARM64` and the other constants |
+| `platform.accepts()` gave three, with repeats for `linux-all` and `all-all` | it gives each once |
+| `id.name`, `id.version`, `Id { .. }` | `id.name()`, `id.version()`, `id.build_time()`, `Id::new(..)?` |
+| `requirement.name`, `.method`, `.operator`, `.version`, `Requirement { .. }` | `requirement.name()`, `.method()`, `.operator()`, `.version()`, `Requirement::new(..)?` or `Requirement::any(..)` |
+| `manifest.header().id()?` | `manifest.id()` |
 
 ## Archives
 

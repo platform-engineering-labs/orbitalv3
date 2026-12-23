@@ -151,12 +151,34 @@ impl fmt::Display for Reference {
 /// One build of one package: `platform.engineering/formae@1.2.3_20261221T093000Z`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Id {
-    pub name: PackageName,
+    pub(crate) name: PackageName,
     /// A version with a build time.
-    pub version: Version,
+    pub(crate) version: Version,
 }
 
 impl Id {
+    /// The package it is a build of.
+    pub fn name(&self) -> &PackageName {
+        &self.name
+    }
+
+    /// Its version, which has a build time.
+    pub fn version(&self) -> &Version {
+        &self.version
+    }
+
+    /// When the build was made.
+    pub fn build_time(&self) -> crate::BuildTime {
+        self.version
+            .build_time
+            .expect("an id is made of a version with a build time")
+    }
+
+    /// The package and the version it is made of.
+    pub fn into_parts(self) -> (PackageName, Version) {
+        (self.name, self.version)
+    }
+
     /// # Errors
     ///
     /// If the version has no build time: it would name every build of a release.

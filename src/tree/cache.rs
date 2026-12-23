@@ -102,7 +102,7 @@ impl Tree {
         let accepts = self.config().platform.accepts();
         let mut kept = BTreeSet::new();
         for entry in state.repositories()? {
-            for platform in accepts {
+            for &platform in &accepts {
                 let key = metadata_key(entry.address.publisher(), entry.address.name(), platform);
                 kept.insert(format!("{key}.tag"));
                 kept.insert(key);
@@ -115,7 +115,7 @@ impl Tree {
         // An operation says which package and not which platform it is for,
         // so an archive of it for any platform the tree takes is kept.
         let mut keep = |id: &Id| {
-            for platform in accepts {
+            for &platform in &accepts {
                 let file = format!("{}@{}-{platform}.opkg", id.name.name, id.version);
                 kept.insert(archive_key(&id.name.publisher, &file));
             }

@@ -67,6 +67,129 @@ pub trait Remote: TrustLookup + Backends + Fetcher {}
 
 impl<T: TrustLookup + Backends + Fetcher + ?Sized> Remote for T {}
 
+// What is held by a pointer is what it points at: so that one of these is
+// given as it is, borrowed, boxed or shared.
+
+impl<T: TrustLookup + ?Sized> TrustLookup for &T {
+    fn trust(&self, publisher: &Domain, held: Option<&DomainTrust>) -> Result<DomainTrust> {
+        (**self).trust(publisher, held)
+    }
+
+    fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
+        (**self).chain(publisher, signer)
+    }
+}
+
+impl<T: Backends + ?Sized> Backends for &T {
+    fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>> {
+        (**self).source(entry)
+    }
+
+    fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>> {
+        (**self).store(entry)
+    }
+
+    fn operations(&self, entry: &TrustEntry) -> Result<Box<dyn Operations + '_>> {
+        (**self).operations(entry)
+    }
+}
+
+impl<T: Fetcher + ?Sized> Fetcher for &T {
+    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
+        (**self).fetch(url, to)
+    }
+}
+
+impl<T: TrustLookup + ?Sized> TrustLookup for Box<T> {
+    fn trust(&self, publisher: &Domain, held: Option<&DomainTrust>) -> Result<DomainTrust> {
+        (**self).trust(publisher, held)
+    }
+
+    fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
+        (**self).chain(publisher, signer)
+    }
+}
+
+impl<T: Backends + ?Sized> Backends for Box<T> {
+    fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>> {
+        (**self).source(entry)
+    }
+
+    fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>> {
+        (**self).store(entry)
+    }
+
+    fn operations(&self, entry: &TrustEntry) -> Result<Box<dyn Operations + '_>> {
+        (**self).operations(entry)
+    }
+}
+
+impl<T: Fetcher + ?Sized> Fetcher for Box<T> {
+    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
+        (**self).fetch(url, to)
+    }
+}
+
+impl<T: TrustLookup + ?Sized> TrustLookup for std::rc::Rc<T> {
+    fn trust(&self, publisher: &Domain, held: Option<&DomainTrust>) -> Result<DomainTrust> {
+        (**self).trust(publisher, held)
+    }
+
+    fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
+        (**self).chain(publisher, signer)
+    }
+}
+
+impl<T: Backends + ?Sized> Backends for std::rc::Rc<T> {
+    fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>> {
+        (**self).source(entry)
+    }
+
+    fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>> {
+        (**self).store(entry)
+    }
+
+    fn operations(&self, entry: &TrustEntry) -> Result<Box<dyn Operations + '_>> {
+        (**self).operations(entry)
+    }
+}
+
+impl<T: Fetcher + ?Sized> Fetcher for std::rc::Rc<T> {
+    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
+        (**self).fetch(url, to)
+    }
+}
+
+impl<T: TrustLookup + ?Sized> TrustLookup for std::sync::Arc<T> {
+    fn trust(&self, publisher: &Domain, held: Option<&DomainTrust>) -> Result<DomainTrust> {
+        (**self).trust(publisher, held)
+    }
+
+    fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
+        (**self).chain(publisher, signer)
+    }
+}
+
+impl<T: Backends + ?Sized> Backends for std::sync::Arc<T> {
+    fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>> {
+        (**self).source(entry)
+    }
+
+    fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>> {
+        (**self).store(entry)
+    }
+
+    fn operations(&self, entry: &TrustEntry) -> Result<Box<dyn Operations + '_>> {
+        (**self).operations(entry)
+    }
+}
+
+impl<T: Fetcher + ?Sized> Fetcher for std::sync::Arc<T> {
+    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
+        (**self).fetch(url, to)
+    }
+}
+
 /// What reaches outside a tree, put together from three that are apart.
 pub struct Provided<T, B, F> {
     /// What looks up a publisher's trust.

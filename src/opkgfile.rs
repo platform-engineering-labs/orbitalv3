@@ -68,8 +68,8 @@ pub fn load(path: &Path, options: &Options) -> Result<Spec> {
             resources: vec!["env:", "prop:", "file:"],
             environment: options.environment.clone(),
             properties: vec![
-                ("os".to_string(), options.platform.os.to_string()),
-                ("arch".to_string(), options.platform.arch.to_string()),
+                ("os".to_string(), options.platform.os().to_string()),
+                ("arch".to_string(), options.platform.arch().to_string()),
             ],
         },
     )?;

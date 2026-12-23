@@ -201,7 +201,7 @@ pub fn obtain_with(
             });
             continue 'ids;
         }
-        for platform in accepts {
+        for &platform in &accepts {
             let path = dir.join(format!("{}@{}-{platform}.opkg", id.name.name, id.version));
             if !path.is_file() {
                 continue;
@@ -230,7 +230,7 @@ pub fn obtain_with(
             if entry.address.publisher() != publisher {
                 continue;
             }
-            for platform in accepts {
+            for &platform in &accepts {
                 let kept = tree.metadata_path(publisher, entry.address.name(), platform);
                 if !kept.is_file() {
                     continue;

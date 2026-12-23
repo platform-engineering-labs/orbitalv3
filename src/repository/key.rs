@@ -68,7 +68,10 @@ impl ObjectKey {
     pub fn archive(id: &Id, platform: Platform) -> ObjectKey {
         ObjectKey(format!(
             "{platform}/{}@{}-{}-{}.opkg",
-            id.name.name, id.version, platform.os, platform.arch
+            id.name.name,
+            id.version,
+            platform.os(),
+            platform.arch()
         ))
     }
 

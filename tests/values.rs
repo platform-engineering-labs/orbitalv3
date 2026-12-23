@@ -786,6 +786,21 @@ mod platforms {
             None,
             Parsed::ok("darwin-arm64 darwin-all all-all"),
         );
+        // each once, for a platform that is not a machine's
+        case(
+            "accepts",
+            "every-architecture",
+            "linux-all",
+            None,
+            Parsed::ok("linux-all all-all"),
+        );
+        case(
+            "accepts",
+            "everything",
+            "all-all",
+            None,
+            Parsed::ok("all-all"),
+        );
         case("accepts", "no-such-host", "darwin-x8664", None, bad());
         out
     }
@@ -1434,4 +1449,50 @@ mod fields {
     }
 
     vector_tests!("testdata/vectors/fields.json", Layout::Lines);
+}
+
+#[test]
+fn a_version_is_made_and_read_in_parts() {
+    use orbital::{BuildTime, Version};
+    let release = Version::new(1, 2, 3).with_pre_release("rc.1").unwrap();
+    assert_eq!(release.to_string(), "1.2.3-rc.1");
+    assert!(!release.is_build());
+    assert!(Version::new(1, 2, 3).with_pre_release("rc..1").is_err());
+    assert!(Version::new(1, 2, 3).with_pre_release("01").is_err());
+    assert_eq!(
+        release.clone().with_pre_release("").unwrap(),
+        Version::new(1, 2, 3)
+    );
+
+    let built = BuildTime::new(2026, 12, 21, 9, 30, 0).unwrap();
+    let build = release.clone().at(built);
+    assert!(build.is_build());
+    assert_eq!(build.release(), release);
+
+    // a build time is read in parts, and is the same time as a count of
+    // seconds and as a date and time
+    assert_eq!(
+        (
+            built.year(),
+            built.month(),
+            built.day(),
+            built.hour(),
+            built.minute(),
+            built.second()
+        ),
+        (2026, 12, 21, 9, 30, 0)
+    );
+    for seconds in [
+        0,
+        951_782_400,
+        1_798_018_200,
+        253_402_300_799,
+        -62_167_219_200,
+    ] {
+        let time = BuildTime::from_unix_seconds(seconds).unwrap();
+        assert_eq!(time.to_unix_seconds(), seconds, "{time}");
+    }
+    let at: time::OffsetDateTime = built.into();
+    assert_eq!(at.unix_timestamp(), built.to_unix_seconds());
+    assert_eq!(BuildTime::try_from(at).unwrap(), built);
 }
