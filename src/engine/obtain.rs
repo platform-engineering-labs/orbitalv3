@@ -101,6 +101,30 @@ pub fn obtain(
     ids: &[Id],
     now: OffsetDateTime,
 ) -> Result<Vec<Obtained>> {
+    obtain_with(tree, remote, ids, &BTreeMap::new(), now)
+}
+
+/// [`obtain`], with packages that were given as files: `files` says where
+/// the archive of each is.
+///
+/// One of these is not looked for in the cache or in a repository. Its
+/// archive is verified as one that was fetched is, and then copied into the
+/// tree's cache, where it is kept as any package's is. One that does not
+/// verify is an error, and the file that was given is left as it is.
+///
+/// Its publisher need have no repository in the trust list: the trust is
+/// looked up, and kept, as for any publisher.
+///
+/// # Errors
+///
+/// As [`obtain`].
+pub fn obtain_with(
+    tree: &Tree,
+    remote: &dyn Remote,
+    ids: &[Id],
+    files: &BTreeMap<Id, PathBuf>,
+    now: OffsetDateTime,
+) -> Result<Vec<Obtained>> {
     tree.writable()?;
     let mut state = tree.state()?;
     let entries = state.repositories()?;
@@ -122,6 +146,27 @@ pub fn obtain(
             tree.cover(&mut state, remote, trust, signers)
         };
 
+        if let Some(given) = files.get(id) {
+            check(given, id, trust, &policy, &mut cover)?;
+            let header = Archive::open(File::open(given).map_err(io_at(given))?)?
+                .manifest()
+                .header()
+                .clone();
+            fs::create_dir_all(&dir).map_err(io_at(&dir))?;
+            let path = dir.join(crate::archive::file_name(&header));
+            let staged = tempfile::NamedTempFile::new_in(&dir).map_err(io_at(&dir))?;
+            fs::copy(given, staged.path()).map_err(io_at(given))?;
+            staged
+                .persist(&path)
+                .map_err(|error| io_at(&path)(error.error))?;
+            tree.report(&Event::Verified { id });
+            all.push(Obtained {
+                id: id.clone(),
+                path,
+                fetched: false,
+            });
+            continue 'ids;
+        }
         for platform in accepts {
             let path = dir.join(format!("{}@{}-{platform}.opkg", id.name.name, id.version));
             if !path.is_file() {

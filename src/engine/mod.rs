@@ -7,6 +7,7 @@
 
 #[cfg(unix)]
 mod change;
+mod files;
 #[cfg(unix)]
 mod names;
 mod obtain;
@@ -19,12 +20,15 @@ mod read;
 pub mod treefile;
 
 #[cfg(unix)]
-pub use change::{Fetch, Proposal, apply, pool, propose, propose_exactly, propose_reversal, retry};
+pub use change::{
+    Fetch, Proposal, apply, pool, propose, propose_exactly, propose_reversal, propose_with, retry,
+};
+pub use files::{Brought, bring, is_file};
 #[cfg(unix)]
 pub use names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs};
 #[cfg(unix)]
 pub use obtain::Archives;
-pub use obtain::{Obtained, obtain};
+pub use obtain::{Obtained, obtain, obtain_with};
 #[cfg(feature = "dns")]
 pub use online::Online;
 #[cfg(unix)]

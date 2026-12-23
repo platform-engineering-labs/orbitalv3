@@ -34,6 +34,10 @@ pub trait Remote {
 
     /// The store that the repository of a trust list entry is in, to read.
     fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>>;
+
+    /// Write the file at a URL to `to`: a package that was given by where
+    /// it is, and is in no repository.
+    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()>;
 }
 
 /// Whether a trust has the certificates from a key that signs up to a root.

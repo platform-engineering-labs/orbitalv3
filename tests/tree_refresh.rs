@@ -137,6 +137,8 @@ struct Outside {
     chains: RefCell<Vec<String>>,
     /// The repositories whose stores were asked for, in order.
     reached: RefCell<Vec<String>>,
+    /// The files there are at URLs.
+    at: BTreeMap<String, PathBuf>,
     dir: Option<tempfile::TempDir>,
 }
 
@@ -206,6 +208,13 @@ impl Remote for Outside {
         match self.stores.get(&entry.repository()) {
             Some(store) => Ok(Box::new(store)),
             None => Err(orbital::Error::NoSuchRepository(entry.repository())),
+        }
+    }
+
+    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> orbital::Result<()> {
+        match self.at.get(url) {
+            Some(path) => Ok(to.write_all(&std::fs::read(path)?)?),
+            None => Err(orbital::Error::NoSuchPackage(url.to_string())),
         }
     }
 }
@@ -467,8 +476,8 @@ mod obtaining {
     use orbital::{
         engine::{
             Archives, Chooser, Fetch, NO_BANNER, Open, Treefile, Which, apply, available, contents,
-            find_sudo, info, install_jobs, obtain, propose, propose_reversal, remove_jobs, resolve,
-            resolve_installed, retry, status, sudo_command, update_jobs,
+            find_sudo, info, install_jobs, is_file, obtain, propose, propose_reversal, remove_jobs,
+            resolve, resolve_installed, retry, status, sudo_command, update_jobs,
         },
         solve::{Job, Policy},
         tree::{Event, Operation, Progress, Status},
@@ -1265,6 +1274,10 @@ mod obtaining {
         fn source(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Source + '_>> {
             self.0.source(entry)
         }
+
+        fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> orbital::Result<()> {
+            self.0.fetch(url, to)
+        }
     }
 
     #[test]
@@ -1496,6 +1509,117 @@ mod obtaining {
                 "refreshing b.example/main",
                 "refreshed b.example/main trust-lookup",
             ]
+        );
+    }
+
+    #[test]
+    fn a_package_that_is_given_as_a_file_is_installed_with_what_it_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = dir.path().join("files");
+        std::fs::create_dir(&files).unwrap();
+        let mut outside = publisher_only();
+        // a publisher with no repository in the tree's trust list
+        outside.publisher("c.example");
+        let ours = &outside.keys["a.example"];
+        let theirs = &outside.keys["c.example"];
+        let extra = build_needing(
+            &files,
+            "a.example",
+            "extra@1.0.0",
+            "all-all",
+            ours,
+            &["lib"],
+        );
+        let other = build(&files, "c.example", "other@1.0.0", "linux-arm64", theirs);
+        let mac = build(&files, "a.example", "mac@1.0.0", "darwin-arm64", ours);
+        // one that says it is a.example's, and that a.example did not sign
+        let forged = build(&files, "a.example", "forged@1.0.0", "all-all", theirs);
+        let url = "https://dl.example/builds/other.opkg";
+        outside.at.insert(url.to_string(), other.clone());
+
+        let mut orbital = Open::new(Which::At(dir.path().join("tree")), Box::new(outside))
+            .repositories(vec![entry("a.example")])
+            .clock(now)
+            .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
+            .unwrap();
+        orbital.refresh().unwrap();
+
+        // what is a file, and what is a name
+        assert!(is_file("./extra.opkg") && is_file(url) && is_file("file:///tmp/x"));
+        assert!(!is_file("a.example/extra") && !is_file("extra@1.0.0"));
+
+        // a file joins what there is, and what it needs comes from the
+        // repository
+        let given = orbital.bring(extra.to_str().unwrap()).unwrap();
+        assert_eq!(given.id.name.to_string(), "a.example/extra");
+        let proposal = orbital
+            .propose_install_with(&[request("tool")], std::slice::from_ref(&given))
+            .unwrap();
+        assert_eq!(
+            written(&proposal.operations),
+            ["+lib@1.0.0", "+extra@1.0.0!", "+tool@1.0.0!"]
+        );
+        // what was given is not fetched
+        let fetched: Vec<_> = proposal
+            .fetch
+            .iter()
+            .map(|f| f.id.name.name.to_string())
+            .collect();
+        assert_eq!(fetched, ["lib", "tool"]);
+        orbital.apply(&proposal).unwrap().unwrap();
+        assert_eq!(
+            read(orbital.tree(), "bin/extra").as_deref(),
+            Some("extra 1.0.0")
+        );
+        // it is kept in the cache as any package is, so it can be put back
+        let removed = orbital.remove(&[request("extra")], false).unwrap().unwrap();
+        std::fs::remove_file(&extra).unwrap();
+        let back = orbital.propose_reversal(&removed).unwrap();
+        assert!(back.fetch.is_empty());
+        orbital.apply(&back).unwrap().unwrap();
+        assert!(read(orbital.tree(), "bin/extra").is_some());
+
+        // one at a URL, of a publisher that has no repository in the trust
+        // list: it is fetched, and verified against that publisher's trust
+        let given = orbital.bring(url).unwrap();
+        assert_ne!(given.path, other);
+        orbital.install_with(&[], &[given]).unwrap().unwrap();
+        assert_eq!(
+            read(orbital.tree(), "bin/other").as_deref(),
+            Some("other 1.0.0")
+        );
+
+        // a file URL is the file where it is
+        let given = orbital.bring(&format!("file://{}", mac.display())).unwrap();
+        assert_eq!(given.path, mac);
+        // and what does not run on what the tree is for is refused
+        assert_eq!(
+            orbital.install_with(&[], &[given]).unwrap_err().code(),
+            "invalid-platform"
+        );
+
+        // what its publisher did not sign is not installed, and the file is
+        // left as it is
+        let given = orbital.bring(forged.to_str().unwrap()).unwrap();
+        let error = orbital.install_with(&[], &[given]).unwrap_err();
+        assert_eq!(error.code(), "no-valid-signature");
+        assert!(forged.is_file());
+        assert_eq!(read(orbital.tree(), "bin/forged"), None);
+
+        // what is not there, and what is not a package
+        assert_eq!(orbital.bring("missing.opkg").unwrap_err().code(), "io");
+        assert_eq!(
+            orbital
+                .bring("https://dl.example/none.opkg")
+                .unwrap_err()
+                .code(),
+            "no-such-package"
+        );
+        let junk = files.join("junk.opkg");
+        std::fs::write(&junk, "not a package").unwrap();
+        assert_eq!(
+            orbital.bring(junk.to_str().unwrap()).unwrap_err().code(),
+            "invalid-archive"
         );
     }
 

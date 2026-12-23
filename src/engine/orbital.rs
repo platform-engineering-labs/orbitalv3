@@ -2,7 +2,8 @@
 //! what `ops` opens.
 
 use super::{
-    change::{Proposal, apply, propose, propose_exactly, propose_reversal, retry},
+    change::{Proposal, apply, propose_exactly, propose_reversal, propose_with, retry},
+    files::{Brought, bring},
     names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs},
     read::{PackageStatus, available, contents, info, status},
     treefile::Treefile,
@@ -298,6 +299,7 @@ impl Open {
             remote: self.remote,
             chooser: self.chooser,
             clock: self.clock,
+            fetched: None,
         }
     }
 }
@@ -358,6 +360,9 @@ pub struct Orbital {
     remote: Box<dyn Remote>,
     chooser: Option<Box<dyn Chooser>>,
     clock: fn() -> OffsetDateTime,
+    /// Where packages that were given by a URL are fetched to: it goes
+    /// when this does.
+    fetched: Option<tempfile::TempDir>,
 }
 
 impl std::fmt::Debug for Orbital {
@@ -381,8 +386,45 @@ impl Orbital {
 
     /// Propose installing what `requests` ask for.
     pub fn propose_install(&mut self, requests: &[Request]) -> Result<Proposal> {
+        self.propose_install_with(requests, &[])
+    }
+
+    /// Bring the package that `given` is, where what was asked for is a
+    /// file and not a name: see [`is_file`](super::is_file) and [`bring`].
+    /// One at a URL is fetched, and kept for as long as this is.
+    pub fn bring(&mut self, given: &str) -> Result<Brought> {
+        let dir = match &self.fetched {
+            Some(dir) => dir.path().to_path_buf(),
+            None => {
+                let dir = tempfile::tempdir()?;
+                let path = dir.path().to_path_buf();
+                self.fetched = Some(dir);
+                path
+            }
+        };
+        bring(&*self.remote, given, &dir)
+    }
+
+    /// Propose installing what `requests` ask for and the packages that
+    /// were given as files: see [`propose_with`].
+    pub fn propose_install_with(
+        &mut self,
+        requests: &[Request],
+        brought: &[Brought],
+    ) -> Result<Proposal> {
         let jobs = install_jobs(&self.tree, requests, chooser_of(&mut self.chooser))?;
-        propose(&self.tree, &jobs)
+        propose_with(&self.tree, &jobs, brought)
+    }
+
+    /// Install what `requests` ask for and the packages that were given as
+    /// files: proposed, and applied.
+    pub fn install_with(
+        &mut self,
+        requests: &[Request],
+        brought: &[Brought],
+    ) -> Result<Option<TransactionId>> {
+        let proposal = self.propose_install_with(requests, brought)?;
+        self.apply(&proposal)
     }
 
     /// Propose removing what `requests` name: with `dependents`, what needs
@@ -390,14 +432,14 @@ impl Orbital {
     pub fn propose_remove(&mut self, requests: &[Request], dependents: bool) -> Result<Proposal> {
         let chooser = chooser_of(&mut self.chooser);
         let jobs = remove_jobs(&self.tree, requests, dependents, chooser)?;
-        propose(&self.tree, &jobs)
+        propose_with(&self.tree, &jobs, &[])
     }
 
     /// Propose updating what `requests` name, or with none, every installed
     /// package.
     pub fn propose_update(&mut self, requests: &[Request]) -> Result<Proposal> {
         let jobs = update_jobs(&self.tree, requests, chooser_of(&mut self.chooser))?;
-        propose(&self.tree, &jobs)
+        propose_with(&self.tree, &jobs, &[])
     }
 
     /// Propose that the tree have exactly the packages a Treefile lists

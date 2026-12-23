@@ -65,7 +65,41 @@ impl<L> Online<L> {
     }
 }
 
+/// A URL as the store it is in and the key it has there: what is before
+/// its last `/`, and what is after.
+fn parted(url: &str) -> Result<(&str, &str)> {
+    match url.rsplit_once('/') {
+        Some((base, key)) if !key.is_empty() && base.contains("://") => Ok((base, key)),
+        _ => Err(Error::InvalidRequest(
+            url.to_string(),
+            "a URL to a package names a file",
+        )),
+    }
+}
+
 impl<L: Lookup> Remote for Online<L> {
+    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
+        let (base, key) = parted(url)?;
+        let found = match url.split_once("://").map(|(scheme, _)| scheme) {
+            Some("https" | "http") => HttpSource::new(base, HttpAuth::None)?.read(key, to)?,
+            #[cfg(feature = "s3")]
+            Some("s3") => {
+                crate::repository::S3Store::new(base, crate::repository::S3Credentials::Ambient)?
+                    .read(key, to)?
+            }
+            _ => {
+                return Err(Error::InvalidRequest(
+                    url.to_string(),
+                    "it is not a URL a package can be fetched from",
+                ));
+            }
+        };
+        match found {
+            true => Ok(()),
+            false => Err(Error::NoSuchPackage(url.to_string())),
+        }
+    }
+
     fn trust(&self, publisher: &Domain, held: Option<&DomainTrust>) -> Result<DomainTrust> {
         let now = OffsetDateTime::now_utc();
         Ok(self.runtime.block_on(async {

@@ -1623,6 +1623,34 @@ address says.
   for one.
 - **The time** a snapshot was fetched is the machine's.
 
+### Packages that are given as files
+
+What is asked to be installed may be a package's archive and not a name: a file at a path, or
+at a URL. It takes part in the change as a package of a repository does, so what it needs is
+found, and what it cannot be installed beside is said.
+
+- **What is a file and what is a name.** What has `://` in it, or ends in `.opkg`, is a file.
+  Anything else is a name.
+- **Bringing a file** reads its header, and nothing more.
+  - A path, and a `file://` URL, are the file where it is.
+  - Any other URL is fetched first, by what reaches outside the tree, to a place that is kept
+    while Orbital is open on the tree. Over `https://`, and from a bucket with `s3://`, it is
+    read as an object of a repository is. A URL that has nothing is `no-such-package`.
+  - What is not an archive is `invalid-archive`.
+- **Proposing with files.** Each file's header joins what there is to install, ahead of every
+  repository's packages, and after the jobs that were asked there is an `install` job for that
+  very build of each, in the order given. The proposal says where the archive of each is, and
+  does not count it among what would be fetched.
+  - A package that does not run on what the tree is for is `invalid-platform`.
+- **Applying.** A file is verified as a package that was fetched is: it is the package it says,
+  its manifest verifies against its publisher's trust, and its payload is whole. Then it is
+  copied into the tree's cache, where it is kept as any package's archive is, so that a
+  transaction that removed it can be reversed without the file.
+  - One that does not verify is the error, and the file that was given is left as it is.
+  - **Its publisher need have no repository in the trust list.** The trust is looked up by the
+    publisher's name, and kept, as for any publisher.
+- **A Treefile lists no files:** it says the same to everybody, and a path does not.
+
 ### Saying what is being done
 
 What opens a tree may give it something that listens. It is told each thing as it happens, in

@@ -1164,6 +1164,14 @@ Work in opki and opki-go, not in orbital (change 4).
   file as a package is put in a tree or taken out, which is wanted and is in the TODO at the
   end of this plan.
 
+  **Packages that are given as files** (2026-12-23): an archive at a path or at a URL is
+  installed with what it needs, as the Go orbital does for a path, by a repository made for
+  the purpose. Here its header joins what there is to install and the change asks for that
+  build. Decided the same day: it is verified against its publisher's trust like any
+  package, and there is no way to install what is not signed; its publisher need have no
+  repository in the trust list; and a Treefile lists no files. **Not done:** a URL is
+  fetched with what the machine has, and no credential, until layer 8.
+
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.
 

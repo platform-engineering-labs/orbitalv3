@@ -1,6 +1,9 @@
 //! Changing a tree's packages: a change is proposed, and then applied.
 
-use super::obtain::{Archives, obtain};
+use super::{
+    files::Brought,
+    obtain::{Archives, obtain, obtain_with},
+};
 use crate::{
     Error, Header, Id, Method, PackageName, Requirement, Result,
     archive::Archive,
@@ -41,6 +44,9 @@ pub struct Proposal {
     /// applied, a package that is installed is recorded as asked for when
     /// its name is one of these, and as not when it is not.
     pub asked: Option<BTreeSet<PackageName>>,
+    /// The packages it installs that were given as files, and where the
+    /// archive of each is. They are not fetched.
+    pub files: BTreeMap<Id, PathBuf>,
 }
 
 impl Proposal {
@@ -78,7 +84,21 @@ fn used(tree: &Tree) -> Result<Vec<TrustEntry>> {
 ///
 /// Nothing is refreshed: the pool is of what the last refresh brought.
 pub fn pool(tree: &Tree) -> Result<Pool> {
+    pool_with(tree, &[])
+}
+
+/// [`pool`], with the packages that were given as files ahead of every
+/// repository's.
+fn pool_with(tree: &Tree, brought: &[Brought]) -> Result<Pool> {
     let mut pool = Pool::new(tree.config().platform)?;
+    for given in brought {
+        if !pool.add(given.header.clone(), 0)? {
+            return Err(Error::InvalidPlatform(
+                given.header.platform().to_string(),
+                "the package that was given does not run on what the tree is for",
+            ));
+        }
+    }
     for (place, entry) in used(tree)?.iter().enumerate() {
         let channels: Vec<_> = entry.channels.iter().cloned().collect();
         for metadata in copies(tree, entry)? {
@@ -192,14 +212,41 @@ fn needed_first(headers: Vec<&Header>) -> Vec<&Header> {
 /// What [`solve`] gives, and [`Error::NoSuchPackage`] for a package to
 /// install that is neither in the cache nor in a repository's metadata.
 pub fn propose(tree: &Tree, jobs: &[Job]) -> Result<Proposal> {
-    let pool = pool(tree)?;
+    propose_with(tree, jobs, &[])
+}
+
+/// [`propose`], with packages that were given as files.
+///
+/// - **Each joins what there is to install,** ahead of every repository's
+///   packages, so that what it needs is found as for any package.
+/// - **Each is asked for:** after `jobs` there is an `install` job for
+///   that very build of each, in the order given.
+/// - **None is fetched.** The proposal says where the archive of each is,
+///   and applying it verifies each like any package and keeps it in the
+///   tree's cache.
+///
+/// # Errors
+///
+/// As [`propose`], and [`Error::InvalidPlatform`] for a file whose package
+/// does not run on what the tree is for.
+pub fn propose_with(tree: &Tree, jobs: &[Job], brought: &[Brought]) -> Result<Proposal> {
+    let pool = pool_with(tree, brought)?;
     let installed = tree.state()?.installed()?;
     let options = Options {
         policy: Policy::Installed,
         ..Options::default()
     };
-    let solution = solve(&pool, &installed, jobs, &options)?;
-    proposal(tree, &pool, &installed, &solution, jobs.to_vec(), None)
+    let mut jobs = jobs.to_vec();
+    for given in brought {
+        jobs.push(Job::Install(Requirement {
+            name: given.id.name.clone(),
+            method: Method::Depends,
+            operator: crate::Operator::Exq,
+            version: Some(given.id.version.clone()),
+        }));
+    }
+    let solution = solve(&pool, &installed, &jobs, &options)?;
+    proposal(tree, &pool, &installed, &solution, jobs, None, brought)
 }
 
 /// The packages a tree has once a solution is done: what is installed and
@@ -308,7 +355,15 @@ pub fn propose_exactly(tree: &Tree, requirements: &[Requirement]) -> Result<Prop
         name,
         dependents: false,
     }));
-    proposal(tree, &pool, &installed, &solution, jobs, Some(requirements))
+    proposal(
+        tree,
+        &pool,
+        &installed,
+        &solution,
+        jobs,
+        Some(requirements),
+        &[],
+    )
 }
 
 /// The proposal of a solution. With `exactly`, it is of everything the tree
@@ -320,6 +375,7 @@ fn proposal(
     solution: &crate::solve::Solution,
     jobs: Vec<Job>,
     exactly: Option<&[Requirement]>,
+    brought: &[Brought],
 ) -> Result<Proposal> {
     let policy = Policy::Installed;
     let held: BTreeMap<PackageName, &Installed> = installed
@@ -370,6 +426,13 @@ fn proposal(
             ids.push(&operation.package);
         }
     }
+    // one that was given as a file is not fetched
+    let files: BTreeMap<Id, PathBuf> = brought
+        .iter()
+        .filter(|given| ids.contains(&&given.id))
+        .map(|given| (given.id.clone(), given.path.clone()))
+        .collect();
+    ids.retain(|id| !files.contains_key(*id));
     let fetch = to_fetch(tree, &used(tree)?, &ids)?;
     let asked = match exactly {
         Some(requirements) => Some(
@@ -392,6 +455,7 @@ fn proposal(
         fetch,
         operations,
         asked,
+        files,
     })
 }
 
@@ -441,6 +505,7 @@ pub fn propose_reversal(tree: &Tree, id: &TransactionId) -> Result<Proposal> {
         operations: reversal.operations,
         fetch,
         asked: None,
+        files: BTreeMap::new(),
     })
 }
 
@@ -488,7 +553,8 @@ pub fn apply(
     }
     let mut done = None;
     if !proposal.is_empty() {
-        let got = obtain(tree, remote, &installs(&proposal.operations), now)?;
+        let ids = installs(&proposal.operations);
+        let got = obtain_with(tree, remote, &ids, &proposal.files, now)?;
         let mut archives = Archives::new(&got);
         let id = TransactionId::now();
         tree.begin(
