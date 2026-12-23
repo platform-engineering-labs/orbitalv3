@@ -1287,12 +1287,29 @@ for S3 uses what the machine has, or nothing.
     where opki validates the chain itself. `dig` against a public resolver also works but its
     answer can be forged on the network path, and `delv` is not usable everywhere.
   - **Resolvers that answer in JSON and report validation:** Cloudflare and Google, among
-    others. To settle when the script is written: ask one and fall back to the other, or ask
-    both and require them to agree.
+    others. **One is asked, and the other where the first gives no answer it validated**
+    (decided 2026-12-23): they are not made to agree.
   - **The script is the root of trust,** so it should not be served only from the host the
     binaries come from. Being a release artifact puts it on GitHub, apart from the bucket.
   - **Run as `curl … | bash`,** the script has no terminal on its input, so it asks on
     `/dev/tty`, and takes the path and a "yes" as arguments for unattended use.
+- **Built on 2026-12-23:** `ops`, in the crate `ops` beside the library, with every command
+  and `--json`, `--yes` and `--tree`; `ops/setup.sh`; and `ops/Opkgfile`, which packages `ops`
+  with itself. Their rules are in `Design.md`, under "The command line".
+  - **`setup.sh` installs `ops` into the tree it made, as a package** (decided 2026-12-23).
+    The program it fetched and checked makes the tree, gives it the publisher's repository,
+    refreshes it and installs the package of that same version, each with `--tree`. Nothing
+    is put in the tree by hand, so what is there is updated as any package is.
+    - **Where the repository is has to be said to it,** with `--repo` or `OPS_REPOSITORY`:
+      there is none yet to be the one it knows. It is given one when the first is published.
+    - **Where it makes the tree,** without being told, is `~/.pel`.
+  - **`setup.sh` does not follow delegation:** it reads the records under the publisher's own
+    name, which is said to it and is `platform.engineering` otherwise.
+  - **Not run:** `setup.sh` against real DNS and a real download, and its installing of the
+    package, since nothing is published; and installing, updating and refreshing through `ops`, which need a publisher in DNS.
+- **Still to do:** the release pipeline, which builds `ops` for each platform, packages and
+  signs it, publishes the archives, the signature records and `setup.sh`; and the repository
+  a new tree is given.
 - **Finishes:** `tree init --os` and `--arch`, which are declared and never take effect; a `--json`
   output mode.
 

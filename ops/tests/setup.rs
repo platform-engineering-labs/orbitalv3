@@ -1,0 +1,174 @@
+//! `setup.sh`, run against answers that are files: what a resolver would
+//! say, and the program a record points at. Nothing reaches a network.
+
+use std::{path::Path, process::Command};
+
+struct Ran {
+    code: i32,
+    err: String,
+}
+
+/// The SHA-512 of a file, as the machine's own tool says it.
+fn sha512(path: &Path) -> String {
+    let tool = |name: &str, args: &[&str]| {
+        Command::new(name)
+            .args(args)
+            .arg(path)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8(output.stdout).unwrap())
+    };
+    let said = tool("sha512sum", &[])
+        .or_else(|| tool("shasum", &["-a", "512"]))
+        .expect("sha512sum or shasum");
+    said.split_whitespace().next().unwrap().to_string()
+}
+
+/// What a resolver answers, as JSON: the records, and whether it validated.
+fn answer(records: &[String], validated: bool) -> String {
+    let data: Vec<String> = records
+        .iter()
+        .map(|record| {
+            // a record is sent as strings of at most 255 bytes
+            let (first, rest) = record.split_at(record.len().min(200));
+            format!(
+                r#"{{"name":"ops._sig._opki.a.example","type":16,"TTL":300,"data":"\"{first}\" \"{rest}\""}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"Status": 0,"TC":false,"AD": {validated},"Question":[{{"name":"x","type":16}}],"Answer":[{}]}}"#,
+        data.join(",")
+    )
+}
+
+fn machine() -> (&'static str, &'static str) {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x8664",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    (os, arch)
+}
+
+fn setup(home: &Path, resolvers: &str, args: &[&str]) -> Ran {
+    let output = Command::new("sh")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/setup.sh"))
+        .args(args)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("OPS_AUTHORITY", "a.example")
+        .env("OPS_SETUP_RESOLVERS", resolvers)
+        .env("OPS_SETUP_ALLOW_FILE", "1")
+        .env(
+            "OPS_REPOSITORY",
+            format!("file://{}/repo/a.example/main", home.display()),
+        )
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    Ran {
+        code: output.status.code().unwrap(),
+        err: String::from_utf8(output.stderr).unwrap(),
+    }
+}
+
+#[test]
+fn the_program_is_found_checked_and_a_tree_is_made_with_it() {
+    let home = tempfile::tempdir().unwrap();
+    let program = Path::new(env!("CARGO_BIN_EXE_ops"));
+    let digest = sha512(program);
+    let (os, arch) = machine();
+    let record = |version: &str, uri: &str, digest: &str, os: &str, arch: &str| {
+        format!(
+            "v=opki1; k=sig; u={uri}; alg=ed25519; id=24a4; at=1798018200; d=sha512:{digest}; s=AAAA; ver={version}; os={os}; arch={arch}"
+        )
+    };
+    let here = format!("file://{}", program.display());
+    let records = [
+        // an older one, which is not at a place that could be fetched
+        record("1.9.0", "file:///nowhere/old", &digest, os, arch),
+        record("1.10.0", &here, &digest, os, arch),
+        // a newer one, for another machine
+        record("2.0.0", "file:///nowhere/other", &digest, "plan9", arch),
+    ];
+    let at = |name: &str| home.path().join(name);
+    std::fs::write(at("good.json"), answer(&records, true)).unwrap();
+    std::fs::write(at("unvalidated.json"), answer(&records, false)).unwrap();
+    let url = |name: &str| format!("file://{}", at(name).display());
+
+    // the first resolver does not answer, the second did not validate, and
+    // the third did: the highest version for this machine is taken, 1.10.0
+    // and not 1.9.0, which a comparison of text would take
+    let tree = at("tree");
+    let resolvers = format!(
+        "{} {} {}",
+        url("absent.json"),
+        url("unvalidated.json"),
+        url("good.json")
+    );
+    let ran = setup(
+        home.path(),
+        &resolvers,
+        &["--yes", "--name", "first", "--path", tree.to_str().unwrap()],
+    );
+    assert!(ran.err.contains("fetching ops 1.10.0"), "{}", ran.err);
+    assert!(
+        ran.err.contains("its SHA-512 is the record's"),
+        "{}",
+        ran.err
+    );
+    // the tree is made and given the repository, with the program that was
+    // fetched
+    assert!(tree.join(".ops").is_dir());
+    let listed = Command::new(program)
+        .args(["--json", "--tree", tree.to_str().unwrap(), "repo", "list"])
+        .env("HOME", home.path())
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8(listed.stdout)
+            .unwrap()
+            .contains("a.example/main"),
+        "{}",
+        ran.err
+    );
+    // and `ops` is installed into it as a package, which here goes no
+    // further than looking its publisher up: nothing is published for the
+    // name that stands in for one, and nothing was put in the tree by hand
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(ran.err.contains("a.example"), "{}", ran.err);
+    assert!(!tree.join("bin/ops").exists());
+
+    // an answer that was not validated is not taken, whatever it says
+    let ran = setup(
+        home.path(),
+        &url("unvalidated.json"),
+        &["--yes", "--path", at("no").to_str().unwrap()],
+    );
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.contains("validated"), "{}", ran.err);
+    assert!(!at("no").exists());
+
+    // a program that is not what the record says is not run
+    let wrong = [record("3.0.0", &here, &"0".repeat(128), os, arch)];
+    std::fs::write(at("wrong.json"), answer(&wrong, true)).unwrap();
+    let ran = setup(
+        home.path(),
+        &url("wrong.json"),
+        &["--yes", "--path", at("no").to_str().unwrap()],
+    );
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.contains("is not ops 3.0.0"), "{}", ran.err);
+    assert!(!at("no").exists());
+
+    // with nobody to ask, and nothing said, nothing is made
+    let ran = setup(home.path(), &url("good.json"), &[]);
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.contains("--path"), "{}", ran.err);
+}

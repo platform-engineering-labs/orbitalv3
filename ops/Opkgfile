@@ -1,0 +1,17 @@
+amends "orbital:/opkg.pkl"
+
+import "pkl:semver"
+
+// `ops`, packaged with itself:
+//
+//   VERSION=1.2.3 ops opkg build ops/Opkgfile --sign
+//
+// What goes in is `dist/` beside this file, laid out as it is in a tree:
+// the program at `dist/bin/ops`.
+
+name = "orbital"
+version = semver.Version(read("env:VERSION"))
+publisher = "platform.engineering"
+license = "Apache-2.0"
+summary = "ops - the orbital package system"
+description = "ops - when you need to ship to the universe"
