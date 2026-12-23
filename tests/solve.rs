@@ -1438,3 +1438,46 @@ fn what_is_installed_is_a_build_and_has_an_id() {
     release.version = release.version.release();
     assert!(Installed::new(release, false, true).is_err());
 }
+
+#[test]
+fn what_cannot_be_solved_is_said_in_words() {
+    let host: Platform = "linux-arm64".parse().unwrap();
+    let header = |short: &str, needs: &[&str]| {
+        Header::from_json(package_on("linux-arm64", short, needs).as_bytes()).unwrap()
+    };
+    let install = |text: &str| {
+        let request: Request = text.parse().unwrap();
+        let name = request.reference.package_name().unwrap();
+        Job::Install(request.requirement(name))
+    };
+
+    // nothing has the name: the job is said as what it asks, and not by its place
+    let pool = Pool::new(host).unwrap();
+    let error = solve::solve(
+        &pool,
+        &[],
+        &[install("a.example/ghost")],
+        &Options::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "there is no solution: a.example/ghost is to be installed, and no package there is does that"
+    );
+    // the form a program reads is as it was
+    let Error::Unsolvable { reasons, .. } = &error else {
+        panic!("{error}")
+    };
+    assert_eq!(reasons[0].to_string(), "job 0");
+
+    // what it needs is not there: both are said
+    let mut pool = Pool::new(host).unwrap();
+    pool.add(header("app@1.0.0", &["depends lib GTE 2.0.0"]), 0)
+        .unwrap();
+    let said = solve::solve(&pool, &[], &[install("a.example/app")], &Options::default())
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("a.example/app is to be installed"), "{said}");
+    assert!(said.contains("needs a.example/lib GTE 2.0.0"), "{said}");
+    assert!(!said.contains("job 0"), "{said}");
+}

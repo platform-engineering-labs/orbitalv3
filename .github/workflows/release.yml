@@ -45,6 +45,8 @@ env:
   # who publishes, and the opki that publishes the program's signatures
   PUBLISHER: platform.engineering
   OPKI_VERSION: v0.3.0
+  # how many versions of the program alone are kept: older ones are withdrawn
+  KEEP_VERSIONS: 5
 
 jobs:
   # Nothing is built, tagged or published unless every check here passes.
@@ -228,6 +230,31 @@ jobs:
               --key "$key" --domain "$PUBLISHER" --backend route53 --yes
           done
           opki sig list "$PUBLISHER" ops
+      # A record set holds only so many, and a bucket is not an archive: what
+      # is older than the newest few is withdrawn. Its record goes first, so
+      # that none points at a program that is not there. What DNS says may be
+      # a little behind what was just published, which only makes this keep
+      # one more for now.
+      - name: Withdraw the old ones
+        run: |
+          opki --json sig list "$PUBLISHER" ops > "$RUNNER_TEMP/sigs.json"
+          old=$(jq -r '[.signed[].tags.ver | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))]
+            | unique | sort_by(split(".") | map(tonumber)) | reverse
+            | .[(env.KEEP_VERSIONS | tonumber):] | .[]' "$RUNNER_TEMP/sigs.json")
+          for version in $old; do
+            [ "$version" != "${VERSION#v}" ] || continue
+            uris=$(jq -r --arg v "$version" '.signed[] | select(.tags.ver == $v) | .uri' "$RUNNER_TEMP/sigs.json")
+            withdrawn=()
+            for uri in $uris; do withdrawn+=(--uri "$uri"); done
+            echo "withdrawing ops $version"
+            opki sig remove --name ops "${withdrawn[@]}" --domain "$PUBLISHER" --backend route53 --yes
+            for uri in $uris; do
+              # only what is where the programs are put is deleted
+              case "$uri" in
+                "$BINARIES_URL"/*) aws s3 rm "$BINARIES${uri#"$BINARIES_URL"}" ;;
+              esac
+            done
+          done
 
   # The tag and the GitHub release, once everything is published.
   release:

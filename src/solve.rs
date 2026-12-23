@@ -312,6 +312,22 @@ impl std::fmt::Display for Policy {
     }
 }
 
+/// What a job asks, in words, for what is said where it cannot be done.
+fn said(job: &Job) -> String {
+    match job {
+        Job::Install(requirement) => match &requirement.version {
+            Some(version) => format!(
+                "{} {} {version} is to be installed",
+                requirement.name, requirement.operator
+            ),
+            None => format!("{} is to be installed", requirement.name),
+        },
+        Job::Remove { name, .. } => format!("{name} is to be removed"),
+        Job::Update(name) => format!("{name} is to be updated"),
+        Job::Upgrade => "everything is to be updated".to_string(),
+    }
+}
+
 /// What to install and what to remove, so that the jobs are done.
 ///
 /// # Errors
@@ -440,7 +456,7 @@ pub fn solve(
         match job {
             Job::Install(requirement) => {
                 let any = meeting(requirement).into_iter().map(Var::positive);
-                clause(&mut problem, any.collect(), Reason::Job(place));
+                clause(&mut problem, any.collect(), Reason::Job(place, said(job)));
             }
             Job::Remove { .. } => {
                 for name in removed
@@ -452,7 +468,7 @@ pub fn solve(
                         clause(
                             &mut problem,
                             vec![candidate.var.negative()],
-                            Reason::Job(place),
+                            Reason::Job(place, said(job)),
                         );
                     }
                 }

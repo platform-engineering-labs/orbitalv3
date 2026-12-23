@@ -87,7 +87,7 @@ pub enum Error {
     /// why, as the reasons that cannot all hold, and whether leaving any one
     /// of them out would let the rest be met. That is only unknown when the
     /// search that would show it was stopped at its limit.
-    #[error("there is no solution{}: {}", if *.minimal { "" } else { " (the reasons may be more than are needed)" }, .reasons.iter().map(|r| r.to_string()).collect::<Vec<_>>().join("; "))]
+    #[error("{}", unsolvable(.reasons, *.minimal))]
     Unsolvable { reasons: Vec<Reason>, minimal: bool },
     /// The search for a set of packages was stopped at its limit.
     #[error("the request is too hard to resolve: the search was stopped after {0} decisions")]
@@ -224,8 +224,9 @@ pub enum Error {
 /// the test vectors hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reason {
-    /// A job, by its place among the jobs, from 0.
-    Job(usize),
+    /// A job, by its place among the jobs, from 0, and what it asks, in
+    /// words: `a.example/app is to be installed`.
+    Job(usize, String),
     /// A frozen package stays as it is.
     Frozen(Id),
     /// An installed name stays, at some version, unless it is removed.
@@ -241,7 +242,7 @@ pub enum Reason {
 impl std::fmt::Display for Reason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Reason::Job(place) => write!(f, "job {place}"),
+            Reason::Job(place, _) => write!(f, "job {place}"),
             Reason::Frozen(id) => write!(f, "frozen {id}"),
             Reason::Installed(name) => write!(f, "installed {name}"),
             Reason::Depends(id, requirement) => {
@@ -258,6 +259,52 @@ impl std::fmt::Display for Reason {
             Reason::Conflicts(id, other) => write!(f, "conflicts {id} with {other}"),
             Reason::OneVersion(older, newer) => write!(f, "one-version {older} {newer}"),
         }
+    }
+}
+
+impl Reason {
+    /// The reason in words, for a person: what [`Reason`] is written as is
+    /// one form for programs and the test vectors, and names a job by its
+    /// place, which says nothing to whoever asked.
+    pub fn explain(&self) -> String {
+        let wanted = |requirement: &Requirement| match &requirement.version {
+            Some(version) => format!("{} {} {version}", requirement.name, requirement.operator),
+            None => requirement.name.to_string(),
+        };
+        match self {
+            Reason::Job(_, asked) => asked.clone(),
+            Reason::Frozen(id) => format!("{id} is frozen, and stays as it is"),
+            Reason::Installed(name) => {
+                format!("{name} is installed, and stays unless it is removed")
+            }
+            Reason::Depends(id, requirement) => format!("{id} needs {}", wanted(requirement)),
+            Reason::Conflicts(id, other) => format!("{id} cannot be in a tree with {other}"),
+            Reason::OneVersion(older, newer) => {
+                format!("a tree has one version of a package, and {older} and {newer} are two")
+            }
+        }
+    }
+}
+
+/// What is said where there is no solution: each reason in words. Where the
+/// one reason is a job, there is nothing that does it.
+fn unsolvable(reasons: &[Reason], minimal: bool) -> String {
+    let more = match minimal {
+        true => "",
+        false => " (the reasons may be more than are needed)",
+    };
+    match reasons {
+        [Reason::Job(_, asked)] => {
+            format!("there is no solution{more}: {asked}, and no package there is does that")
+        }
+        _ => format!(
+            "there is no solution{more}: {}",
+            reasons
+                .iter()
+                .map(Reason::explain)
+                .collect::<Vec<_>>()
+                .join("; ")
+        ),
     }
 }
 

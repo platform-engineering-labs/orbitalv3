@@ -1264,12 +1264,11 @@ for S3 uses what the machine has, or nothing.
   and `transaction abandon`, `tree init`, `tree add`, `tree switch` and `tree forget`. They
   are in `src/error.rs` and `src/tree/registry.rs`, and in orbital-go, and are kept in step
   with the commands as those are named.
-- **TODO: what is said where there is no solution** (2026-12-23). The solver says which job
-  could not be done by its place, "there is no solution: job 0", which is no use to a person:
-  `ops plan install` of a package that no repository has says it. It is to name what was
-  asked for, and say why it cannot be had: that nothing has the name, that no version meets
-  what was asked, or what it is in the way of. The words are the library's, so orbital-go
-  says the same.
+- **What is said where there is no solution** (asked for and done 2026-12-23). The solver
+  said which job could not be done by its place, "there is no solution: job 0", which is no
+  use to a person. Each reason now has words as well as its one form: a job says what it
+  asks, "a.example/app is to be installed", and where it is the only reason, that no package
+  there is does that. The form the test vectors hold is as it was. In Rust and in Go.
 - **TODO: a new tree's repositories** (to look at again, 2026-12-23). `ops tree init` makes a
   tree with no repository, and `setup.sh` adds the default one after. To decide: whether
   `tree init` gives a new tree the default repository itself, or takes a flag that says which
@@ -1322,7 +1321,14 @@ for S3 uses what the machine has, or nothing.
   artifacts, and publishes nothing.
   - **The signing key** is the signer's, in the secrets `OPS_PKG_CRT` and `OPS_PKG_KEY`.
   - **The repository is made once, by hand,** before the first release.
-- **Still to do for a release that `setup.sh` can install:**
+- **v0.1.0 was released on 2026-12-23,** the first, by the workflow, and what it published
+  was tried: the three packages are in the repository and validate; a tree refreshed from it
+  and installed `ops` from it; the three programs and their signature records are where
+  they are looked for; and `setup.sh`, fetched from where it is published, found the
+  program in DNS, checked it, made a tree and installed the package into it, on
+  `darwin-arm64`. **Not tried:** any of it on Linux, withdrawing old versions, and a tree
+  that root owns.
+- **What a release that `setup.sh` can install took:**
   - **The program alone and its signature records** (written 2026-12-23, not run). The
     workflow puts each platform's program at
     `s3://hub.platform.engineering/get/binaries/<platform>/ops@<version>`, and
@@ -1333,10 +1339,10 @@ for S3 uses what the machine has, or nothing.
       after, and `setup.sh` would refuse the program for as long as the two disagreed. With
       the version in it, a release adds a program and a record, and nothing that is pointed
       at changes. `setup.sh` takes the record with the highest version for the machine.
-    - **TODO: the old ones are pruned.** Each release leaves a program in the bucket and a
-      record in DNS. A record set holds about 70, which is some 23 releases on three
-      platforms. The release is to withdraw what is older than the last few, with
-      `opki sig remove`, and delete their programs.
+    - **The old ones are withdrawn** (written 2026-12-23, not run). Each release leaves a
+      program in the bucket and a record in DNS, and a record set holds about 70. After it
+      publishes, the release withdraws every version older than the newest five: its records
+      first, with `opki sig remove`, and then its programs.
     Not for a pre-release. It needs an opki that has `sig publish`: v0.3.0, released
     2026-12-23, which the workflow builds from source.
   - **TODO: opki as a package** (asked for 2026-12-23). Once there is a repository that works,
