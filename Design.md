@@ -1907,14 +1907,23 @@ has what is said above as calls of one thing, and it is where a tree is found, m
 - **Which tree** is one of: the tree at a path; the current tree of the user's registry; or the
   tree the program that is running is in, where its file is `<root>/bin/<name>`. Where there is
   no current tree, and where the program is in none, it is `no-tree`.
-- **How it is opened.** Nothing is on unless it is asked for: a tree is opened to read, its trust
-  list is left as it is, and nobody is switched to. What is said when it is opened:
+- **How it is opened.** It is begun with which tree: at a path, the current one, or the
+  program's. Nothing is on unless it is asked for: a tree is opened to read, its trust list is
+  left as it is, and nobody is switched to. What is said when it is opened:
   - that it is to be changed, and not only read;
-  - the repositories of the program, where it has its own;
+  - the repositories of a program that manages the trust list itself: all of them, since what
+    is not among them is removed;
   - that the user is to be switched, and the `sudo` to run where it is not where it is looked
     for;
   - who chooses when a name without a publisher is more than one package;
   - what reaches outside the tree; and what the time is, where it is not the machine's.
+- **What reaches outside the tree need not be said.** Without one, nothing is made to reach
+  outside until something is asked that has to, so what only reads a tree needs no network and
+  no resolver: what is installed, what there is to install, the trust list, the transactions,
+  and what the tree takes from a repository. The first thing that has to reach outside makes
+  the standard one, which reads DNS and reaches a repository where its address says. An
+  implementation that was built without it says `invalid-request` then, and that one is to be
+  given.
 - **Making a tree** makes it with a configuration and opens it to be changed. The repositories
   that were said are its trust list: this is where `ops` gives a new tree the default ones.
 - **Whose the trust list is** goes by whether repositories are said.

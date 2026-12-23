@@ -1,5 +1,6 @@
 //! A repository of a tree's trust list: what it has, and changing it.
 
+use super::reach::Lazy;
 use crate::{
     Error, Id, Platform, Result,
     repository::{
@@ -9,7 +10,10 @@ use crate::{
     tree::{Remote, Tree, TrustEntry, covering, looked_up},
 };
 use opki::{Domain, DomainTrust, VerifyPolicy};
-use std::path::{Path, PathBuf};
+use std::{
+    cell::OnceCell,
+    path::{Path, PathBuf},
+};
 use time::OffsetDateTime;
 
 /// A package a repository lists, for a platform.
@@ -103,7 +107,9 @@ pub enum View {
 /// that was opened to read.
 pub struct TrustedRepository<'a> {
     tree: &'a Tree,
-    remote: &'a dyn Remote,
+    /// What reaches outside the tree, which is not made until it is needed:
+    /// what the tree takes from a repository is read without it.
+    remote: Lazy<'a>,
     entry: TrustEntry,
     now: OffsetDateTime,
 }
@@ -117,7 +123,7 @@ impl<'a> TrustedRepository<'a> {
     /// name.
     pub(crate) fn of(
         tree: &'a Tree,
-        remote: &'a dyn Remote,
+        remote: &'a OnceCell<Box<dyn Remote>>,
         name: &RepositoryName,
         now: OffsetDateTime,
     ) -> Result<TrustedRepository<'a>> {
@@ -127,7 +133,7 @@ impl<'a> TrustedRepository<'a> {
             .ok_or_else(|| Error::NoSuchRepository(name.to_string()))?;
         Ok(TrustedRepository {
             tree,
-            remote,
+            remote: Lazy(remote),
             entry,
             now,
         })
@@ -144,7 +150,7 @@ impl<'a> TrustedRepository<'a> {
     }
 
     /// The repository where it is published to, to change.
-    fn published(&self) -> Result<Repository<Box<dyn Store + 'a>>> {
+    fn published(&self) -> Result<Repository<Box<dyn Store + '_>>> {
         let store = self.remote.store(&self.entry)?;
         let name = self.name();
         Ok(Repository::new(store, name.publisher, name.name))
@@ -175,18 +181,11 @@ impl<'a> TrustedRepository<'a> {
             return Ok(listed);
         }
         let dir = tempfile::tempdir()?;
-        let mut trust = trust_to_read(tree, self.remote, publisher, self.now)?;
+        let remote = &self.remote;
+        let mut trust = trust_to_read(tree, remote, publisher, self.now)?;
         let policy = tree.verify_policy(self.now);
         let every = platforms();
-        let copies = fresh(
-            tree,
-            self.remote,
-            entry,
-            &every,
-            dir.path(),
-            &mut trust,
-            &policy,
-        )?;
+        let copies = fresh(tree, remote, entry, &every, dir.path(), &mut trust, &policy)?;
         for (platform, kept) in copies {
             let metadata = Metadata::open_read_only(&kept)?;
             let channels = metadata.channels()?;

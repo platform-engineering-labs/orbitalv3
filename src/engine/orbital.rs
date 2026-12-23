@@ -6,6 +6,7 @@ use super::{
     fetch::{fetch, validate},
     files::{Brought, bring},
     names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs},
+    reach::Lazy,
     read::{PackageStatus, available, contents, info, status},
     repos::TrustedRepository,
     treefile::Treefile,
@@ -20,6 +21,7 @@ use crate::{
     },
 };
 use std::{
+    cell::OnceCell,
     ffi::OsString,
     os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
@@ -43,7 +45,7 @@ pub const SUDO_PLACES: [&str; 5] = [
 
 /// Which tree to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Which {
+enum Which {
     /// The tree at a path.
     At(PathBuf),
     /// The current tree of the user's registry.
@@ -66,13 +68,14 @@ pub struct Open {
     sudo: Option<PathBuf>,
     chooser: Option<Box<dyn Chooser>>,
     progress: Option<Box<dyn Progress>>,
-    remote: Box<dyn Remote>,
+    remote: Option<Box<dyn Remote>>,
     clock: fn() -> OffsetDateTime,
 }
 
 impl Open {
-    /// To open `which`, reaching what is outside it with `remote`.
-    pub fn new(which: Which, remote: Box<dyn Remote>) -> Open {
+    /// To open `which`: [`Orbital::at`], [`Orbital::current`] and
+    /// [`Orbital::of_program`] are how one is begun.
+    fn new(which: Which) -> Open {
         Open {
             which,
             access: Access::ReadOnly,
@@ -83,9 +86,22 @@ impl Open {
             sudo: None,
             chooser: None,
             progress: None,
-            remote,
+            remote: None,
             clock: OffsetDateTime::now_utc,
         }
+    }
+
+    /// What reaches outside the tree: the lookup of a publisher's trust,
+    /// and the stores repositories are in.
+    ///
+    /// Without one, nothing is made to reach outside until something is
+    /// asked that has to: what only reads the tree needs none. Then it is
+    /// the standard one, which reads DNS and reaches a repository where its
+    /// address says, where this was built with `dns`. Where it was not, what
+    /// has to reach outside is [`Error::InvalidRequest`], and says so.
+    pub fn remote(mut self, remote: Box<dyn Remote>) -> Open {
+        self.remote = Some(remote);
+        self
     }
 
     /// To change the tree, and not only to read it.
@@ -94,11 +110,14 @@ impl Open {
         self
     }
 
-    /// The repositories of the program that embeds the library. Each time
-    /// the tree is opened to be changed, its trust list is made to be these:
-    /// what is missing is added, what differs is changed, and what is not
-    /// among them is removed. `ops` says none, and the list is the user's.
-    pub fn repositories(mut self, repositories: Vec<TrustEntry>) -> Open {
+    /// The repositories of a program that manages the tree's trust list
+    /// itself: all of them. Each time the tree is opened to be changed, its
+    /// trust list is made to be these, whole: what is missing is added,
+    /// what differs is changed, and **what is not among them is removed.**
+    /// `ops` says none, and the list is the user's.
+    ///
+    /// For a tree that is made, they are the repositories it begins with.
+    pub fn managed_repositories(mut self, repositories: Vec<TrustEntry>) -> Open {
         self.repositories = Some(repositories);
         self
     }
@@ -324,7 +343,10 @@ impl Open {
         tree.set_progress(self.progress);
         Orbital {
             tree,
-            remote: self.remote,
+            remote: match self.remote {
+                Some(remote) => OnceCell::from(remote),
+                None => OnceCell::new(),
+            },
             chooser: self.chooser,
             clock: self.clock,
             registry: self.registry,
@@ -369,7 +391,9 @@ fn reconcile(state: &mut State, declared: &[TrustEntry]) -> Result<()> {
 /// Orbital on one tree.
 pub struct Orbital {
     tree: Tree,
-    remote: Box<dyn Remote>,
+    /// What reaches outside the tree: the one that was given, or the
+    /// standard one, made the first time something has to reach outside.
+    remote: OnceCell<Box<dyn Remote>>,
     chooser: Option<Box<dyn Chooser>>,
     clock: fn() -> OffsetDateTime,
     /// Where the registry of trees is, where it is not the user's.
@@ -386,6 +410,22 @@ impl std::fmt::Debug for Orbital {
 }
 
 impl Orbital {
+    /// To open the tree at a path, or to make one there.
+    pub fn at(path: impl Into<PathBuf>) -> Open {
+        Open::new(Which::At(path.into()))
+    }
+
+    /// To open the current tree of the user's registry.
+    pub fn current() -> Open {
+        Open::new(Which::Current)
+    }
+
+    /// To open the tree the program that is running is in: its file is
+    /// `<root>/bin/<name>`.
+    pub fn of_program() -> Open {
+        Open::new(Which::OfProgram)
+    }
+
     /// The tree.
     pub fn tree(&self) -> &Tree {
         &self.tree
@@ -416,7 +456,7 @@ impl Orbital {
                 path
             }
         };
-        bring(&*self.remote, given, &dir)
+        bring(&Lazy(&self.remote), given, &dir)
     }
 
     /// Propose installing what `requests` ask for and the packages that
@@ -484,7 +524,7 @@ impl Orbital {
     /// was nothing to do.
     pub fn apply(&mut self, proposal: &Proposal) -> Result<Option<TransactionId>> {
         let now = (self.clock)();
-        apply(&mut self.tree, &*self.remote, proposal, now)
+        apply(&mut self.tree, &Lazy(&self.remote), proposal, now)
     }
 
     /// Install what `requests` ask for: proposed, and applied.
@@ -531,7 +571,7 @@ impl Orbital {
     /// Take an open transaction up again.
     pub fn retry(&mut self, id: &TransactionId) -> Result<()> {
         let now = (self.clock)();
-        retry(&mut self.tree, &*self.remote, id, now)
+        retry(&mut self.tree, &Lazy(&self.remote), id, now)
     }
 
     /// Close an open transaction as it stands.
@@ -574,7 +614,7 @@ impl Orbital {
     /// Refresh the tree.
     pub fn refresh(&mut self) -> Result<Vec<Refreshed>> {
         let now = (self.clock)();
-        self.tree.refresh(&*self.remote, now)
+        self.tree.refresh(&Lazy(&self.remote), now)
     }
 
     /// Freeze what `requests` name, or thaw it: whether each was changed.
@@ -662,12 +702,19 @@ impl Orbital {
         }
         let platform = platform.unwrap_or(self.tree.config().platform);
         let now = (self.clock)();
-        fetch(&self.tree, &*self.remote, &requirements, platform, dir, now)
+        fetch(
+            &self.tree,
+            &Lazy(&self.remote),
+            &requirements,
+            platform,
+            dir,
+            now,
+        )
     }
 
     /// Check an archive that is in no tree: see [`validate`].
     pub fn validate(&self, path: &Path) -> Result<Id> {
-        validate(&*self.remote, path, (self.clock)())
+        validate(&Lazy(&self.remote), path, (self.clock)())
     }
 
     // --- a repository of the trust list ---
@@ -680,7 +727,7 @@ impl Orbital {
     /// [`Error::NoSuchRepository`] where the trust list has none of the
     /// name.
     pub fn repository(&self, name: &RepositoryName) -> Result<TrustedRepository<'_>> {
-        TrustedRepository::of(&self.tree, &*self.remote, name, (self.clock)())
+        TrustedRepository::of(&self.tree, &self.remote, name, (self.clock)())
     }
 }
 

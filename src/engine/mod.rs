@@ -16,6 +16,7 @@ mod obtain;
 mod online;
 #[cfg(unix)]
 mod orbital;
+mod reach;
 #[cfg(unix)]
 mod read;
 mod repos;
@@ -35,7 +36,7 @@ pub use obtain::{Obtained, obtain, obtain_with};
 #[cfg(feature = "dns")]
 pub use online::Online;
 #[cfg(unix)]
-pub use orbital::{NO_BANNER, Open, Orbital, SUDO_PLACES, Which, find_sudo, sudo_command};
+pub use orbital::{NO_BANNER, Open, Orbital, SUDO_PLACES, find_sudo, sudo_command};
 #[cfg(unix)]
 pub use read::{PackageStatus, available, contents, info, status};
 pub use repos::{Listed, TrustedRepository, View};

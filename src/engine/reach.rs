@@ -1,0 +1,67 @@
+//! What reaches outside a tree, where none was given: made the first time
+//! something has to reach outside, and not before.
+
+use crate::{
+    Result,
+    repository::{Source, Store},
+    tree::{Remote, TrustEntry},
+};
+use opki::{Domain, DomainTrust, KeyId};
+use std::cell::OnceCell;
+
+/// What reaches outside a tree, made when it is first used and not when it
+/// is handed over: so what turns out to need nothing from outside, such as
+/// removing a package, is done with none.
+pub(crate) struct Lazy<'a>(pub(crate) &'a OnceCell<Box<dyn Remote>>);
+
+impl Remote for Lazy<'_> {
+    fn trust(&self, publisher: &Domain, held: Option<&DomainTrust>) -> Result<DomainTrust> {
+        reach(self.0)?.trust(publisher, held)
+    }
+
+    fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
+        reach(self.0)?.chain(publisher, signer)
+    }
+
+    fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>> {
+        reach(self.0)?.source(entry)
+    }
+
+    fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>> {
+        reach(self.0)?.store(entry)
+    }
+
+    fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
+        reach(self.0)?.fetch(url, to)
+    }
+}
+
+/// What reaches outside a tree: what was given, or the standard one, made
+/// now if nothing has had to reach outside before.
+fn reach(remote: &OnceCell<Box<dyn Remote>>) -> Result<&dyn Remote> {
+    if remote.get().is_none() {
+        // nothing else is setting it: an Orbital is not shared
+        let _ = remote.set(standard()?);
+    }
+    match remote.get() {
+        Some(remote) => Ok(&**remote),
+        None => standard().map(|_| unreachable!()),
+    }
+}
+
+/// The standard way to reach outside a tree: DNS, and a repository where
+/// its address says.
+#[cfg(feature = "dns")]
+fn standard() -> Result<Box<dyn Remote>> {
+    log::debug!("making what reaches outside the tree: DNS, and the stores of repositories");
+    Ok(Box::new(super::online::Online::new()?))
+}
+
+#[cfg(not(feature = "dns"))]
+fn standard() -> Result<Box<dyn Remote>> {
+    Err(crate::Error::InvalidRequest(
+        "what reaches outside the tree".to_string(),
+        "none was given when the tree was opened, and this was built without `dns`, which has \
+         the standard one",
+    ))
+}
