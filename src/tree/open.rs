@@ -266,7 +266,7 @@ impl Tree {
         State::open(&self.state_path(), self.access())
     }
 
-    pub(super) fn writable(&self) -> Result<()> {
+    pub(crate) fn writable(&self) -> Result<()> {
         match self.access() {
             Access::Writable => Ok(()),
             Access::ReadOnly => Err(Error::ReadOnly(self.root().display().to_string())),

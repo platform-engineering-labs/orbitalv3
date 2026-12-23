@@ -1107,6 +1107,9 @@ Work in opki and opki-go, not in orbital (change 4).
      switching user, and making a tree.
   7. Treefile.
 
+  **Built so far, in Rust and in Go** (2026-12-22): the first, getting the packages a change
+  installs.
+
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.
 

@@ -61,7 +61,7 @@ impl Tree {
 
     /// The trust to verify a publisher's packages against, fetched again if
     /// the tree's has run out and its security is `default`.
-    fn trust_of(
+    pub(crate) fn trust_of(
         &self,
         state: &mut State,
         remote: &mut dyn Remote,

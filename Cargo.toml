@@ -7,7 +7,7 @@ description = "A developer-friendly packaging system: signed archives and metada
 repository = "https://github.com/platform-engineering-labs/orbitalv3"
 
 [features]
-default = ["archive", "https", "pkl", "repository", "solve", "tree"]
+default = ["archive", "engine", "https", "pkl", "repository", "solve", "tree"]
 # The `.opkg` archive: reading, checking, extracting, building and signing.
 # Without it the crate is the model alone, which does no I/O.
 archive = ["dep:tempfile", "dep:zstd"]
@@ -25,6 +25,9 @@ s3 = [
     "dep:aws-sdk-s3",
     "dep:tokio",
 ]
+# The engine: what makes the rest one thing, for a program that embeds the
+# library and for `ops`.
+engine = ["tree"]
 # Trees: what is installed, and the transactions that changed it.
 tree = ["pkl", "repository", "solve", "dep:libc", "dep:svix-ksuid"]
 # Solving: which packages to install and remove, found with osat.

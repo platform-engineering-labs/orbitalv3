@@ -44,6 +44,8 @@ mod action;
 pub mod archive;
 #[cfg(feature = "archive")]
 pub mod build;
+#[cfg(feature = "engine")]
+pub mod engine;
 mod error;
 mod header;
 mod json;

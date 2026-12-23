@@ -1429,3 +1429,38 @@ The id of a transaction is a KSUID that says when to 4 ms, in the layout of the 
   fifth byte is more than 249.
 - **The time of an id** is its seconds and four times its fifth byte, in milliseconds: the time it
   was made from, rounded down to 4 ms.
+
+## The engine
+
+The engine makes the layers beneath it one thing: to install is to resolve what was asked for,
+solve, get the packages, and begin and do a transaction. It is what a program that embeds the
+library uses, and what `ops` uses.
+
+### Getting the packages a change installs
+
+Before a transaction begins, each package it installs is got into the tree's cache and verified.
+This is of a tree that was opened to be changed: on one that was opened to read it is
+`read-only`.
+
+- **A package that is ready** is an archive that is the package asked for, whose manifest
+  verifies against its publisher's trust, and whose payload holds every file the manifest
+  describes, each of the size and the digest it gives. Nothing is installed from an archive
+  that is not.
+- **The trust** is the tree's snapshot of the publisher, looked up again where it has run out,
+  as a refresh does it, and used as it is where the tree's security is `offline`.
+- **The cache is looked in first,** for an archive of the package for any platform the tree
+  takes packages of, its own first. One that is there and is ready is used, whether or not a
+  repository still has the package: that is how a transaction is reversed after a repository
+  has pruned what it removed. One that is there and is not ready is deleted, and the package
+  is looked for as if it had not been there.
+- **Then the repositories** of the trust list that are used, in the order they come, and for
+  each the platforms the tree takes, its own first. The first whose copy of metadata lists the
+  package, in a channel the tree takes from that repository, is where it is fetched from, into
+  the cache. Nothing is refreshed to find it: it is found in the copies the tree has.
+- **What is fetched and is not ready is deleted,** and is the error that said so. An archive
+  that is not the one the metadata listed is `invalid-archive`, as when a repository is read.
+- **A package that is in neither** is `no-such-package`.
+- **What is said for each package,** in the order they were asked for: where its archive is,
+  and whether it was fetched now.
+- **A transaction installs from what was got,** and from nothing else: a package that was not
+  got is `no-such-package` to it.
