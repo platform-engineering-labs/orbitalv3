@@ -1250,6 +1250,37 @@ and so are the trust snapshots of the publishers.
   place. It is kept while a transaction is open too. It goes when the publisher's last
   repository is taken out of the list.
 
+### The cache
+
+A tree's cache is `cache` in its own directory. It holds what was fetched, and all of it can be
+fetched again.
+
+- **In it are:**
+
+  | Path | Is |
+  |---|---|
+  | `metadata/<publisher>/<reponame>/<os>-<arch>.db` | the copy of a repository's metadata for a platform, and with `.tag` after it, which version that is |
+  | `packages/<publisher>/<name>@<version>-<os>-<arch>.opkg` | the archive of a package |
+
+- **Nothing is deleted from it without being asked.** Cleaning and clearing are of a tree that
+  was opened to be changed: on one that was opened to read they are `read-only`. Both can be
+  done while a transaction is open.
+- **Cleaning keeps what the tree can still use:**
+  - the copies of metadata of the repositories in the trust list, used or not, for the
+    platforms the tree takes packages of: its own, its operating system's `all`, and `all-all`;
+  - the archives of the packages that are installed, each for the platform it is installed
+    for;
+  - the archives of the packages that the last transactions removed, so that those can be
+    reversed: as many transactions as the tree's `reversible` says, counting every
+    transaction however it stands. An operation does not say which platform its package was
+    for, so an archive of it for any platform the tree takes is kept;
+  - the archives of every package of a transaction that is open, installed or removed.
+- **Everything else in the cache is deleted,** whatever it is, and then every directory that
+  is left empty. A symlink is deleted and not followed.
+- **Clearing deletes everything in the cache.**
+- **Both say what was deleted:** each file, as its path in the cache, in order, and how many
+  bytes they were together.
+
 ### Putting a package's files in a tree
 
 - **Before anything is written, what would stop it is found,** and then nothing is written:

@@ -4,9 +4,9 @@
 use super::{
     files::{Contents, MachineOwners, Owners, check_files, install_files, remove_files},
     id::TransactionId,
-    open::{Access, Tree},
+    open::Tree,
     registry::DATA_DIR,
-    state::{Change, Operation, State, Status},
+    state::{Change, Operation, Status},
 };
 use crate::{
     Action, Error, Id, Manifest, Result,
@@ -55,18 +55,6 @@ fn paths(manifest: &Manifest) -> BTreeSet<String> {
 }
 
 impl Tree {
-    /// The tree's database, opened as the tree is.
-    pub fn state(&self) -> Result<State> {
-        State::open(&self.state_path(), self.access())
-    }
-
-    fn writable(&self) -> Result<()> {
-        match self.access() {
-            Access::Writable => Ok(()),
-            Access::ReadOnly => Err(Error::ReadOnly(self.root().display().to_string())),
-        }
-    }
-
     /// Who the users and groups a package names are: the machine's, in a
     /// tree that root owns, and nobody's in any other, where they are not
     /// applied.
@@ -84,7 +72,7 @@ impl Tree {
     /// Before anything is recorded:
     ///
     /// - [`Error::ReadOnly`] if the tree was opened to read.
-    /// - What [`State::begin`] gives.
+    /// - What [`State::begin`](super::State::begin) gives.
     /// - What `packages` gives for a package it does not have, and
     ///   [`Error::InvalidTransaction`] if it gives another package.
     /// - [`Error::Clash`] where two packages would have one path.
@@ -209,7 +197,7 @@ impl Tree {
     ///
     /// # Errors
     ///
-    /// [`Error::ReadOnly`], and what [`State::abandon`] gives.
+    /// [`Error::ReadOnly`], and what [`State::abandon`](super::State::abandon) gives.
     pub fn abandon(&mut self, id: &TransactionId) -> Result<()> {
         self.writable()?;
         self.state()?.abandon(id)

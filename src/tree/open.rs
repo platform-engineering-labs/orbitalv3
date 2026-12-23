@@ -9,6 +9,7 @@
 use super::{
     config::TreeConfig,
     registry::{DATA_DIR, TREE_FILE, is_tree},
+    state::State,
 };
 use crate::{Error, Result, error::io_at};
 use std::{
@@ -258,6 +259,18 @@ impl Tree {
     /// The tree's cache.
     pub fn cache_dir(&self) -> PathBuf {
         self.data_dir().join(CACHE_DIR)
+    }
+
+    /// The tree's database, opened as the tree is.
+    pub fn state(&self) -> Result<State> {
+        State::open(&self.state_path(), self.access())
+    }
+
+    pub(super) fn writable(&self) -> Result<()> {
+        match self.access() {
+            Access::Writable => Ok(()),
+            Access::ReadOnly => Err(Error::ReadOnly(self.root().display().to_string())),
+        }
     }
 
     /// Whether root owns the tree, so that changing it needs root.
