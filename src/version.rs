@@ -48,7 +48,8 @@ impl Version {
     pub fn with_pre_release(mut self, pre: &str) -> Result<Version> {
         if !pre.is_empty() && !pre.split('.').all(identifier) {
             return Err(Error::InvalidVersion(
-                format!("{}-{pre}", self.semver()),
+                // with what was asked for, and not what it had
+                format!("{}.{}.{}-{pre}", self.major, self.minor, self.patch),
                 "a pre-release identifier is not valid",
             ));
         }

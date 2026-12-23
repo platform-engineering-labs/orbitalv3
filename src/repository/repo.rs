@@ -358,7 +358,7 @@ impl<S: Source> Repository<S> {
         let trusted = trust_id(trust);
 
         let dir = kept.parent().unwrap_or(Path::new("."));
-        fs::create_dir_all(dir).map_err(io_at(dir))?;
+        crate::error::make_dirs(dir)?;
         let mut tag_path = OsString::from(kept);
         tag_path.push(".tag");
         let tag_path = PathBuf::from(tag_path);
@@ -458,6 +458,8 @@ impl<S: Source> Repository<S> {
                 }
             }
         }
+        // what is kept is read by whoever uses the tree
+        crate::error::readable(fetched.path())?;
         fetched
             .persist(kept)
             .map_err(|error| io_at(kept)(error.error))?;
@@ -476,6 +478,7 @@ impl<S: Source> Repository<S> {
                 .as_bytes(),
             )
             .map_err(io_at(&tag_path))?;
+        crate::error::readable(staged.path())?;
         staged
             .persist(&tag_path)
             .map_err(|error| io_at(&tag_path)(error.error))?;
@@ -508,7 +511,7 @@ impl<S: Source> Repository<S> {
             let archive = Archive::open(file)?;
             Ok(size == entry.size && archive.manifest().header().to_json()? == listed)
         };
-        fs::create_dir_all(dir).map_err(io_at(dir))?;
+        crate::error::make_dirs(dir)?;
         let dest = dir.join(archive::file_name(&entry.header));
         if dest.is_file() && is_listed(&dest).unwrap_or(false) {
             return Ok(dest);
@@ -524,6 +527,7 @@ impl<S: Source> Repository<S> {
                 "what the repository has as {id} is not the package it listed"
             )));
         }
+        crate::error::readable(fetched.path())?;
         fetched
             .persist(&dest)
             .map_err(|error| io_at(&dest)(error.error))?;

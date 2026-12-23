@@ -2621,6 +2621,39 @@ mod obtaining {
     }
 
     #[test]
+    fn what_is_kept_in_the_cache_is_read_by_everybody() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut orbital = Orbital::at(dir.path().join("tree"))
+            .remote(publisher_only())
+            .managed_repositories(vec![entry("a.example")])
+            .clock(now)
+            .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
+            .unwrap();
+        orbital.refresh().unwrap();
+        orbital.install(&[package("app")]).unwrap();
+
+        // the copies of metadata, what says which they are, and the
+        // archives: whoever reads the tree reads them, whoever made them
+        fn walk(dir: &std::path::Path, seen: &mut usize) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let mode = entry.metadata().unwrap().permissions().mode() & 0o777;
+                if entry.file_type().unwrap().is_dir() {
+                    assert_eq!(mode & 0o755, 0o755, "{}", entry.path().display());
+                    walk(&entry.path(), seen);
+                } else {
+                    assert_eq!(mode, 0o644, "{}", entry.path().display());
+                    *seen += 1;
+                }
+            }
+        }
+        let mut seen = 0;
+        walk(&orbital.tree().cache_dir(), &mut seen);
+        assert!(seen >= 4, "{seen} files");
+    }
+
+    #[test]
     fn a_tree_is_not_made_with_repositories_it_cannot_have() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tree");

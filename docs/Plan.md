@@ -1364,6 +1364,13 @@ through it, and each says only what its file may read.
     it cannot, is looked at with it: a program that is asynchronous has to make it on the
     thread it is used on otherwise.
 
+- **A package given by a URL that has a query** (issue 3, to look at again, 2026-12-23). A
+  URL to a package is taken to end in the file's name, so one with a query or a fragment is
+  refused: a download link that is signed, from a bucket or from a server in front of one,
+  cannot be installed from. To take one, the query is a secret that has to be kept out of
+  what is said of the URL, in errors and in what is logged, and the name of the file is no
+  longer the end of the URL. Whether it is wanted is to be decided first.
+
 ## Still to decide
 
 - **How orbital-go evaluates Pkl.** Checked on 2026-12-22 against `pkl-go` 0.15.0 and Pkl's

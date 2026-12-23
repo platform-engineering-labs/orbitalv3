@@ -170,9 +170,11 @@ pub fn obtain_with(
         if let Some(given) = files.get(id) {
             // it is copied and the copy is verified, so that what is kept
             // is what was verified whatever becomes of the file meanwhile
-            fs::create_dir_all(&dir).map_err(io_at(&dir))?;
+            crate::error::make_dirs(&dir)?;
             let staged = tempfile::NamedTempFile::new_in(&dir).map_err(io_at(&dir))?;
             fs::copy(given, staged.path()).map_err(io_at(given))?;
+            // the copy is not as the file was, but as what is kept is
+            crate::error::readable(staged.path())?;
             let copy = staged.path();
             check(copy, id, trust, &policy, &mut cover).map_err(|error| match error {
                 // what is said of it is said of the file that was given

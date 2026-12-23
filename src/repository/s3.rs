@@ -104,16 +104,26 @@ impl S3Store {
     ///   be used: ones that have run out are not taken for none.
     pub fn new(url: &str, credentials: S3Credentials) -> Result<S3Store> {
         // what is said of a URL is said without the user in it, which may be
-        // a secret
-        let shown = match url.rfind('@') {
-            Some(at) => format!("s3://{}", &url[at + 1..]),
+        // a secret: the user is what is before an `@` in what names the
+        // host, and an `@` in the path is part of the path
+        let (scheme, after) = url.split_once("://").unwrap_or(("", url));
+        let (authority, path) = match after.find('/') {
+            Some(at) => after.split_at(at),
+            None => (after, ""),
+        };
+        let shown = match authority.rsplit_once('@') {
+            Some((_, host)) if !scheme.is_empty() => format!("{scheme}://{host}{path}"),
+            Some((_, host)) => format!("{host}{path}"),
             None => url.to_string(),
         };
         let bad = |why: &str| Error::InvalidRepository(format!("{shown:?} {why}"));
         let rest = url
             .strip_prefix("s3://")
             .ok_or_else(|| bad("is not an s3 URL"))?;
-        if rest.contains(['@', '?', '#']) || rest.chars().any(|c| c.is_control() || c == ' ') {
+        if authority.contains('@')
+            || rest.contains(['?', '#'])
+            || rest.chars().any(|c| c.is_control() || c == ' ')
+        {
             return Err(bad(
                 "has a user, a query or a fragment: a bucket is named, and nothing more",
             ));

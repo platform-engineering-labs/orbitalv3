@@ -365,6 +365,30 @@ fn cases() -> Vec<Case> {
             ],
         ),
         case(
+            "a-directory-that-is-not-listed-beneath-one-that-is",
+            vec![
+                check("app@1.0.0", &["d:opt@0750", "f:opt/lib/core/so=x"]),
+                install("app@1.0.0", &["d:opt@0750", "f:opt/lib/core/so=x"]),
+            ],
+            &["ok", "ok"],
+            &[
+                "dir 0750 opt",
+                "dir 0755 opt/lib",
+                "dir 0755 opt/lib/core",
+                "file 0644 opt/lib/core/so x",
+            ],
+        ),
+        case(
+            "a-directory-takes-the-place-of-a-file-with-more-beneath-it",
+            vec![
+                put(&["f:opt=was"]),
+                check("app@1.0.0", &["d:opt", "f:opt/lib/so=x"]),
+                install("app@1.0.0", &["d:opt", "f:opt/lib/so=x"]),
+            ],
+            &["ok", "ok", "ok"],
+            &["dir 0755 opt", "dir 0755 opt/lib", "file 0644 opt/lib/so x"],
+        ),
+        case(
             "in-a-users-tree-a-mode-is-its-permissions",
             vec![install("app@1.0.0", bits)],
             &["ok"],

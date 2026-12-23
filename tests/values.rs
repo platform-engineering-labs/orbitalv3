@@ -1459,6 +1459,10 @@ fn a_version_is_made_and_read_in_parts() {
     assert!(!release.is_build());
     assert!(Version::new(1, 2, 3).with_pre_release("rc..1").is_err());
     assert!(Version::new(1, 2, 3).with_pre_release("01").is_err());
+    // what is said of one that is refused is what was asked for
+    let refused = release.clone().with_pre_release("01").unwrap_err();
+    assert!(refused.to_string().contains("1.2.3-01"), "{refused}");
+    assert!(!refused.to_string().contains("rc.1"), "{refused}");
     assert_eq!(
         release.clone().with_pre_release("").unwrap(),
         Version::new(1, 2, 3)

@@ -7,7 +7,6 @@ use super::{
 use crate::{
     Error, Header, Id, Method, PackageName, Requirement, Result,
     archive::Archive,
-    error::io_at,
     repository::Metadata,
     solve::{Dependents, Installed, Job, Options, Policy, Pool, meets, solve},
     tree::{Change, Operation, Remote, Status, TransactionId, Tree, TrustEntry},
@@ -608,11 +607,18 @@ pub fn propose_reversal(tree: &Tree, id: &TransactionId) -> Result<Proposal> {
             continue;
         }
         let package = &operation.package;
-        let header = match cached(tree, package) {
-            Some(path) => {
-                let file = File::open(&path).map_err(io_at(&path))?;
-                Archive::open(file)?.manifest().header().clone()
-            }
+        // What is in the cache is taken only if it opens and is the
+        // package: one that is spoilt is passed over for what a repository
+        // lists, as getting a package passes it over.
+        let kept = cached(tree, package).and_then(|path| {
+            let manifest = Archive::open(File::open(&path).ok()?)
+                .ok()?
+                .manifest()
+                .clone();
+            (manifest.id() == *package).then(|| manifest.header().clone())
+        });
+        let header = match kept {
+            Some(header) => header,
             None => {
                 listed(tree, &entries, package)?
                     .ok_or_else(|| Error::NoSuchPackage(package.to_string()))?
@@ -643,6 +649,26 @@ fn installs(operations: &[Operation]) -> Vec<Id> {
         .filter(|operation| operation.change == Change::Install && !operation.done)
         .map(|operation| operation.package.clone())
         .collect()
+}
+
+/// Record each installed package that `of` takes as asked for, or as not:
+/// as whether `asked` has its name. What was changed is added to `marked`.
+fn mark(
+    tree: &Tree,
+    asked: &BTreeSet<PackageName>,
+    marked: &mut Vec<Marked>,
+    of: impl Fn(&PackageName) -> bool,
+) -> Result<()> {
+    let mut state = tree.state()?;
+    for package in state.installed()? {
+        let name = package.header.package_name();
+        let requested = asked.contains(&name);
+        if of(&name) && package.requested != requested {
+            state.set_requested(&name, requested)?;
+            marked.push(Marked { name, requested });
+        }
+    }
+    Ok(())
 }
 
 /// Apply a proposal: get the packages it installs, each verified, and then
@@ -688,27 +714,47 @@ pub fn apply(
         let got = obtain_with(tree, remote, &ids, &proposal.files, now)?;
         let mut archives = Archives::new(&got);
         let id = TransactionId::now();
-        tree.begin(
-            &id,
-            &proposal.jobs,
-            proposal.policy,
-            proposal.reverses.as_ref(),
-            &proposal.operations,
-            &mut archives,
-        )?;
+        // What stays is recorded as asked for or as not before the
+        // transaction is begun, since nothing of the kind is recorded while
+        // one is open: one that stops partway and is finished later has this
+        // behind it already. If it is not begun, it is put back.
+        if let Some(asked) = &proposal.asked {
+            let leaving: BTreeSet<&PackageName> = proposal
+                .operations
+                .iter()
+                .filter(|operation| operation.change == Change::Remove)
+                .map(|operation| &operation.package.name)
+                .collect();
+            mark(tree, asked, &mut applied.marked, |name| {
+                !leaving.contains(name)
+            })?;
+        }
+        let begun = match &proposal.reverses {
+            // What reverses a transaction is worked out again here, where
+            // the tree is held to be changed: it may not be what was
+            // proposed any more, and is then not done.
+            Some(reversed) => tree.reverse(&id, reversed, &mut archives),
+            None => tree.begin(
+                &id,
+                &proposal.jobs,
+                proposal.policy,
+                None,
+                &proposal.operations,
+                &mut archives,
+            ),
+        };
+        if let Err(error) = begun {
+            let mut state = tree.state()?;
+            for was in applied.marked.drain(..) {
+                state.set_requested(&was.name, !was.requested)?;
+            }
+            return Err(error);
+        }
         applied.transaction = Some(id);
         tree.resume(&id, &mut archives)?;
     }
     if let Some(asked) = &proposal.asked {
-        let mut state = tree.state()?;
-        for package in state.installed()? {
-            let name = package.header.package_name();
-            let requested = asked.contains(&name);
-            if package.requested != requested {
-                state.set_requested(&name, requested)?;
-                applied.marked.push(Marked { name, requested });
-            }
-        }
+        mark(tree, asked, &mut applied.marked, |_| true)?;
         applied
             .marked
             .sort_by(|one, other| one.name.cmp(&other.name));

@@ -343,3 +343,45 @@ pub(crate) fn io_at(path: &std::path::Path) -> impl FnOnce(std::io::Error) -> Er
         ))
     }
 }
+
+#[cfg(feature = "archive")]
+/// Let everybody read the file at `path`, and only its owner write it: what
+/// is kept in a tree is read by whoever uses the tree, and a file that is
+/// staged is its owner's alone until this is said.
+pub(crate) fn readable(path: &std::path::Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+            .map_err(io_at(path))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+#[cfg(feature = "archive")]
+/// Make the directory `dir` and whatever is above it that is not there, and
+/// let everybody read and enter what was made, whatever the mask of who runs
+/// this is. What was there already is left as it was.
+pub(crate) fn make_dirs(dir: &std::path::Path) -> Result<()> {
+    let mut made = Vec::new();
+    let mut above = Some(dir);
+    while let Some(path) = above {
+        if path.as_os_str().is_empty() || path.exists() {
+            break;
+        }
+        made.push(path);
+        above = path.parent();
+    }
+    std::fs::create_dir_all(dir).map_err(io_at(dir))?;
+    #[cfg(unix)]
+    for path in made {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .map_err(io_at(path))?;
+    }
+    #[cfg(not(unix))]
+    let _ = made;
+    Ok(())
+}

@@ -50,6 +50,11 @@ fn a_url_names_a_bucket_and_nothing_more() {
         // a user that was put in a URL is not said back
         assert!(!error.to_string().contains("SECRET"), "{error}");
     }
+    // what is said of a URL of another kind is said of that URL, without
+    // its user
+    let other = S3Store::new("https://KEY:SECRET@host/a/b", S3Credentials::Ambient).unwrap_err();
+    assert!(other.to_string().contains("https://host/a/b"), "{other}");
+    assert!(!other.to_string().contains("SECRET"), "{other}");
     let keys = S3Credentials::Keys {
         access_key_id: "AKIDEXAMPLE".to_string(),
         secret_access_key: "hunter2".to_string(),

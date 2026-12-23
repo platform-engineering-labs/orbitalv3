@@ -181,7 +181,23 @@ fn unlisted(manifest: &Manifest) -> BTreeSet<String> {
 ///   does not list is something else.
 /// - [`Error::NoSuchOwner`] for a user or a group the machine does not have.
 pub fn check_files(root: &Path, manifest: &Manifest, owners: Option<&dyn Owners>) -> Result<()> {
+    // A directory the package lists takes the place of a file or a symlink
+    // that is there: nothing beneath it is there to be in the way.
+    let replaced: Vec<&str> = manifest
+        .contents()
+        .filter(|action| matches!(action, Action::Dir(_)))
+        .filter_map(Action::path)
+        .map(|path| path.as_str())
+        .filter(|path| fs::symlink_metadata(root.join(path)).is_ok_and(|found| !found.is_dir()))
+        .collect();
     for above in unlisted(manifest) {
+        if replaced.iter().any(|listed| {
+            above
+                .strip_prefix(listed)
+                .is_some_and(|rest| rest.starts_with('/'))
+        }) {
+            continue;
+        }
         let place = root.join(&above);
         // through a symlink: one that leads to a directory is one
         match fs::metadata(&place) {
@@ -294,18 +310,22 @@ pub fn install_files(
         fs::set_permissions(place, fs::Permissions::from_mode(mode)).map_err(io_at(place))
     };
 
-    for above in unlisted(manifest) {
-        let place = root.join(&above);
-        if fs::metadata(&place).is_err() {
-            fs::create_dir(&place).map_err(io_at(&place))?;
-            chmod(&place, UNLISTED_DIR)?;
-        }
-    }
+    let unlisted = unlisted(manifest);
     // A directory's mode is set last, innermost first: one that cannot be
     // written to would keep its own contents out.
     let mut directories = Vec::new();
     for action in manifest.contents() {
         let Some(path) = action.path() else { continue };
+        // The directories it is in that the package does not list are made
+        // as it is come to, outermost first: what is listed above them is
+        // there by then, since the contents are in the order of their paths.
+        for above in path.ancestors().filter(|above| unlisted.contains(*above)) {
+            let place = root.join(above);
+            if fs::metadata(&place).is_err() {
+                fs::create_dir(&place).map_err(io_at(&place))?;
+                chmod(&place, UNLISTED_DIR)?;
+            }
+        }
         let place = root.join(path.as_str());
         match action {
             Action::Dir(dir) => {
@@ -317,8 +337,11 @@ pub fn install_files(
                     }
                     Err(_) => fs::create_dir(&place).map_err(io_at(&place))?,
                 }
-                // so that it can be written in, whatever it was
-                chmod(&place, 0o700)?;
+                // so that it can be written in, whatever it was: what it
+                // lets others do is left as it is until its own mode is
+                // set, since a directory that is there may be in use
+                let now = fs::metadata(&place).map_err(io_at(&place))?;
+                chmod(&place, (now.permissions().mode() & 0o7777) | 0o700)?;
                 own(&place, action)?;
                 directories.push((place, mode_of(dir.mode.bits())));
             }
