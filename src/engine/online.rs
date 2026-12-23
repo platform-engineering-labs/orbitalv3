@@ -117,6 +117,31 @@ impl<L: Lookup> Remote for Online<L> {
             .block_on(dns::resolve_chain(&self.lookup, publisher, signer, now))?)
     }
 
+    fn store(&self, entry: &TrustEntry) -> Result<Box<dyn crate::repository::Store + '_>> {
+        let address = entry.publish.as_ref().unwrap_or(&entry.address);
+        match address.kind() {
+            Kind::File => {
+                let path = address.path().ok_or_else(|| {
+                    Error::InvalidRepository(format!("{address} names no directory"))
+                })?;
+                Ok(Box::new(FsStore::new(path)))
+            }
+            Kind::Https => Err(Error::InvalidRepository(format!(
+                "{address} is read over HTTPS, which nothing is published over: the entry says \
+                 where it is published to"
+            ))),
+            #[cfg(feature = "s3")]
+            Kind::S3 => Ok(Box::new(crate::repository::S3Store::new(
+                address.uri(),
+                crate::repository::S3Credentials::Ambient,
+            )?)),
+            #[cfg(not(feature = "s3"))]
+            Kind::S3 => Err(Error::InvalidRepository(format!(
+                "{address} is in a bucket, and this was built without `s3`"
+            ))),
+        }
+    }
+
     fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>> {
         let address = &entry.address;
         match address.kind() {

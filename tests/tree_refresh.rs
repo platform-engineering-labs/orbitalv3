@@ -8,7 +8,7 @@ use orbital::{
     archive::Archive,
     build::{Builder, Contents},
     opki::{Algorithm, Domain, DomainTrust, KeyId, PrivateKey, SigningKey, ca},
-    repository::{Channel, MemoryStore, Metadata, Refresh, Repository, Source},
+    repository::{Channel, MemoryStore, Metadata, Refresh, Repository, Source, Store},
     tree::{Access, Refreshed, Remote, Security, Tree, TreeConfig, TrustEntry},
 };
 use pelz::Code;
@@ -205,6 +205,13 @@ impl Remote for Outside {
 
     fn source(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Source + '_>> {
         self.reached.borrow_mut().push(entry.repository());
+        match self.stores.get(&entry.repository()) {
+            Some(store) => Ok(Box::new(store)),
+            None => Err(orbital::Error::NoSuchRepository(entry.repository())),
+        }
+    }
+
+    fn store(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Store + '_>> {
         match self.stores.get(&entry.repository()) {
             Some(store) => Ok(Box::new(store)),
             None => Err(orbital::Error::NoSuchRepository(entry.repository())),
@@ -1278,6 +1285,10 @@ mod obtaining {
         fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> orbital::Result<()> {
             self.0.fetch(url, to)
         }
+
+        fn store(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Store + '_>> {
+            self.0.store(entry)
+        }
     }
 
     #[test]
@@ -1620,6 +1631,278 @@ mod obtaining {
         assert_eq!(
             orbital.bring(junk.to_str().unwrap()).unwrap_err().code(),
             "invalid-archive"
+        );
+    }
+
+    /// What a repository lists, each package as `name@version platform
+    /// channels`.
+    fn listing(listed: &[orbital::engine::Listed]) -> Vec<String> {
+        listed
+            .iter()
+            .map(|one| {
+                let version = one.entry.header.version.to_string();
+                let channels: Vec<String> =
+                    one.entry.channels.iter().map(ToString::to_string).collect();
+                format!(
+                    "{}@{} {} {}",
+                    one.entry.header.name,
+                    version.replace(&format!("_{BUILT}"), ""),
+                    one.platform,
+                    channels.join(",")
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_repository_of_the_trust_list_is_read_and_changed_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = publisher_only();
+        outside.publisher("b.example");
+        outside.publish("a.example", "mac@1.0.0", "darwin-arm64");
+        let ours = &outside.keys["a.example"];
+        let new = build(dir.path(), "a.example", "new@2.0.0", "linux-arm64", ours);
+        // a repository that the trust list has, and that is not made yet
+        outside
+            .stores
+            .insert("a.example/next".to_string(), MemoryStore::new());
+
+        let mut next = entry("a.example");
+        next.address = "https://r.example/a.example/next".parse().unwrap();
+        next.priority = 1;
+        let mut orbital = Open::new(Which::At(dir.path().join("tree")), Box::new(outside))
+            .repositories(vec![entry("a.example"), entry("b.example"), next])
+            .clock(now)
+            .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
+            .unwrap();
+        orbital.refresh().unwrap();
+
+        // by its publisher and name, and not by its name alone
+        let next = "a.example/next";
+        assert_eq!(orbital.repository_contents(next, false).unwrap().len(), 0);
+        for (named, code) in [
+            ("c.example/main", "no-such-repository"),
+            ("main", "invalid-repository"),
+            ("Not A Name", "invalid-repository"),
+        ] {
+            let error = orbital.repository_contents(named, false).unwrap_err();
+            assert_eq!(error.code(), code, "{named}");
+        }
+
+        // what the tree takes from it, and everything it has
+        assert_eq!(
+            listing(
+                &orbital
+                    .repository_contents("a.example/main", false)
+                    .unwrap()
+            ),
+            [
+                "app@1.0.0 linux-arm64 stable",
+                "lib@1.0.0 linux-arm64 stable",
+                "tool@1.0.0 all-all stable"
+            ]
+        );
+        assert_eq!(
+            listing(&orbital.repository_contents("a.example/main", true).unwrap()),
+            [
+                "tool@1.0.0 all-all stable",
+                "mac@1.0.0 darwin-arm64 stable",
+                "app@1.0.0 linux-arm64 stable",
+                "lib@1.0.0 linux-arm64 stable",
+            ]
+        );
+
+        // published by the name, with a channel added and taken away, and
+        // yanked
+        let dev: Channel = "dev".parse().unwrap();
+        let published = orbital
+            .publish(
+                "a.example/main",
+                std::slice::from_ref(&new),
+                std::slice::from_ref(&dev),
+            )
+            .unwrap();
+        assert_eq!(published[0].added.len(), 1);
+        let id = published[0].added[0].clone();
+        let all = |orbital: &orbital::engine::Orbital| {
+            listing(&orbital.repository_contents("a.example/main", true).unwrap())
+        };
+        assert!(all(&orbital).contains(&"new@2.0.0 linux-arm64 dev".to_string()));
+        orbital
+            .set_channel("a.example/main", &id, &stable(), true)
+            .unwrap();
+        assert!(all(&orbital).contains(&"new@2.0.0 linux-arm64 dev,stable".to_string()));
+        orbital
+            .set_channel("a.example/main", &id, &dev, false)
+            .unwrap();
+        assert!(all(&orbital).contains(&"new@2.0.0 linux-arm64 stable".to_string()));
+        orbital.yank("a.example/main", &id).unwrap();
+        assert_eq!(all(&orbital).len(), 4);
+
+        // a repository is made where the entry says, and published to
+        assert_eq!(
+            orbital
+                .publish(next, std::slice::from_ref(&new), &[stable()])
+                .unwrap_err()
+                .code(),
+            "no-such-repository"
+        );
+        orbital.init_repository(next).unwrap();
+        orbital.publish(next, &[new], &[stable()]).unwrap();
+        assert_eq!(
+            listing(&orbital.repository_contents(next, true).unwrap()),
+            ["new@2.0.0 linux-arm64 stable"]
+        );
+    }
+
+    #[test]
+    fn a_package_is_fetched_without_being_installed_and_an_archive_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let mut outside = publisher_only();
+        outside.publisher("c.example");
+        outside.publish("a.example", "app@2.0.0", "linux-arm64");
+        outside.publish("a.example", "mac@1.0.0", "darwin-arm64");
+        let theirs = &outside.keys["c.example"];
+        let forged = build(dir.path(), "a.example", "forged@1.0.0", "all-all", theirs);
+        let outside = std::rc::Rc::new(outside);
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Open::new(Which::At(root.clone()), remote).clock(now)
+        };
+        drop(
+            open()
+                .repositories(vec![entry("a.example")])
+                .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
+                .unwrap(),
+        );
+
+        // on a tree that was opened to read, and never refreshed
+        let mut orbital = open().open().unwrap();
+        let to = dir.path().join("fetched");
+        let names = |paths: &[PathBuf]| -> Vec<String> {
+            paths
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        // the newest, and a version that is asked for
+        let got = orbital
+            .fetch(
+                &[request("a.example/app"), request("a.example/app@1.0.0")],
+                None,
+                &to,
+            )
+            .unwrap();
+        assert_eq!(
+            names(&got),
+            [
+                format!("app@2.0.0_{BUILT}-linux-arm64.opkg"),
+                format!("app@1.0.0_{BUILT}-linux-arm64.opkg")
+            ]
+        );
+        assert!(got.iter().all(|path| path.is_file()));
+        // nothing was installed, and nothing of the tree was changed
+        assert!(orbital.installed().unwrap().is_empty());
+        assert!(orbital.available().unwrap().is_empty());
+
+        // for a platform the tree is not for
+        let got = orbital
+            .fetch(
+                &[request("a.example/mac")],
+                Some(platform("darwin-arm64")),
+                &to,
+            )
+            .unwrap();
+        assert_eq!(
+            names(&got),
+            [format!("mac@1.0.0_{BUILT}-darwin-arm64.opkg")]
+        );
+        assert_eq!(
+            orbital
+                .fetch(&[request("a.example/mac")], None, &to)
+                .unwrap_err()
+                .code(),
+            "no-such-package"
+        );
+
+        // an archive that is in no tree is checked against its publisher
+        assert_eq!(
+            orbital.validate(&got[0]).unwrap().name.to_string(),
+            "a.example/mac"
+        );
+        assert_eq!(
+            orbital.validate(&forged).unwrap_err().code(),
+            "no-valid-signature"
+        );
+        assert_eq!(
+            orbital
+                .validate(&dir.path().join("none.opkg"))
+                .unwrap_err()
+                .code(),
+            "io"
+        );
+    }
+
+    #[test]
+    fn a_tree_is_destroyed_and_one_is_made_over_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let outside = std::rc::Rc::new(publisher_only());
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Open::new(Which::At(root.clone()), remote)
+                .repositories(vec![entry("a.example")])
+                .clock(now)
+        };
+        let config = TreeConfig::new(platform("linux-arm64")).unwrap();
+        let mut orbital = open().init(&config).unwrap();
+        orbital.refresh().unwrap();
+        orbital.install(&[request("app")]).unwrap().unwrap();
+        // something in the tree that no package put there
+        std::fs::write(root.join("bin/mine"), "mine").unwrap();
+        drop(orbital);
+
+        // a tree is not made over another unless that is asked for
+        assert_eq!(open().init(&config).unwrap_err().code(), "tree-exists");
+        let mut orbital = open().force().init(&config).unwrap();
+        assert!(orbital.installed().unwrap().is_empty());
+        assert_eq!(read(orbital.tree(), "bin/app"), None);
+        assert_eq!(read(orbital.tree(), "bin/mine").as_deref(), Some("mine"));
+
+        // destroyed: what packages put there goes, and what did not stays
+        orbital.refresh().unwrap();
+        orbital.install(&[request("tool")]).unwrap().unwrap();
+        orbital.destroy().unwrap();
+        assert!(!open().ready());
+        assert!(!root.join(".ops").exists());
+        assert!(!root.join("bin/tool").exists());
+        assert!(root.join("bin/mine").is_file());
+
+        // a tree that has nothing else in it goes with its directory
+        let other = dir.path().join("other");
+        let empty = Open::new(Which::At(other.clone()), Box::new(publisher_only()))
+            .init(&config)
+            .unwrap();
+        empty.destroy().unwrap();
+        assert!(!other.exists());
+
+        // with everything in it, when that is asked for: what no package
+        // put there goes too
+        let orbital = open().init(&config).unwrap();
+        assert!(root.join("bin/mine").is_file());
+        orbital.nuke().unwrap();
+        assert!(!root.exists());
+
+        // one that was opened to read is not destroyed
+        drop(open().init(&config).unwrap());
+        assert_eq!(
+            open().open().unwrap().nuke().unwrap_err().code(),
+            "read-only"
+        );
+        assert_eq!(
+            open().open().unwrap().destroy().unwrap_err().code(),
+            "read-only"
         );
     }
 

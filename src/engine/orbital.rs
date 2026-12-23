@@ -3,13 +3,18 @@
 
 use super::{
     change::{Proposal, apply, propose_exactly, propose_reversal, propose_with, retry},
+    fetch::{fetch, validate},
     files::{Brought, bring},
     names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs},
     read::{PackageStatus, available, contents, info, status},
+    repos::{
+        Listed, init_repository, publish, repository_contents, repository_named, set_channel, yank,
+    },
     treefile::Treefile,
 };
 use crate::{
-    Error, Header, Manifest, Platform, Request, Result,
+    Error, Header, Id, Manifest, Platform, Request, Result,
+    repository::{Changed, Channel, Published},
     solve::Installed,
     tree::{
         Access, Cleaned, Progress, Refreshed, Registry, Remote, State, Status, Transaction,
@@ -59,6 +64,7 @@ pub struct Open {
     access: Access,
     repositories: Option<Vec<TrustEntry>>,
     switch_user: bool,
+    force: bool,
     sudo: Option<PathBuf>,
     chooser: Option<Box<dyn Chooser>>,
     progress: Option<Box<dyn Progress>>,
@@ -74,6 +80,7 @@ impl Open {
             access: Access::ReadOnly,
             repositories: None,
             switch_user: false,
+            force: false,
             sudo: None,
             chooser: None,
             progress: None,
@@ -102,6 +109,13 @@ impl Open {
     /// `sudo`, and root on a user's tree becomes that user.
     pub fn switch_user(mut self) -> Open {
         self.switch_user = true;
+        self
+    }
+
+    /// To make a tree where there is one already: the one that is there is
+    /// destroyed first, as [`Tree::destroy`] does it.
+    pub fn force(mut self) -> Open {
+        self.force = true;
         self
     }
 
@@ -172,7 +186,11 @@ impl Open {
     /// What [`Tree::init`] gives, and what adding a repository gives.
     pub fn init(mut self, config: &TreeConfig) -> Result<Orbital> {
         let root = self.root()?;
+        if self.force && is_tree(&root) {
+            Tree::open(&root, Access::Writable)?.destroy()?;
+        }
         let tree = Tree::init(&root, config)?;
+        log::info!("made a tree for {} at {}", config.platform, root.display());
         let mut state = tree.state()?;
         for entry in self.repositories.take().unwrap_or_default() {
             state.add_repository(&entry)?;
@@ -202,6 +220,7 @@ impl Open {
             if me == 0 {
                 become_owner(&root)?;
             } else if owner == 0 {
+                log::info!("{} is root's: running again under sudo", root.display());
                 return Err(self.run_again(&root));
             }
         }
@@ -338,6 +357,7 @@ fn reconcile(state: &mut State, declared: &[TrustEntry]) -> Result<()> {
             .any(|other| other.address.publisher() == publisher && other.address.name() == name);
         if !stays {
             state.remove_repository(publisher, name)?;
+            log::info!("took {} out of the trust list", entry.repository());
         }
     }
     for entry in declared {
@@ -347,8 +367,14 @@ fn reconcile(state: &mut State, declared: &[TrustEntry]) -> Result<()> {
             .find(|other| other.address.publisher() == publisher && other.address.name() == name);
         match was {
             Some(was) if was == entry => {}
-            Some(_) => state.update_repository(entry)?,
-            None => state.add_repository(entry)?,
+            Some(_) => {
+                state.update_repository(entry)?;
+                log::info!("changed {} in the trust list", entry.repository());
+            }
+            None => {
+                state.add_repository(entry)?;
+                log::info!("added {} to the trust list", entry.repository());
+            }
         }
     }
     Ok(())
@@ -609,6 +635,88 @@ impl Orbital {
     ) -> Result<TrustEntry> {
         self.tree.writable()?;
         self.tree.state()?.remove_repository(publisher, name)
+    }
+
+    /// Destroy the tree: see [`Tree::destroy`].
+    pub fn destroy(self) -> Result<()> {
+        self.tree.destroy()
+    }
+
+    /// Destroy the tree and everything in its directory: see
+    /// [`Tree::nuke`].
+    pub fn nuke(self) -> Result<()> {
+        self.tree.nuke()
+    }
+
+    // --- without installing ---
+
+    /// Fetch the package each of `requests` asks for into `dir`, for
+    /// `platform`, or for what the tree is for: see
+    /// [`fetch`](super::fetch()). A name without a publisher is resolved
+    /// among what the tree has to install.
+    pub fn fetch(
+        &mut self,
+        requests: &[Request],
+        platform: Option<Platform>,
+        dir: &Path,
+    ) -> Result<Vec<PathBuf>> {
+        let mut requirements = Vec::new();
+        for request in requests {
+            let name = resolve(&self.tree, request, chooser_of(&mut self.chooser))?;
+            requirements.push(request.requirement(name));
+        }
+        let platform = platform.unwrap_or(self.tree.config().platform);
+        let now = (self.clock)();
+        fetch(&self.tree, &*self.remote, &requirements, platform, dir, now)
+    }
+
+    /// Check an archive that is in no tree: see [`validate`].
+    pub fn validate(&self, path: &Path) -> Result<Id> {
+        validate(&*self.remote, path, (self.clock)())
+    }
+
+    // --- a repository of the trust list, by its name ---
+
+    /// What a repository of the trust list has: see
+    /// [`repository_contents`].
+    pub fn repository_contents(&self, named: &str, all: bool) -> Result<Vec<Listed>> {
+        let entry = repository_named(&self.tree, named)?;
+        repository_contents(&self.tree, &*self.remote, &entry, all, (self.clock)())
+    }
+
+    /// Make a repository of the trust list, where it is published to.
+    pub fn init_repository(&self, named: &str) -> Result<()> {
+        init_repository(&*self.remote, &repository_named(&self.tree, named)?)
+    }
+
+    /// Publish archives to a repository of the trust list: see
+    /// [`publish`](super::publish()).
+    pub fn publish(
+        &self,
+        named: &str,
+        archives: &[PathBuf],
+        channels: &[Channel],
+    ) -> Result<Vec<Published>> {
+        let entry = repository_named(&self.tree, named)?;
+        publish(&*self.remote, &entry, archives, channels)
+    }
+
+    /// Yank a package from a repository of the trust list.
+    pub fn yank(&self, named: &str, id: &Id) -> Result<Vec<Changed>> {
+        yank(&*self.remote, &repository_named(&self.tree, named)?, id)
+    }
+
+    /// Put a package of a repository of the trust list in a channel, or
+    /// with `add` false take it from one.
+    pub fn set_channel(
+        &self,
+        named: &str,
+        id: &Id,
+        channel: &Channel,
+        add: bool,
+    ) -> Result<Vec<Changed>> {
+        let entry = repository_named(&self.tree, named)?;
+        set_channel(&*self.remote, &entry, id, channel, add)
     }
 }
 

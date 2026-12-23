@@ -1172,6 +1172,17 @@ Work in opki and opki-go, not in orbital (change 4).
   repository in the trust list; and a Treefile lists no files. **Not done:** a URL is
   fetched with what the machine has, and no credential, until layer 8.
 
+  **What the Go orbital's commands did that this did not** (2026-12-23). Its command tree
+  was gone through, and seven things were added: fetching a package to a directory without
+  installing it, for any platform; a repository of the trust list read and changed by its
+  name, which is publishing, yanking, channels and making one; what one repository has, for
+  every platform and channel; destroying a tree; making a tree over another; checking an
+  archive that is in no tree; and logging, through `log` in Rust and `slog` in Go. Decided
+  that day: **destroying a tree takes out what its packages put there and its own directory,
+  and leaves what else is in it,** where the Go orbital deleted the directory whole.
+  **Not done:** a repository is changed with what the machine has for credentials, until
+  those are designed.
+
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.
 

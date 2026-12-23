@@ -160,6 +160,10 @@ pub fn obtain_with(
                 .persist(&path)
                 .map_err(|error| io_at(&path)(error.error))?;
             tree.report(&Event::Verified { id });
+            log::debug!(
+                "{id} was given as {}, and is kept in the cache",
+                given.display()
+            );
             all.push(Obtained {
                 id: id.clone(),
                 path,
@@ -172,7 +176,15 @@ pub fn obtain_with(
             if !path.is_file() {
                 continue;
             }
-            if check(&path, id, trust, &policy, &mut cover).is_ok() {
+            let checked = check(&path, id, trust, &policy, &mut cover);
+            if let Err(error) = &checked {
+                log::warn!(
+                    "{} in the cache is not used, and is deleted: {error}",
+                    path.display()
+                );
+            }
+            if checked.is_ok() {
+                log::debug!("{id} is in the cache, at {}", path.display());
                 tree.report(&Event::Cached { id });
                 all.push(Obtained {
                     id: id.clone(),
@@ -223,6 +235,7 @@ pub fn obtain_with(
                     return Err(error);
                 }
                 tree.report(&Event::Verified { id });
+                log::debug!("fetched {id} from {}", entry.repository());
                 all.push(Obtained {
                     id: id.clone(),
                     path,
@@ -241,11 +254,11 @@ pub fn obtain_with(
 const SAID_EVERY: u64 = 64 * 1024;
 
 /// A repository's store, with what is read of a package said as it comes.
-struct Counted<'a> {
-    source: &'a dyn Source,
-    tree: &'a Tree,
-    id: &'a Id,
-    size: u64,
+pub(crate) struct Counted<'a> {
+    pub(crate) source: &'a dyn Source,
+    pub(crate) tree: &'a Tree,
+    pub(crate) id: &'a Id,
+    pub(crate) size: u64,
 }
 
 impl Source for Counted<'_> {

@@ -56,6 +56,7 @@ pub fn bring(remote: &dyn Remote, given: &str, dir: &Path) -> Result<Brought> {
                 .map_err(io_at(dir))?;
             let (mut file, path) = fetched.keep().map_err(|error| io_at(dir)(error.error))?;
             remote.fetch(given, &mut file)?;
+            log::debug!("fetched {given} to {}", path.display());
             file.sync_all().map_err(io_at(&path))?;
             path
         }

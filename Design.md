@@ -1651,6 +1651,84 @@ found, and what it cannot be installed beside is said.
     publisher's name, and kept, as for any publisher.
 - **A Treefile lists no files:** it says the same to everybody, and a path does not.
 
+### A repository of the trust list, by its name
+
+What is done to a repository is done to one of the trust list, named as `publisher/reponame`.
+One that the list does not have is `no-such-repository`, and what is not a publisher and a
+repository's name, a name alone among them, is `invalid-repository`.
+
+- **What a repository has.**
+  - What the tree takes from it: the packages its copies of metadata list, for the platforms the
+    tree takes, in the channels of the entry. Nothing is fetched.
+  - Or everything: its metadata is fetched for every platform, as it is now, and every package
+    in any channel is listed. The tree's copies are left as they are.
+  - They are in the order of the platforms' names, and then as the metadata lists them, each
+    with its platform and its channels.
+- **Changing it** is done where the entry says it is published to, or where it is: making it,
+  publishing archives to it in channels, with it pruned to as many versions as the entry says,
+  yanking a package, and putting a package in a channel or taking it from one, each as under
+  Changing a repository.
+  - What reaches outside the tree gives the store to change, as it gives the one to read. A
+    repository in a directory or a bucket can be changed. One that is only read over HTTPS
+    cannot, and is `invalid-repository`: its entry says where it is published to.
+  - The tree is read and not changed, so this is done on a tree that was opened to read.
+
+### Fetching a package without installing it
+
+A package is fetched to a directory, for any platform, and is not installed. What it needs is
+not fetched with it.
+
+- **What there is** is what the repositories of the trust list that are used list now, for the
+  platforms a machine of that platform takes, in the channels the tree takes from each. Their
+  metadata is fetched for this, and the tree's copies are left as they are. So a package can be
+  fetched for a platform the tree is not for.
+- **Which package** is the best that has the name and meets what is asked: of the repository
+  that comes first, and of those the newest. Where nothing does, it is `no-such-package`.
+- **A name without a publisher** is resolved among what the tree has to install, as for any
+  request, and so is not found on a tree that was never refreshed.
+- **It is verified** as a package that is installed is. The trust is the tree's snapshot, or one
+  looked up where that has run out, which is not kept. What was fetched and does not verify is
+  deleted, and is the error.
+- **Nothing of the tree is changed,** so it is done on a tree that was opened to read.
+
+### Checking an archive that is in no tree
+
+An archive is checked without a tree: that it is a package, that its publisher made it, and
+that it is whole. The publisher's trust and the certificates of the keys that signed it are
+looked up now, and kept nowhere. It is `no-signature` or `no-valid-signature` where its
+publisher did not make it, and `trust-lookup` where the trust cannot be looked up.
+
+### Destroying a tree
+
+- **Destroying a tree** takes out the files of every package that is installed, and then the
+  tree's own directory, with its database and its cache. What is in the tree's directory that
+  no package put there is left, and the directory itself goes only if it is then empty. It is
+  of a tree that was opened to be changed. The registry is not touched: a tree that is in it is
+  forgotten there by whoever keeps it.
+- **Destroying a tree with everything in it** deletes the tree's directory whole, whoever put
+  what is in it there. It is asked for apart, and is never the default. A tree whose directory
+  is `/` is not destroyed so: that is `invalid-request`, with nothing deleted.
+- **Making a tree where there is one** is `tree-exists`, unless it is asked that the one that
+  is there be destroyed first.
+
+### What is logged
+
+What is done is also said in words, for whoever looks into what happened: in Rust through the
+`log` facade, which says nothing unless the program gives it somewhere to say it, and in Go to
+an `slog` logger that is given when a tree is opened, and to nothing without one.
+
+- **At `info`:** what changed something that stays: a tree made or destroyed, its configuration
+  written, the trust list changed, a transaction begun and finished, a repository made,
+  published to or yanked from, and the program run again under `sudo`.
+- **At `debug`:** how it went: a trust or a key's certificates looked up, what a refresh gave
+  for each platform, a package found in the cache, fetched from a repository or given as a
+  file, and each operation done.
+- **At `warn`:** what was passed over: a repository that could not be refreshed, a package a
+  repository lists that does not verify, and an archive in the cache that was not used and was
+  deleted.
+- **Nothing that is a secret is logged,** and the two implementations need not say the same
+  words: what is logged is for people, and no program reads it.
+
 ### Saying what is being done
 
 What opens a tree may give it something that listens. It is told each thing as it happens, in

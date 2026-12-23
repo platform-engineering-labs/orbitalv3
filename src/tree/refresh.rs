@@ -4,7 +4,7 @@
 use super::{config::Security, open::Tree, progress::Event, state::State, trust::TrustEntry};
 use crate::{
     Error, Platform, Result,
-    repository::{self, Repository, Source},
+    repository::{self, Repository, Source, Store},
 };
 use opki::{Domain, DomainTrust, KeyId, VerifyPolicy};
 use std::collections::BTreeMap;
@@ -35,9 +35,66 @@ pub trait Remote {
     /// The store that the repository of a trust list entry is in, to read.
     fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>>;
 
+    /// The store that the repository of a trust list entry is published
+    /// to, to change: where the entry says it publishes, or where it is.
+    fn store(&self, entry: &TrustEntry) -> Result<Box<dyn Store + '_>>;
+
     /// Write the file at a URL to `to`: a package that was given by where
     /// it is, and is in no repository.
     fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()>;
+}
+
+/// A trust that has the certificates of more of `signers` than `trust` has,
+/// looked up, or `None` where there is nothing to add: `trust` has them
+/// all, or the publisher has none for those it lacks. Nothing is kept.
+pub(crate) fn covering(
+    remote: &dyn Remote,
+    trust: &DomainTrust,
+    signers: &BTreeSet<KeyId>,
+) -> Result<Option<DomainTrust>> {
+    let publisher = &trust.domain;
+    let failed = |why: String| Error::TrustLookup(publisher.to_string(), why);
+    let mut more = trust.clone();
+    let mut added = false;
+    for signer in signers {
+        if has_chain(&more, signer) {
+            continue;
+        }
+        match remote.chain(publisher, signer) {
+            Ok(chain) => {
+                log::debug!("looked up the certificates of the key {signer} of {publisher}");
+                more.merge(chain)
+                    .map_err(|error| failed(error.to_string()))?;
+                added = true;
+            }
+            // the publisher has no such key: what it signed does not verify
+            Err(Error::Opki(opki::Error::CertificateNotFound { .. })) => {
+                log::debug!("{publisher} has no certificate for the key {signer}");
+            }
+            Err(error) => return Err(failed(error.to_string())),
+        }
+    }
+    Ok(added.then_some(more))
+}
+
+/// A publisher's trust, looked up now and not kept: all of what `held` has
+/// looked up again, or the roots alone.
+pub(crate) fn looked_up(
+    remote: &dyn Remote,
+    publisher: &Domain,
+    held: Option<&DomainTrust>,
+) -> Result<DomainTrust> {
+    let fetched = remote
+        .trust(publisher, held)
+        .map_err(|error| Error::TrustLookup(publisher.to_string(), error.to_string()))?;
+    if fetched.domain != *publisher {
+        return Err(Error::TrustLookup(
+            publisher.to_string(),
+            format!("what was found is the trust of {}", fetched.domain),
+        ));
+    }
+    log::debug!("looked up the trust of {publisher}");
+    Ok(fetched)
 }
 
 /// Whether a trust has the certificates from a key that signs up to a root.
@@ -108,15 +165,7 @@ impl Tree {
         {
             return Ok(held.clone());
         }
-        let fetched = remote
-            .trust(publisher, held.as_ref())
-            .map_err(|error| Error::TrustLookup(publisher.to_string(), error.to_string()))?;
-        if fetched.domain != *publisher {
-            return Err(Error::TrustLookup(
-                publisher.to_string(),
-                format!("what was found is the trust of {}", fetched.domain),
-            ));
-        }
+        let fetched = looked_up(remote, publisher, held.as_ref())?;
         state.set_trust(&fetched)?;
         Ok(fetched)
     }
@@ -135,30 +184,11 @@ impl Tree {
         if self.config().security == Security::Offline {
             return Ok(None);
         }
-        let publisher = &trust.domain;
-        let failed = |why: String| Error::TrustLookup(publisher.to_string(), why);
-        let mut more = trust.clone();
-        let mut added = false;
-        for signer in signers {
-            if has_chain(&more, signer) {
-                continue;
-            }
-            match remote.chain(publisher, signer) {
-                Ok(chain) => {
-                    more.merge(chain)
-                        .map_err(|error| failed(error.to_string()))?;
-                    added = true;
-                }
-                // the publisher has no such key: what it signed does not verify
-                Err(Error::Opki(opki::Error::CertificateNotFound { .. })) => {}
-                Err(error) => return Err(failed(error.to_string())),
-            }
+        let more = covering(remote, trust, signers)?;
+        if let Some(more) = &more {
+            state.set_trust(more)?;
         }
-        if !added {
-            return Ok(None);
-        }
-        state.set_trust(&more)?;
-        Ok(Some(more))
+        Ok(more)
     }
 
     /// Refresh the copies of one repository's metadata. `trust` is left as
@@ -249,6 +279,27 @@ impl Tree {
                 repository,
                 platforms,
             };
+            match &refreshed.platforms {
+                Ok(platforms) => {
+                    for (platform, one) in platforms {
+                        log::debug!(
+                            "refreshed {} for {platform}: {:?}, {} left out",
+                            refreshed.repository,
+                            one.state,
+                            one.unverified.len()
+                        );
+                        for unverified in &one.unverified {
+                            log::warn!(
+                                "{} lists {}, which does not verify: {}",
+                                refreshed.repository,
+                                unverified.id,
+                                unverified.why
+                            );
+                        }
+                    }
+                }
+                Err(error) => log::warn!("{} was not refreshed: {error}", refreshed.repository),
+            }
             self.report(&Event::Refreshed(&refreshed));
             all.push(refreshed);
         }

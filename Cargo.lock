@@ -1850,6 +1850,7 @@ dependencies = [
  "aws-credential-types",
  "aws-sdk-s3",
  "libc",
+ "log",
  "opki",
  "osat",
  "pelz",

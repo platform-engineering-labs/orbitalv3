@@ -34,6 +34,8 @@ pub use keys::{
 pub use open::{Access, CACHE_DIR, LOCK_FILE, STATE_FILE, Tree, become_owner, may_write};
 pub use progress::{Event, Progress};
 pub use refresh::{Refreshed, Remote, Snapshot};
+#[cfg(feature = "engine")]
+pub(crate) use refresh::{covering, looked_up};
 pub use registry::{
     CURRENT, DATA_DIR, Listed, REGISTRY_APPLICATION_ID, REGISTRY_FILE, REGISTRY_SCHEMA,
     REGISTRY_VERSION, Registered, Registry, TREE_FILE, is_tree, tree_of, user_dir,

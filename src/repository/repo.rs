@@ -39,7 +39,7 @@ const TRIES: usize = 5;
 const LEVEL: i32 = 9;
 
 /// Every platform a repository may have packages for.
-fn platforms() -> Vec<Platform> {
+pub fn platforms() -> Vec<Platform> {
     [
         "all-all",
         "darwin-all",

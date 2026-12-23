@@ -265,6 +265,66 @@ impl Tree {
             .persist(&file)
             .map_err(|error| io_at(&file)(error.error))?;
         self.config = *config;
+        log::info!("wrote the configuration of {}", self.root.display());
+        Ok(())
+    }
+
+    /// Destroy the tree: take out the files of every package that is
+    /// installed, and then the tree's own directory, with its database and
+    /// its cache. What is in the tree's directory that no package put
+    /// there is left, and the directory itself goes only if it is empty.
+    /// The registry is not touched: a tree that is in it is forgotten
+    /// there by whoever keeps it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ReadOnly`] on a tree that was opened to read, and what
+    /// taking files out gives. What was taken out before an error stays
+    /// out.
+    #[cfg(unix)]
+    pub fn destroy(self) -> Result<()> {
+        self.writable()?;
+        {
+            let state = self.state()?;
+            for package in state.installed()? {
+                let name = package.header.package_name();
+                if let Some(record) = state.get(&name)? {
+                    super::files::remove_files(&self.root, &record.manifest, &mut |_| Ok(false))?;
+                }
+            }
+        }
+        let data = self.data_dir();
+        fs::remove_dir_all(&data).map_err(io_at(&data))?;
+        // the directory goes if nothing else is in it
+        let _ = fs::remove_dir(&self.root);
+        log::info!("destroyed the tree at {}", self.root.display());
+        Ok(())
+    }
+
+    /// Destroy the tree and everything in its directory, whoever put it
+    /// there: the directory is deleted whole. [`Tree::destroy`] is the one
+    /// that leaves what no package put there.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ReadOnly`] on a tree that was opened to read, and
+    /// [`Error::InvalidRequest`] for a tree whose directory is `/`, which
+    /// is never deleted: with nothing deleted.
+    #[cfg(unix)]
+    pub fn nuke(self) -> Result<()> {
+        self.writable()?;
+        let real = fs::canonicalize(&self.root).map_err(io_at(&self.root))?;
+        if real.parent().is_none() {
+            return Err(Error::InvalidRequest(
+                self.root.display().to_string(),
+                "the root of the file system is not deleted: destroy the tree without that",
+            ));
+        }
+        fs::remove_dir_all(&real).map_err(io_at(&real))?;
+        log::info!(
+            "destroyed the tree at {}, with everything in it",
+            self.root.display()
+        );
         Ok(())
     }
 

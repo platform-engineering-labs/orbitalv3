@@ -121,7 +121,12 @@ impl Tree {
             }
             check_files(self.root(), manifest, owners)?;
         }
-        state.begin(id, jobs, policy, reverses, operations)
+        state.begin(id, jobs, policy, reverses, operations)?;
+        log::info!(
+            "began the transaction {id}, of {} operations",
+            operations.len()
+        );
+        Ok(())
     }
 
     /// Do the operations of the open transaction `id` that are not done, in
@@ -196,13 +201,20 @@ impl Tree {
                     state.complete(id, index, None)?;
                 }
             }
+            log::debug!(
+                "the transaction {id}: {} of {} is done",
+                operation.change.as_str(),
+                operation.package
+            );
             self.report(&Event::Done {
                 operation,
                 place,
                 of,
             });
         }
-        state.finish(id)
+        state.finish(id)?;
+        log::info!("finished the transaction {id}");
+        Ok(())
     }
 
     /// Whether the packages that are installed allow `reversal`, which

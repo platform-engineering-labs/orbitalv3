@@ -7,6 +7,7 @@
 
 #[cfg(unix)]
 mod change;
+mod fetch;
 mod files;
 #[cfg(unix)]
 mod names;
@@ -17,12 +18,14 @@ mod online;
 mod orbital;
 #[cfg(unix)]
 mod read;
+mod repos;
 pub mod treefile;
 
 #[cfg(unix)]
 pub use change::{
     Fetch, Proposal, apply, pool, propose, propose_exactly, propose_reversal, propose_with, retry,
 };
+pub use fetch::{fetch, validate};
 pub use files::{Brought, bring, is_file};
 #[cfg(unix)]
 pub use names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs};
@@ -35,4 +38,7 @@ pub use online::Online;
 pub use orbital::{NO_BANNER, Open, Orbital, SUDO_PLACES, Which, find_sudo, sudo_command};
 #[cfg(unix)]
 pub use read::{PackageStatus, available, contents, info, status};
+pub use repos::{
+    Listed, init_repository, publish, repository_contents, repository_named, set_channel, yank,
+};
 pub use treefile::Treefile;

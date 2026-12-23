@@ -33,7 +33,7 @@ engine = ["tree"]
 # so it is not on unless it is asked for.
 dns = ["engine", "https", "opki/dns", "dep:tokio"]
 # Trees: what is installed, and the transactions that changed it.
-tree = ["pkl", "repository", "solve", "dep:libc", "dep:svix-ksuid"]
+tree = ["pkl", "repository", "solve", "dep:libc", "dep:log", "dep:svix-ksuid"]
 # Solving: which packages to install and remove, found with osat.
 solve = ["dep:osat"]
 # Opkgfiles, which are written in Pkl and evaluated in process.
@@ -79,6 +79,9 @@ aws-credential-types = { version = "1.4.0", optional = true }
 # The ids of transactions: KSUIDs to 4 ms, in this crate's layout, which the
 # Go implementation writes to match.
 svix-ksuid = { version = "0.11", default-features = false, optional = true }
+# What is said of what is done, for whoever wants to hear it: the facade
+# alone, which says nothing unless the program gives it somewhere to say it.
+log = { version = "0.4", optional = true }
 # Who the user is, to check that the user's keys are the user's own.
 libc = { version = "0.2.192", optional = true }
 
