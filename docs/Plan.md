@@ -1132,8 +1132,12 @@ Work in opki and opki-go, not in orbital (change 4).
   resolver is in a package of its own, `engine/dns`, and a bucket's store is handed in. It is
   tested with DNS answered from memory in the records opki publishes, and not against DNS
   itself. **Not done:** a repository that was added by its shorthand is reached at the
-  address the tree has for it, and is not looked up again. `install`, `remove` and `update`
-  by name wait for the object they are calls of.
+  address the tree has for it, and is not looked up again.
+  **The sixth, Orbital on a tree** (2026-12-22): which tree, how it is opened, making one,
+  the trust list made to be what a program says, switching user, and everything above as
+  calls of one thing, `install`, `remove` and `update` among them. **Not done:** saying what
+  is happening while a change is applied, which is not designed; and running a program again
+  under `sudo` is built and its command is tested, and it has not been run.
 
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.

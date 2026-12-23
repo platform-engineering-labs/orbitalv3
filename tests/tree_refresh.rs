@@ -466,9 +466,9 @@ mod obtaining {
     use super::*;
     use orbital::{
         engine::{
-            Archives, Chooser, Fetch, apply, available, contents, info, install_jobs, obtain,
-            propose, propose_reversal, remove_jobs, resolve, resolve_installed, retry, status,
-            update_jobs,
+            Archives, Chooser, Fetch, NO_BANNER, Open, Which, apply, available, contents,
+            find_sudo, info, install_jobs, obtain, propose, propose_reversal, remove_jobs, resolve,
+            resolve_installed, retry, status, sudo_command, update_jobs,
         },
         solve::{Job, Policy},
         tree::{Operation, Status},
@@ -1106,6 +1106,193 @@ mod obtaining {
             code(resolve(&tree, &request("lib"), None).unwrap_err()),
             "ambiguous"
         );
+    }
+
+    fn entry(publisher: &str) -> TrustEntry {
+        let address = format!("https://r.example/{publisher}/main");
+        TrustEntry::new(address.parse().unwrap(), [stable()].into())
+    }
+
+    /// A publisher with packages, as [`world`] has it, and nothing more.
+    fn publisher_only() -> Outside {
+        let mut outside = Outside::default();
+        outside.publisher("a.example");
+        outside.publish("a.example", "lib@1.0.0", "linux-arm64");
+        outside.publish("a.example", "tool@1.0.0", "all-all");
+        outside.publish_needing("a.example", "app@1.0.0", "linux-arm64", &["lib"]);
+        outside
+    }
+
+    fn now() -> OffsetDateTime {
+        NOW
+    }
+
+    fn listed(orbital: &orbital::engine::Orbital) -> Vec<String> {
+        let all = orbital.repositories().unwrap();
+        all.iter().map(TrustEntry::repository).collect()
+    }
+
+    #[test]
+    fn orbital_is_opened_on_a_tree_and_changes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let config = TreeConfig::new(platform("linux-arm64")).unwrap();
+        let open = || Open::new(Which::At(root.clone()), Box::new(publisher_only())).clock(now);
+
+        // there is no tree yet, and one is made with the repositories given
+        assert!(!open().ready());
+        assert_eq!(open().open().unwrap_err().code(), "invalid-tree");
+        let mut orbital = open()
+            .repositories(vec![entry("a.example")])
+            .init(&config)
+            .unwrap();
+        assert!(open().ready());
+        assert_eq!(orbital.path(), root);
+        assert_eq!(listed(&orbital), ["a.example/main"]);
+
+        // refreshed, and changed by what is asked for by name
+        let refreshed = orbital.refresh().unwrap();
+        assert!(refreshed[0].platforms.is_ok());
+        let proposal = orbital.propose_install(&[request("app")]).unwrap();
+        assert_eq!(written(&proposal.operations), ["+lib@1.0.0", "+app@1.0.0!"]);
+        let installed = orbital.install(&[request("app")]).unwrap().unwrap();
+        assert_eq!(
+            read(orbital.tree(), "bin/app").as_deref(),
+            Some("app 1.0.0")
+        );
+        assert_eq!(orbital.install(&[request("app")]).unwrap(), None);
+        assert_eq!(orbital.transactions().unwrap().len(), 1);
+        assert_eq!(
+            orbital.transaction(&installed).unwrap().status,
+            Status::Done
+        );
+        assert_eq!(orbital.unfinished().unwrap(), None);
+
+        // what reads
+        assert_eq!(orbital.installed().unwrap().len(), 2);
+        assert_eq!(orbital.available().unwrap().len(), 3);
+        assert!(orbital.status(&request("lib")).unwrap().installed.is_some());
+        assert_eq!(
+            orbital.info(&request("tool")).unwrap().name.as_str(),
+            "tool"
+        );
+        assert_eq!(
+            orbital
+                .contents(&request("app"))
+                .unwrap()
+                .contents()
+                .count(),
+            1
+        );
+
+        // freezing, and the cache
+        assert_eq!(orbital.set_frozen(&[request("lib")], true).unwrap(), [true]);
+        assert_eq!(
+            orbital.set_frozen(&[request("lib")], true).unwrap(),
+            [false]
+        );
+        assert_eq!(orbital.update(&[]).unwrap(), None);
+        assert_eq!(
+            orbital.set_frozen(&[request("lib")], false).unwrap(),
+            [true]
+        );
+        assert!(orbital.cache_clean().unwrap().removed.is_empty());
+
+        // removed with what needs it, and that reversed
+        let removed = orbital.remove(&[request("lib")], true).unwrap().unwrap();
+        assert!(orbital.installed().unwrap().is_empty());
+        let back = orbital.propose_reversal(&removed).unwrap();
+        orbital.apply(&back).unwrap().unwrap();
+        assert_eq!(orbital.installed().unwrap().len(), 2);
+        drop(orbital);
+
+        // opened to read, it is read and not changed
+        let mut reader = open().open().unwrap();
+        assert_eq!(reader.installed().unwrap().len(), 2);
+        assert_eq!(
+            reader.install(&[request("tool")]).unwrap_err().code(),
+            "read-only"
+        );
+        assert_eq!(
+            reader
+                .set_frozen(&[request("lib")], true)
+                .unwrap_err()
+                .code(),
+            "read-only"
+        );
+        assert_eq!(
+            reader
+                .add_repository(&entry("b.example"))
+                .unwrap_err()
+                .code(),
+            "read-only"
+        );
+    }
+
+    #[test]
+    fn the_trust_list_is_made_to_be_what_a_program_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let config = TreeConfig::new(platform("linux-arm64")).unwrap();
+        let open = || Open::new(Which::At(root.clone()), Box::new(publisher_only())).clock(now);
+        let mut orbital = open()
+            .repositories(vec![entry("a.example")])
+            .init(&config)
+            .unwrap();
+        // the user adds one
+        orbital.add_repository(&entry("b.example")).unwrap();
+        assert_eq!(listed(&orbital), ["a.example/main", "b.example/main"]);
+        drop(orbital);
+
+        // a program that says none leaves the list as it is, as ops does
+        let orbital = open().writable().open().unwrap();
+        assert_eq!(listed(&orbital), ["a.example/main", "b.example/main"]);
+        drop(orbital);
+
+        // one that says its own, and opens to read, leaves it too
+        let mine = || {
+            let mut changed = entry("a.example");
+            changed.priority = 7;
+            vec![entry("c.example"), changed]
+        };
+        let orbital = open().repositories(mine()).open().unwrap();
+        assert_eq!(listed(&orbital), ["a.example/main", "b.example/main"]);
+        drop(orbital);
+
+        // and opened to be changed, the list is made to be what it says:
+        // one is added, one is changed, and one is removed
+        let orbital = open().repositories(mine()).writable().open().unwrap();
+        assert_eq!(listed(&orbital), ["c.example/main", "a.example/main"]);
+        assert_eq!(orbital.repositories().unwrap()[1].priority, 7);
+    }
+
+    #[test]
+    fn the_program_is_run_again_under_sudo_as_it_was_run() {
+        let dir = tempfile::tempdir().unwrap();
+        // a sudo that is named is the one, if it is there
+        let named = dir.path().join("sudo");
+        assert_eq!(find_sudo(Some(&named)), None);
+        std::fs::write(&named, "").unwrap();
+        assert_eq!(find_sudo(Some(&named)), Some(named.clone()));
+
+        let arguments = ["install".into(), "a b".into()];
+        let command = sudo_command(&named, Path::new("/opt/pel/bin/ops"), &arguments);
+        assert_eq!(command.get_program(), named.as_os_str());
+        let given: Vec<String> = command
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            given,
+            [
+                &format!("{NO_BANNER}=true"),
+                "/opt/pel/bin/ops",
+                "install",
+                "a b"
+            ]
+        );
+        // nothing of the environment is set for it but that
+        assert_eq!(command.get_envs().count(), 0);
     }
 }
 

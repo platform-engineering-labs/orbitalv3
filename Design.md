@@ -1597,3 +1597,50 @@ address says.
   repository in a bucket is `invalid-repository` in a program that was built without the store
   for one.
 - **The time** a snapshot was fetched is the machine's.
+
+### Orbital on a tree
+
+What a program that embeds the library opens, and what `ops` opens, is Orbital on one tree. It
+has what is said above as calls of one thing, and it is where a tree is found, made and opened.
+
+- **Which tree** is one of: the tree at a path; the current tree of the user's registry; or the
+  tree the program that is running is in, where its file is `<root>/bin/<name>`. Where there is
+  no current tree, and where the program is in none, it is `no-tree`.
+- **How it is opened.** Nothing is on unless it is asked for: a tree is opened to read, its trust
+  list is left as it is, and nobody is switched to. What is said when it is opened:
+  - that it is to be changed, and not only read;
+  - the repositories of the program, where it has its own;
+  - that the user is to be switched, and the `sudo` to run where it is not where it is looked
+    for;
+  - who chooses when a name without a publisher is more than one package;
+  - what reaches outside the tree; and what the time is, where it is not the machine's.
+- **Making a tree** makes it with a configuration and opens it to be changed. The repositories
+  that were said are its trust list: this is where `ops` gives a new tree the default ones.
+- **Whose the trust list is** goes by whether repositories are said.
+  - A program that says its repositories has the trust list made to be them each time the tree
+    is opened to be changed: what is missing is added, what differs is changed, and what is not
+    among them is removed. A tree that is opened to read is left as it is, and so is one with a
+    transaction open, until the next time.
+  - A program that says none, as `ops` does, leaves the list as it is. It is then changed only
+    by what is asked.
+- **Switching user** is of a tree that is opened to be changed, and comes before it is opened.
+  - **A user on a tree that root owns:** the program is run again as
+    `sudo PEL_NO_BANNER=true <the program> <the arguments it was run with>`, in the place of the
+    one that asked, with no shell between. What follows the opening runs once, as root.
+    - `sudo` is looked for in `/usr/bin`, `/bin`, `/usr/local/bin`, `/opt/homebrew/bin` and
+      `/run/wrappers/bin`, and not on `PATH`, or is the one that was named. Where there is none,
+      it is `privileged`.
+    - Nothing of the environment is asked to be carried but `PEL_NO_BANNER`, which tells a
+      program that printed its banner not to print it again.
+  - **Root on a tree that a user owns** becomes that user, and then opens the tree.
+  - Where it was not asked for, these are `privileged` and `not-owner`, as opening a tree gives
+    them.
+- **What it does:** proposes installing, removing, updating and reversing, and applies a
+  proposal; installs, removes and updates, which are those two together; lists the transactions,
+  shows one, says which is open, takes one up again and closes one; reads what is installed,
+  how every name stands, how one stands, a package's header and what it has in the tree;
+  refreshes; freezes and thaws; cleans and clears the cache; and lists, adds to, changes and
+  takes from the trust list.
+  - What is asked for by name is resolved as under Whose a name is, with whoever was said to
+    choose.
+  - What changes the tree is `read-only` on a tree that was opened to read.
