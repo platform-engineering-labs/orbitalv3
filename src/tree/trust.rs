@@ -173,6 +173,73 @@ impl State {
         tx.commit().map_err(db)
     }
 
+    /// Make the trust list be `entries`, whole or not at all: what is
+    /// missing is added, what differs is changed, and what is not among
+    /// them is taken out, with the trust snapshot of a publisher whose last
+    /// repository goes. Says what was done to each repository that was
+    /// touched, in the order of their names: `added`, `changed` or
+    /// `removed`.
+    ///
+    /// Every entry is looked at before anything is changed, and the change
+    /// is one transaction of the database: where it is refused, the list
+    /// and the snapshots are as they were.
+    ///
+    /// # Errors
+    ///
+    /// - What [`TrustEntry::validate`] gives, for any entry.
+    /// - [`Error::InvalidRepository`] if a repository is among them twice.
+    /// - [`Error::UnfinishedTransaction`] while a transaction is open.
+    pub fn set_repositories(
+        &mut self,
+        entries: &[TrustEntry],
+    ) -> Result<Vec<(String, &'static str)>> {
+        let mut wanted: std::collections::BTreeMap<String, &TrustEntry> = Default::default();
+        for entry in entries {
+            entry.validate()?;
+            if wanted.insert(entry.repository(), entry).is_some() {
+                return Err(Error::InvalidRepository(format!(
+                    "{} is listed more than once",
+                    entry.repository()
+                )));
+            }
+        }
+        self.settled()?;
+        let held = self.repositories()?;
+        let mut done = Vec::new();
+        let tx = self.conn.transaction().map_err(db)?;
+        for entry in &held {
+            if wanted.contains_key(&entry.repository()) {
+                continue;
+            }
+            tx.execute(
+                "DELETE FROM repository WHERE publisher = ?1 AND name = ?2",
+                params![
+                    entry.address.publisher().as_str(),
+                    entry.address.name().as_str()
+                ],
+            )
+            .map_err(db)?;
+            done.push((entry.repository(), "removed"));
+        }
+        for (name, entry) in &wanted {
+            match held.iter().find(|was| &was.repository() == name) {
+                Some(was) if was == *entry => continue,
+                Some(_) => done.push((name.clone(), "changed")),
+                None => done.push((name.clone(), "added")),
+            }
+            write(&tx, entry)?;
+        }
+        tx.execute(
+            "DELETE FROM trust WHERE NOT EXISTS \
+             (SELECT 1 FROM repository WHERE repository.publisher = trust.publisher)",
+            [],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)?;
+        done.sort();
+        Ok(done)
+    }
+
     /// Take a repository out of the trust list, and return its entry. The
     /// publisher's trust snapshot goes with the publisher's last
     /// repository.

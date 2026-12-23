@@ -8,7 +8,8 @@ use super::{
     names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs},
     read::{PackageStatus, available, contents, info, status},
     repos::{
-        Listed, init_repository, publish, repository_contents, repository_named, set_channel, yank,
+        Listed, init_repository, publish, repository_contents, repository_named, reset_repository,
+        set_channel, yank,
     },
     treefile::Treefile,
 };
@@ -269,6 +270,8 @@ impl Open {
     /// and [`Error::UnfinishedTransaction`] where the tree has a
     /// transaction open, with nothing changed.
     pub fn with_treefile(mut self, file: &Treefile) -> Result<Orbital> {
+        // said before a tree is made or anything of one is changed
+        file.validate()?;
         self.access = Access::Writable;
         if !is_tree(&self.root()?) {
             let machine = Platform::current().ok_or_else(|| {
@@ -358,35 +361,11 @@ pub fn sudo_command(sudo: &Path, program: &Path, arguments: &[OsString]) -> Comm
     command
 }
 
-/// Make the trust list be `declared`.
+/// Make the trust list be `declared`, whole or not at all: see
+/// [`State::set_repositories`].
 fn reconcile(state: &mut State, declared: &[TrustEntry]) -> Result<()> {
-    let held = state.repositories()?;
-    for entry in &held {
-        let (publisher, name) = (entry.address.publisher(), entry.address.name());
-        let stays = declared
-            .iter()
-            .any(|other| other.address.publisher() == publisher && other.address.name() == name);
-        if !stays {
-            state.remove_repository(publisher, name)?;
-            log::info!("took {} out of the trust list", entry.repository());
-        }
-    }
-    for entry in declared {
-        let (publisher, name) = (entry.address.publisher(), entry.address.name());
-        let was = held
-            .iter()
-            .find(|other| other.address.publisher() == publisher && other.address.name() == name);
-        match was {
-            Some(was) if was == entry => {}
-            Some(_) => {
-                state.update_repository(entry)?;
-                log::info!("changed {} in the trust list", entry.repository());
-            }
-            None => {
-                state.add_repository(entry)?;
-                log::info!("added {} to the trust list", entry.repository());
-            }
-        }
+    for (repository, done) in state.set_repositories(declared)? {
+        log::info!("the trust list: {done} {repository}");
     }
     Ok(())
 }
@@ -484,7 +463,7 @@ impl Orbital {
     /// Propose that the tree have exactly the packages a Treefile lists
     /// and what they need: see [`propose_exactly`]. Nothing is refreshed.
     pub fn propose_treefile(&self, file: &Treefile) -> Result<Proposal> {
-        propose_exactly(&self.tree, &file.requirements())
+        propose_exactly(&self.tree, &file.requirements()?)
     }
 
     /// Make the tree's packages be what a Treefile lists: refreshed,
@@ -656,6 +635,8 @@ impl Orbital {
     /// the current tree that is the only one is not destroyed, which is
     /// [`Error::InvalidRequest`], with nothing deleted.
     pub fn destroy(self) -> Result<()> {
+        // whether the tree may be destroyed is said before it is forgotten
+        self.tree.writable()?;
         forget(registered(&self.registry, self.tree.root())?)?;
         self.tree.destroy()
     }
@@ -664,6 +645,8 @@ impl Orbital {
     /// [`Tree::nuke`]. It is forgotten in the registry as
     /// [`Orbital::destroy`] forgets it.
     pub fn nuke(self) -> Result<()> {
+        // whether the tree may be destroyed is said before it is forgotten
+        self.tree.nukeable()?;
         forget(registered(&self.registry, self.tree.root())?)?;
         self.tree.nuke()
     }
@@ -707,6 +690,12 @@ impl Orbital {
     /// Make a repository of the trust list, where it is published to.
     pub fn init_repository(&self, named: &str) -> Result<()> {
         init_repository(&*self.remote, &repository_named(&self.tree, named)?)
+    }
+
+    /// Empty a repository of the trust list: everything in it is deleted.
+    /// It is asked for apart from making one, which deletes nothing.
+    pub fn reset_repository(&self, named: &str) -> Result<()> {
+        reset_repository(&*self.remote, &repository_named(&self.tree, named)?)
     }
 
     /// Publish archives to a repository of the trust list: see

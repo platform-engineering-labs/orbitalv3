@@ -1966,6 +1966,182 @@ mod obtaining {
     }
 
     #[test]
+    fn a_tree_that_may_not_be_destroyed_is_not_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, second) = (dir.path().join("tree"), dir.path().join("second"));
+        let kept = dir.path().join("registry");
+        let config = TreeConfig::new(platform("linux-arm64")).unwrap();
+        let open = |root: &Path| {
+            Open::new(Which::At(root.to_path_buf()), Box::new(publisher_only())).registry(&kept)
+        };
+        drop(open(&root).init(&config).unwrap());
+        drop(open(&second).init(&config).unwrap());
+        let (mine, other): (orbital::Name, orbital::Name) =
+            ("mine".parse().unwrap(), "other".parse().unwrap());
+        let mut registry = orbital::tree::Registry::open_or_create(&kept).unwrap();
+        registry.add(&mine, &root).unwrap();
+        registry.add(&other, &second).unwrap();
+        registry.switch(&other).unwrap();
+        let stands = |registry: &orbital::tree::Registry| {
+            let current = registry
+                .current()
+                .unwrap()
+                .map(|tree| tree.name.to_string());
+            (registry.list().unwrap().len(), current)
+        };
+
+        // opened to read, neither the one that is current nor the one that
+        // is not is destroyed, and the registry is as it was
+        for which in [&root, &second] {
+            for whole in [false, true] {
+                let reader = open(which).open().unwrap();
+                let refused = match whole {
+                    true => reader.nuke(),
+                    false => reader.destroy(),
+                };
+                assert_eq!(refused.unwrap_err().code(), "read-only");
+                assert!(open(which).ready());
+                assert_eq!(stands(&registry), (2, Some("other".to_string())));
+            }
+        }
+    }
+
+    #[test]
+    fn a_trust_list_that_is_refused_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let mut outside = publisher_only();
+        outside.publisher("b.example");
+        let outside = std::rc::Rc::new(outside);
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Open::new(Which::At(root.clone()), remote).clock(now)
+        };
+        let config = TreeConfig::new(platform("linux-arm64")).unwrap();
+        let mut orbital = open()
+            .repositories(vec![entry("a.example")])
+            .init(&config)
+            .unwrap();
+        orbital.refresh().unwrap();
+        let snapshot = |orbital: &orbital::engine::Orbital| {
+            let publisher: Domain = "a.example".parse().unwrap();
+            orbital.tree().snapshot(&publisher, NOW).unwrap().is_some()
+        };
+        assert!(snapshot(&orbital));
+        drop(orbital);
+
+        // another in its place, which is no entry: it has no channel
+        let mut bad = entry("b.example");
+        bad.channels.clear();
+        let refused = open().writable().repositories(vec![bad.clone()]).open();
+        assert_eq!(refused.unwrap_err().code(), "invalid-channel");
+        // one that is good beside it changes nothing either
+        let refused = open()
+            .writable()
+            .repositories(vec![entry("b.example"), bad])
+            .open();
+        assert_eq!(refused.unwrap_err().code(), "invalid-channel");
+        // and a repository that is said twice
+        let refused = open()
+            .writable()
+            .repositories(vec![entry("b.example"), entry("b.example")])
+            .open();
+        assert_eq!(refused.unwrap_err().code(), "invalid-repository");
+
+        // the list is as it was, and so is the snapshot of its publisher
+        let reader = open().open().unwrap();
+        assert_eq!(listed(&reader), ["a.example/main"]);
+        assert!(snapshot(&reader));
+    }
+
+    #[test]
+    fn a_treefile_that_a_program_made_is_looked_at_before_it_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let outside = std::rc::Rc::new(publisher_only());
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Open::new(Which::At(root.clone()), remote).clock(now)
+        };
+        let good = treefile(dir.path(), &["app"], "");
+        let mut orbital = open().with_treefile(&good).unwrap();
+        orbital.apply_treefile(&good).unwrap().unwrap();
+        assert_eq!(installed(orbital.tree()), ["app@1.0.0!", "lib@1.0.0"]);
+
+        // one that lists a package without its publisher: it is not left
+        // out, which would remove what is installed
+        let mut made = good.clone();
+        made.packages = vec![request("app")];
+        assert_eq!(made.validate().unwrap_err().code(), "invalid-treefile");
+        assert_eq!(made.requirements().unwrap_err().code(), "invalid-treefile");
+        assert_eq!(
+            orbital.propose_treefile(&made).unwrap_err().code(),
+            "invalid-treefile"
+        );
+        assert_eq!(
+            orbital.apply_treefile(&made).unwrap_err().code(),
+            "invalid-treefile"
+        );
+        drop(orbital);
+        assert_eq!(
+            open().with_treefile(&made).unwrap_err().code(),
+            "invalid-treefile"
+        );
+
+        // and one whose repositories are not ones: the tree's are as they
+        // were
+        let mut made = good.clone();
+        made.repositories[0].channels.clear();
+        assert_eq!(
+            open().with_treefile(&made).unwrap_err().code(),
+            "invalid-channel"
+        );
+        let mut made = good.clone();
+        made.repositories.push(made.repositories[0].clone());
+        assert_eq!(
+            open().with_treefile(&made).unwrap_err().code(),
+            "invalid-treefile"
+        );
+        let reader = open().open().unwrap();
+        assert_eq!(listed(&reader), ["a.example/main"]);
+        assert_eq!(installed(reader.tree()), ["app@1.0.0!", "lib@1.0.0"]);
+    }
+
+    #[test]
+    fn two_packages_are_not_fetched_to_one_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = publisher_only();
+        outside.publisher("b.example");
+        outside.publish("b.example", "tool@1.0.0", "all-all");
+        let mut orbital = Open::new(Which::At(dir.path().join("tree")), Box::new(outside))
+            .repositories(vec![entry("a.example"), entry("b.example")])
+            .clock(now)
+            .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
+            .unwrap();
+
+        // a tool of each publisher, of one version, built at one time, for
+        // one platform: their archives have one name
+        let to = dir.path().join("fetched");
+        let both = [request("a.example/tool"), request("b.example/tool")];
+        let error = orbital.fetch(&both, None, &to).unwrap_err();
+        assert_eq!(error.code(), "invalid-request");
+        // nothing was written
+        assert!(!to.exists());
+
+        // one, and then the other where the first is: it is not written
+        // over
+        let got = orbital.fetch(&both[..1], None, &to).unwrap();
+        let first = std::fs::read(&got[0]).unwrap();
+        let error = orbital.fetch(&both[1..], None, &to).unwrap_err();
+        assert_eq!(error.code(), "invalid-request");
+        assert_eq!(std::fs::read(&got[0]).unwrap(), first);
+        // the same again is the same file, and to another directory is well
+        assert_eq!(orbital.fetch(&both[..1], None, &to).unwrap(), got);
+        let other = dir.path().join("other");
+        assert!(orbital.fetch(&both[1..], None, &other).unwrap()[0].is_file());
+    }
+
+    #[test]
     fn the_trust_list_is_made_to_be_what_a_program_says() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tree");

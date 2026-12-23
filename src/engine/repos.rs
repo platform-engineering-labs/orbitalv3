@@ -177,6 +177,21 @@ pub fn init_repository(remote: &dyn Remote, entry: &TrustEntry) -> Result<()> {
     Ok(())
 }
 
+/// Empty the repository of a trust list entry, where it is published to:
+/// everything in it is deleted. A store that has no repository is left as
+/// it is.
+///
+/// # Errors
+///
+/// What [`Remote::store`] and [`Repository::reset`] give.
+pub fn reset_repository(remote: &dyn Remote, entry: &TrustEntry) -> Result<()> {
+    let store = remote.store(entry)?;
+    let (publisher, name) = (entry.address.publisher(), entry.address.name());
+    Repository::new(&*store, publisher.clone(), name.clone()).reset()?;
+    log::info!("emptied the repository {}", entry.repository());
+    Ok(())
+}
+
 /// Publish archives to the repository of a trust list entry, in `channels`,
 /// and prune it to as many versions as the entry says.
 ///

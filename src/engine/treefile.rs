@@ -7,7 +7,7 @@
 //! `Design.md`, under Treefiles.
 
 use crate::{
-    Arch, Error, Os, PackageName, Platform, Request, Requirement, Result, schema,
+    Arch, Error, Os, Platform, Request, Requirement, Result, schema,
     tree::{Security, TreeConfig, TrustEntry},
 };
 use serde_json::{Map, Value};
@@ -213,14 +213,63 @@ impl Treefile {
         }
         fields.finish()?;
 
-        Ok(Treefile {
+        let file = Treefile {
             os,
             arch,
             security,
             reversible,
             repositories,
             packages,
-        })
+        };
+        file.validate()?;
+        Ok(file)
+    }
+
+    /// Whether this is what a Treefile may say, by the rules a file is
+    /// read by. One that was read is; one that a program made may not be,
+    /// and is looked at before anything is done with it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidTreefile`] for a platform that is `all`, a
+    /// repository or a package that is listed twice, and a package that is
+    /// named without its publisher; [`Error::InvalidPlatform`] for an
+    /// operating system and an architecture that are no platform; and what
+    /// [`TrustEntry::validate`] gives.
+    pub fn validate(&self) -> Result<()> {
+        if self.os == Some(Os::All) || self.arch == Some(Arch::All) {
+            return Err(invalid(
+                "a tree is for an operating system and an architecture of its own, and not all",
+            ));
+        }
+        if let (Some(os), Some(arch)) = (self.os, self.arch) {
+            Platform::new(os, arch)?;
+        }
+        let mut repositories = BTreeSet::new();
+        for entry in &self.repositories {
+            entry.validate()?;
+            if !repositories.insert(entry.repository()) {
+                return Err(invalid(format!(
+                    "the repository {} is listed more than once",
+                    entry.repository()
+                )));
+            }
+        }
+        let mut packages = BTreeSet::new();
+        for request in &self.packages {
+            if request.reference.publisher.is_none() {
+                return Err(invalid(format!(
+                    "the package {request} is named without its publisher"
+                )));
+            }
+            if !packages.insert(request.reference.to_string()) {
+                return Err(invalid(format!(
+                    "the package {} is listed more than once",
+                    request.reference
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// The configuration of a tree that is made from this on `machine`:
@@ -243,14 +292,22 @@ impl Treefile {
     }
 
     /// What the packages are as requirements, in the order of the file.
-    pub fn requirements(&self) -> Vec<Requirement> {
-        self.packages
-            .iter()
-            .filter_map(|request| {
-                let publisher = request.reference.publisher.clone()?;
-                let name = PackageName::new(publisher, request.reference.name.clone());
-                Some(request.requirement(name))
-            })
-            .collect()
+    ///
+    /// # Errors
+    ///
+    /// What [`Treefile::validate`] gives: nothing is left out of what a
+    /// Treefile lists, since what is not listed is removed.
+    pub fn requirements(&self) -> Result<Vec<Requirement>> {
+        self.validate()?;
+        let mut requirements = Vec::new();
+        for request in &self.packages {
+            let name = request.reference.package_name().ok_or_else(|| {
+                invalid(format!(
+                    "the package {request} is named without its publisher"
+                ))
+            })?;
+            requirements.push(request.requirement(name));
+        }
+        Ok(requirements)
     }
 }

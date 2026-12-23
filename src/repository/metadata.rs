@@ -66,6 +66,18 @@ pub struct Entry {
     pub channels: Vec<Channel>,
 }
 
+/// What pruning did to a platform's metadata.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pruned {
+    /// How many places in channels were taken away. A package that is taken
+    /// from one channel and is still in another is not removed, and the
+    /// metadata is changed all the same.
+    pub taken: usize,
+    /// The packages that are then in no channel, which were removed, in
+    /// order.
+    pub removed: Vec<Id>,
+}
+
 /// The metadata of one platform of a repository.
 pub struct Metadata {
     conn: Connection,
@@ -448,12 +460,14 @@ impl Metadata {
     }
 
     /// In each channel, keep the newest `count` versions of each name, and
-    /// take the rest from it. Returns the packages that are then in no
-    /// channel, which are removed. A count of 0 keeps everything.
-    pub fn prune(&mut self, count: u32) -> Result<Vec<Id>> {
+    /// take the rest from it. Says how many places in channels were taken
+    /// away, and the packages that are then in no channel, which are
+    /// removed. A count of 0 keeps everything.
+    pub fn prune(&mut self, count: u32) -> Result<Pruned> {
         if count == 0 {
-            return Ok(Vec::new());
+            return Ok(Pruned::default());
         }
+        let mut taken = 0;
         let tx = self.conn.transaction().map_err(db)?;
         let members: Vec<(String, String, String, i64)> = {
             let mut statement = tx
@@ -480,16 +494,17 @@ impl Metadata {
         for ((channel, _), mut versions) in by_name {
             versions.sort_by(|a, b| b.0.cmp(&a.0));
             for (_, row) in versions.into_iter().skip(count as usize) {
-                tx.execute(
-                    "DELETE FROM channel WHERE channel = ?1 AND package = ?2",
-                    params![channel, row],
-                )
-                .map_err(db)?;
+                taken += tx
+                    .execute(
+                        "DELETE FROM channel WHERE channel = ?1 AND package = ?2",
+                        params![channel, row],
+                    )
+                    .map_err(db)?;
             }
         }
         let removed = Metadata::remove_unlisted(&tx, &self.publisher)?;
         tx.commit().map_err(db)?;
-        Ok(removed)
+        Ok(Pruned { taken, removed })
     }
 
     /// Take a package out with no record that it was there: out of a copy

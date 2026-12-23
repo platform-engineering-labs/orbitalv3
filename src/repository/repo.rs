@@ -22,7 +22,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 /// The empty object at a repository's root that says a repository is there.
@@ -33,6 +33,9 @@ pub const METADATA_FILE: &str = "metadata.db.zst";
 /// The largest that metadata may be once it is unpacked. More is refused, so
 /// that a small object cannot fill a disk.
 const MAX_METADATA: u64 = 1 << 30;
+/// How long an archive that no metadata lists is left before it is deleted:
+/// long enough that whoever is publishing it has finished.
+pub const GRACE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How many times a change is tried when others change the repository too.
 const TRIES: usize = 5;
 /// How hard metadata is compressed: it is written once for each change.
@@ -136,7 +139,13 @@ pub struct Published {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changed {
     pub platform: Platform,
-    /// The packages that were removed, in order.
+    /// Whether the platform's metadata was changed. It may be with nothing
+    /// removed: a package that is taken from one channel and is still in
+    /// another stays.
+    pub changed: bool,
+    /// The packages that were removed from the metadata, in order. Their
+    /// archives are deleted later, but for one that was yanked: see
+    /// [`Repository::gc`].
     pub removed: Vec<Id>,
 }
 
@@ -498,15 +507,60 @@ impl<S: Source> Repository<S> {
 }
 
 impl<S: Store> Repository<S> {
-    /// Make a repository in the store. If one is there, everything in it is
-    /// deleted first, for every platform.
+    /// Make a repository in the store, which has nothing in it. Nothing is
+    /// ever deleted to make one.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::RepositoryExists`] if the store has a repository:
+    ///   [`Repository::reset`] is what empties one.
+    /// - [`Error::InvalidRepository`] if the store has something in it and
+    ///   no repository: it is somebody's, and is not made into one.
     pub fn init(&self) -> Result<()> {
-        for object in self.store.list("")? {
-            self.store.delete(&object.key)?;
+        if self.exists()? {
+            return Err(Error::RepositoryExists(format!(
+                "{}/{}",
+                self.publisher, self.name
+            )));
+        }
+        if let Some(object) = self.store.list("")?.first() {
+            return Err(Error::InvalidRepository(format!(
+                "the store that {}/{} is to be made in has {} in it, and is no repository: one \
+                 is made in a store that has nothing in it",
+                self.publisher, self.name, object.key
+            )));
         }
         let empty = tempfile::NamedTempFile::new()?;
         self.store.write(MARKER, empty.path())?;
         Ok(())
+    }
+
+    /// Empty the repository that is in the store: everything in it is
+    /// deleted, for every platform, and it is a repository with nothing in
+    /// it. What was yanked may be published again.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchRepository`] if the store has no repository: what is
+    /// in a store that is not one is never deleted.
+    pub fn reset(&self) -> Result<()> {
+        self.require()?;
+        for object in self.store.list("")? {
+            if object.key != MARKER {
+                self.store.delete(&object.key)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete what a change left behind for a platform: the archives its
+    /// metadata does not list that are older than [`GRACE`]. A failure to
+    /// do so is no failure of the change: what is not listed harms no
+    /// reader, and is deleted the next time.
+    fn sweep(&self, platform: Platform) {
+        if let Some(before) = SystemTime::now().checked_sub(GRACE) {
+            let _ = self.gc(platform, before);
+        }
     }
 
     /// A copy of a platform's metadata to change. `None` if the repository
@@ -568,8 +622,16 @@ impl<S: Store> Repository<S> {
     ///
     /// The packages are published by platform, in the order of the
     /// platforms' names, and each platform's are published whole or not at
-    /// all: its archives are written first, then its metadata, and only then
-    /// are the archives of what was pruned deleted.
+    /// all: its archives are written first, and then its metadata.
+    ///
+    /// - **An archive is written unless the metadata listed the package
+    ///   already.** One that is in the store and is not listed may be about
+    ///   to be deleted by whoever took it out, so it is not relied on: it is
+    ///   written again, which makes it new.
+    /// - **What pruning removes is not deleted here.** Its archives are
+    ///   deleted once they have been unlisted for [`GRACE`], here or by
+    ///   [`Repository::gc`], so that a package that is published again in
+    ///   the meantime keeps its archive.
     ///
     /// # Errors
     ///
@@ -624,17 +686,21 @@ impl<S: Store> Repository<S> {
                         false => had.insert(&package.id),
                     };
                 }
-                let removed = draft.metadata.prune(prune)?;
+                let removed = draft.metadata.prune(prune)?.removed;
                 for package in packages {
                     let key = package_key(&package.id, platform);
-                    if !removed.contains(&package.id)
-                        && self.store.size(&key)? != Some(package.size)
-                    {
+                    if removed.contains(&package.id) {
+                        continue;
+                    }
+                    // one that was listed is not about to be deleted
+                    let kept =
+                        had.contains(&package.id) && self.store.size(&key)? == Some(package.size);
+                    if !kept {
                         self.store.write(&key, &package.path)?;
                     }
                 }
                 if self.commit(platform, draft)? {
-                    self.delete_archives(platform, &removed)?;
+                    self.sweep(platform);
                     let order = |ids: BTreeSet<&Id>| -> Vec<Id> {
                         let mut ids: Vec<Id> = ids
                             .into_iter()
@@ -669,10 +735,15 @@ impl<S: Store> Repository<S> {
     /// whether it changed anything, and what it removed. For a change that
     /// is about one package, `about`, a platform that does not have it is
     /// passed over when no platform is named, and at least one must have it.
+    ///
+    /// The archives of what is removed are deleted now only with `delete`,
+    /// which is for what cannot be published again. Otherwise they are
+    /// deleted once they have been unlisted for [`GRACE`].
     fn each(
         &self,
         platforms: Option<&[Platform]>,
         about: Option<&Id>,
+        delete: bool,
         mut change: impl FnMut(Platform, &mut Metadata) -> Result<(bool, Vec<Id>)>,
     ) -> Result<Vec<Changed>> {
         self.require()?;
@@ -696,8 +767,15 @@ impl<S: Store> Repository<S> {
                 if wrote && !self.commit(platform, draft)? {
                     continue;
                 }
-                self.delete_archives(platform, &removed)?;
-                changed.push(Changed { platform, removed });
+                match delete {
+                    true => self.delete_archives(platform, &removed)?,
+                    false => self.sweep(platform),
+                }
+                changed.push(Changed {
+                    platform,
+                    changed: wrote,
+                    removed,
+                });
                 continue 'platforms;
             }
             return Err(self.busy(platform));
@@ -722,7 +800,7 @@ impl<S: Store> Repository<S> {
         channel: &Channel,
         platforms: Option<&[Platform]>,
     ) -> Result<Vec<Changed>> {
-        self.each(platforms, Some(id), |_, metadata| {
+        self.each(platforms, Some(id), false, |_, metadata| {
             Ok((metadata.add_to_channel(id, channel)?, Vec::new()))
         })
     }
@@ -736,7 +814,7 @@ impl<S: Store> Repository<S> {
         channel: &Channel,
         platforms: Option<&[Platform]>,
     ) -> Result<Vec<Changed>> {
-        self.each(platforms, Some(id), |_, metadata| {
+        self.each(platforms, Some(id), false, |_, metadata| {
             Ok((true, metadata.remove_from_channel(id, channel)?))
         })
     }
@@ -750,7 +828,9 @@ impl<S: Store> Repository<S> {
     /// [`Error::NoSuchPackage`] if a platform that is named does not have
     /// the package, or none has it.
     pub fn yank(&self, id: &Id, platforms: Option<&[Platform]>) -> Result<Vec<Changed>> {
-        self.each(platforms, Some(id), |_, metadata| {
+        // what is yanked is not published again, so nobody is about to
+        // rely on its archive
+        self.each(platforms, Some(id), true, |_, metadata| {
             Ok((true, metadata.yank(id)?))
         })
     }
@@ -758,9 +838,9 @@ impl<S: Store> Repository<S> {
     /// Prune each of `platforms`, or every platform the repository has when
     /// none is named, to `count` versions of a name in a channel.
     pub fn prune(&self, count: u32, platforms: Option<&[Platform]>) -> Result<Vec<Changed>> {
-        self.each(platforms, None, |_, metadata| {
-            let removed = metadata.prune(count)?;
-            Ok((!removed.is_empty(), removed))
+        self.each(platforms, None, false, |_, metadata| {
+            let pruned = metadata.prune(count)?;
+            Ok((pruned.taken > 0, pruned.removed))
         })
     }
 
@@ -774,7 +854,7 @@ impl<S: Store> Repository<S> {
     /// was in. A package taken out this way was not yanked, and can be
     /// published again.
     pub fn repair(&self, platforms: Option<&[Platform]>) -> Result<Vec<Changed>> {
-        self.each(platforms, None, |platform, metadata| {
+        self.each(platforms, None, false, |platform, metadata| {
             let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
             for object in self.store.list(&format!("{platform}/"))? {
                 sizes.insert(object.key, object.size);
@@ -841,10 +921,19 @@ impl<S: Store> Repository<S> {
         };
         let mut deleted = Vec::new();
         for object in self.store.list(&format!("{platform}/"))? {
-            if object.key.ends_with(".opkg")
-                && !listed.contains(&object.key)
-                && object.modified < before
+            if !object.key.ends_with(".opkg")
+                || listed.contains(&object.key)
+                || object.modified >= before
             {
+                continue;
+            }
+            // looked at again just before it goes: one that was written
+            // since is somebody's who is publishing it
+            let still = self.store.list(&object.key)?;
+            let old = still
+                .iter()
+                .any(|now| now.key == object.key && now.modified < before);
+            if old {
                 self.store.delete(&object.key)?;
                 deleted.push(object.key);
             }

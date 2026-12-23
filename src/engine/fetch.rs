@@ -122,8 +122,9 @@ pub fn fetch(
             }
         }
     }
-    std::fs::create_dir_all(dir).map_err(io_at(dir))?;
-    let mut fetched = Vec::new();
+    // which package each is, and where its archive would go: said for all
+    // of them before any is written
+    let mut chosen: Vec<(Id, &TrustEntry, &Entry, PathBuf)> = Vec::new();
     for requirement in requirements {
         let best = pool
             .candidates(&requirement.name)
@@ -134,14 +135,43 @@ pub fn fetch(
         let (entry, found) = listed
             .get(&id)
             .ok_or_else(|| Error::NoSuchPackage(id.to_string()))?;
+        let path = dir.join(crate::archive::file_name(&found.header));
+        // an archive's name does not say whose it is
+        if let Some((other, ..)) = chosen
+            .iter()
+            .find(|(other, .., at)| *at == path && *other != id)
+        {
+            return Err(Error::InvalidRequest(
+                format!("{id} and {other}"),
+                "their archives have one name, and would be one file: fetch them to two directories",
+            ));
+        }
+        if path.is_file() {
+            let there = File::open(&path)
+                .ok()
+                .and_then(|file| Archive::open(file).ok())
+                .and_then(|archive| archive.manifest().header().id().ok());
+            if there.as_ref() != Some(&id) {
+                return Err(Error::InvalidRequest(
+                    path.display().to_string(),
+                    "it is there already, and is not the package that would be fetched to it",
+                ));
+            }
+        }
+        chosen.push((id, entry, found, path));
+    }
+    std::fs::create_dir_all(dir).map_err(io_at(dir))?;
+    let mut fetched = Vec::new();
+    for (id, entry, found, _) in chosen {
         let Some(trust) = trusts.get_mut(entry.address.publisher()) else {
             continue;
         };
         let source = remote.source(entry)?;
+        let id = &id;
         let counted = Counted {
             source: &*source,
             tree,
-            id: &id,
+            id,
             size: found.size,
         };
         let repository = Repository::new(
@@ -150,7 +180,7 @@ pub fn fetch(
             entry.address.name().clone(),
         );
         tree.report(&Event::Fetching {
-            id: &id,
+            id,
             fetched: 0,
             size: found.size,
         });
@@ -160,7 +190,7 @@ pub fn fetch(
             let _ = std::fs::remove_file(&path);
             return Err(error);
         }
-        tree.report(&Event::Verified { id: &id });
+        tree.report(&Event::Verified { id });
         log::info!(
             "fetched {id} from {} to {}",
             entry.repository(),

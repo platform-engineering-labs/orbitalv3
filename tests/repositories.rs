@@ -9,7 +9,7 @@ use orbital::{
     build::Builder,
     opki::{Algorithm, DomainTrust, PrivateKey, SigningKey, VerifyPolicy, ca},
     repository::{
-        Channel, FsStore, MARKER, MemoryStore, Metadata, Object, Refresh, Repository, Source,
+        Channel, FsStore, Got, MARKER, MemoryStore, Metadata, Object, Refresh, Repository, Source,
         Store, Tag, When,
     },
 };
@@ -128,6 +128,15 @@ impl World {
         repository(&self.store)
     }
 
+    /// Delete the archives that nothing lists, however new: what is done
+    /// to them once they have been unlisted for long enough.
+    fn sweep(&self) {
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        for on in ["linux-arm64", "darwin-arm64", "all-all"] {
+            self.repo().gc(platform(on), later).unwrap();
+        }
+    }
+
     fn build(&self, short: &str, on: &str) -> PathBuf {
         build(self.dir.path(), short, on, Some(&self.key))
     }
@@ -240,10 +249,35 @@ fn a_repository_is_initialised_before_it_is_used() {
         ]
     );
 
-    // initialising a repository that is there empties it
-    repo.init().unwrap();
+    // a repository that is there is not made again, and nothing of it is
+    // deleted: emptying it is asked for apart
+    assert_eq!(repo.init().unwrap_err().code(), "repository-exists");
+    assert_eq!(keys(&bare).len(), 2);
+    repo.reset().unwrap();
     assert!(keys(&bare).is_empty());
     assert!(repo.exists().unwrap());
+    repo.publish(
+        &[world.build("app@1.0.0", "linux-arm64")],
+        &channels(&["stable"]),
+        0,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_store_that_is_no_repository_is_left_as_it_is() {
+    let world = World::new();
+    let theirs = MemoryStore::new();
+    let other = world.dir.path().join("somebody-elses");
+    std::fs::write(&other, "not ours").unwrap();
+    theirs.write("backups/2026.tar", &other).unwrap();
+    let repo = repository(&theirs);
+
+    // one is not made over what is in it, and it is not emptied either
+    assert_eq!(repo.init().unwrap_err().code(), "invalid-repository");
+    assert_eq!(repo.reset().unwrap_err().code(), "no-such-repository");
+    assert_eq!(keys(&theirs), ["backups/2026.tar"]);
+    assert!(!repo.exists().unwrap());
 }
 
 #[test]
@@ -363,6 +397,11 @@ fn pruning_deletes_the_archives_of_what_it_removes() {
     let world = World::new();
     world.publish(&["app@1.0.0", "app@2.0.0"], "linux-arm64", &["stable"], 0);
     world.publish(&["app@3.0.0"], "linux-arm64", &["stable"], 2);
+    // what was pruned is not listed, and its archive is there until it has
+    // been unlisted for long enough
+    assert_eq!(world.read("linux-arm64", &["stable"]).len(), 2);
+    assert_eq!(world.keys().len(), 4);
+    world.sweep();
     assert_eq!(
         world.keys(),
         [
@@ -395,6 +434,8 @@ fn pruning_deletes_the_archives_of_what_it_removes() {
             ("linux-arm64".to_string(), vec![id("app@2.0.0")]),
         ]
     );
+    assert!(pruned.iter().all(|changed| changed.changed));
+    world.sweep();
     assert_eq!(
         world.keys(),
         [
@@ -458,6 +499,7 @@ fn channels_and_yanking_are_for_every_platform_or_the_ones_named() {
         .remove_from_channel(&app, stable, Some(&linux))
         .unwrap();
     assert_eq!(changed[0].removed, std::slice::from_ref(&app));
+    world.sweep();
     assert_eq!(
         world
             .keys()
@@ -927,6 +969,9 @@ fn a_repository_in_a_directory() {
     ];
     repo.publish(&archives, &channels(&["stable"]), 0).unwrap();
     repo.prune(1, None).unwrap();
+    assert_eq!(keys(&store).len(), 3);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    repo.gc(platform("linux-arm64"), later).unwrap();
     assert_eq!(
         keys(&store),
         [
@@ -1174,8 +1219,9 @@ fn repairing_takes_out_what_has_no_archive() {
     );
     let check = repo.check(linux).unwrap();
     assert!(check.missing.is_empty());
-    // one way: what is not listed is not put in, and is left for gc
-    assert_eq!(check.unlisted, [key("stray@1.0.0")]);
+    // one way: what is not listed is not put in, and is left for gc, as
+    // the archive that was cut off is
+    assert_eq!(check.unlisted, [key("stray@1.0.0"), key("tool@1.0.0")]);
 
     // what was taken out was not yanked, and is published again
     world.publish(&["lib@1.0.0"], "linux-arm64", &["dev"], 0);
@@ -1282,4 +1328,154 @@ mod interop {
         assert_eq!(listed, [format!("{} dev,stable", id("app@2.0.0"))]);
         assert_eq!(unverified, ["tool"]);
     }
+}
+
+/// A store in which something else happens once, straight after the next
+/// change to metadata is written: what another publisher does in between.
+struct Between<'a> {
+    store: &'a MemoryStore,
+    then: std::cell::RefCell<Option<Box<dyn FnOnce() + 'a>>>,
+}
+
+impl Source for Between<'_> {
+    fn read(&self, key: &str, to: &mut dyn std::io::Write) -> orbital::Result<bool> {
+        self.store.read(key, to)
+    }
+
+    fn get(
+        &self,
+        key: &str,
+        known: Option<&Tag>,
+        to: &mut dyn std::io::Write,
+    ) -> orbital::Result<Got> {
+        self.store.get(key, known, to)
+    }
+
+    fn size(&self, key: &str) -> orbital::Result<Option<u64>> {
+        self.store.size(key)
+    }
+}
+
+impl Store for Between<'_> {
+    fn write(&self, key: &str, from: &Path) -> orbital::Result<()> {
+        self.store.write(key, from)
+    }
+
+    fn put(&self, key: &str, from: &Path, when: &When) -> orbital::Result<Option<Tag>> {
+        let written = self.store.put(key, from, when)?;
+        if written.is_some()
+            && let Some(then) = self.then.borrow_mut().take()
+        {
+            then();
+        }
+        Ok(written)
+    }
+
+    fn delete(&self, key: &str) -> orbital::Result<()> {
+        self.store.delete(key)
+    }
+
+    fn list(&self, prefix: &str) -> orbital::Result<Vec<Object>> {
+        self.store.list(prefix)
+    }
+}
+
+#[test]
+fn a_build_that_is_published_again_while_it_is_removed_keeps_its_archive() {
+    let world = World::new();
+    let linux = platform("linux-arm64");
+    let archive = world.build("app@1.0.0", "linux-arm64");
+    world
+        .repo()
+        .publish(std::slice::from_ref(&archive), &channels(&["stable"]), 0)
+        .unwrap();
+
+    // one takes the build from its last channel. Between its metadata being
+    // written and whatever it does next, another publishes the same build
+    // to another channel.
+    let between = Between {
+        store: &world.store,
+        then: std::cell::RefCell::new(Some(Box::new(|| {
+            let published = world
+                .repo()
+                .publish(std::slice::from_ref(&archive), &channels(&["dev"]), 0)
+                .unwrap();
+            assert_eq!(published[0].added, [id("app@1.0.0")]);
+        }))),
+    };
+    let removed = repository(&between)
+        .remove_from_channel(&id("app@1.0.0"), &channels(&["stable"])[0], None)
+        .unwrap();
+    assert_eq!(removed[0].removed, [id("app@1.0.0")]);
+    assert!(between.then.borrow().is_none());
+
+    // both were done, and what was published is there to be fetched
+    assert_eq!(world.read("linux-arm64", &["dev"]), ["app@1.0.0 dev"]);
+    let check = world.repo().check(linux).unwrap();
+    assert!(check.missing.is_empty() && check.unlisted.is_empty());
+    world.sweep();
+    assert!(world.repo().check(linux).unwrap().missing.is_empty());
+    let kept = world.dir.path().join("cache/linux-arm64.db");
+    let listed = Metadata::open_read_only(&kept).unwrap();
+    let entry = listed.get(&id("app@1.0.0")).unwrap().unwrap();
+    let to = world.dir.path().join("fetched");
+    assert!(world.repo().fetch(&entry, &to).unwrap().is_file());
+}
+
+#[test]
+fn an_archive_that_is_not_listed_is_written_again_and_not_relied_on() {
+    let world = World::new();
+    let linux = platform("linux-arm64");
+    let archive = world.build("app@1.0.0", "linux-arm64");
+    let stable = channels(&["stable"]);
+    world
+        .repo()
+        .publish(std::slice::from_ref(&archive), &stable, 0)
+        .unwrap();
+    world
+        .repo()
+        .remove_from_channel(&id("app@1.0.0"), &stable[0], None)
+        .unwrap();
+    // its archive is there still, and old enough to be deleted
+    let old = world.store.list("linux-arm64/app").unwrap()[0].modified;
+    assert_eq!(world.repo().check(linux).unwrap().unlisted.len(), 1);
+
+    // published again, it is written again: it is as new as its publishing
+    std::thread::sleep(Duration::from_millis(20));
+    world
+        .repo()
+        .publish(std::slice::from_ref(&archive), &stable, 0)
+        .unwrap();
+    let new = world.store.list("linux-arm64/app").unwrap()[0].modified;
+    assert!(new > old);
+    // one that is listed is left as it is
+    world
+        .repo()
+        .publish(std::slice::from_ref(&archive), &channels(&["dev"]), 0)
+        .unwrap();
+    assert_eq!(
+        world.store.list("linux-arm64/app").unwrap()[0].modified,
+        new
+    );
+}
+
+#[test]
+fn pruning_that_only_takes_from_a_channel_is_kept() {
+    let world = World::new();
+    world.publish(&["app@1.0.0"], "linux-arm64", &["stable", "dev"], 0);
+    world.publish(&["app@2.0.0"], "linux-arm64", &["stable"], 0);
+
+    // the older is taken from stable and is in dev still: nothing is
+    // removed, and the metadata is changed all the same
+    let pruned = world.repo().prune(1, None).unwrap();
+    assert_eq!(pruned.len(), 1);
+    assert!(pruned[0].changed && pruned[0].removed.is_empty());
+    assert_eq!(world.read("linux-arm64", &["stable"]), ["app@2.0.0 stable"]);
+    assert_eq!(world.read("linux-arm64", &["dev"]), ["app@1.0.0 dev"]);
+    world.sweep();
+    assert_eq!(world.keys().len(), 3);
+
+    // and with nothing to take, nothing is changed
+    let again = world.repo().prune(1, None).unwrap();
+    assert!(!again[0].changed && again[0].removed.is_empty());
 }

@@ -312,6 +312,20 @@ impl Tree {
     /// is never deleted: with nothing deleted.
     #[cfg(unix)]
     pub fn nuke(self) -> Result<()> {
+        let real = self.nukeable()?;
+        fs::remove_dir_all(&real).map_err(io_at(&real))?;
+        log::info!(
+            "destroyed the tree at {}, with everything in it",
+            self.root.display()
+        );
+        Ok(())
+    }
+
+    /// Whether the tree may be destroyed with everything in it: it was
+    /// opened to be changed, and its directory is not `/`. Gives the
+    /// directory that would be deleted.
+    #[cfg(unix)]
+    pub(crate) fn nukeable(&self) -> Result<PathBuf> {
         self.writable()?;
         let real = fs::canonicalize(&self.root).map_err(io_at(&self.root))?;
         if real.parent().is_none() {
@@ -320,12 +334,7 @@ impl Tree {
                 "the root of the file system is not deleted: destroy the tree without that",
             ));
         }
-        fs::remove_dir_all(&real).map_err(io_at(&real))?;
-        log::info!(
-            "destroyed the tree at {}, with everything in it",
-            self.root.display()
-        );
-        Ok(())
+        Ok(real)
     }
 
     /// Say what listens to what is done to the tree from here on: a

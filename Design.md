@@ -735,8 +735,8 @@ directory, over HTTPS and in an S3 bucket.
 - **A repository's root** is where its URI says, and the URI ends in `/<publisher>/<reponame>`.
   The root holds an empty file, `.ops`, which says that a repository is there. Where there is
   none, there is no repository: reading or publishing is `no-such-repository`.
-- **Initialising a repository** makes its root and the `.ops` file. If a repository is there
-  already, everything in it is deleted first, for every platform.
+- **Initialising a repository** makes its root and the `.ops` file, in a store that has nothing
+  in it. Nothing is deleted to make one: see Changing a repository.
 - **A repository is kept by platform.** Under its root there is a directory for each platform it
   has packages for, named as the platform is written: `linux-arm64`, `all-all`. In it are:
   - `metadata.db.zst`: the metadata of that platform, compressed with zstd.
@@ -936,11 +936,35 @@ No change locks a repository. Each is made to one platform's metadata like this:
 4. The copy is written back on the condition that the store's metadata is still the version that
    was read, or that there is still none.
 5. If it was not, the work is done over from step 1. After 5 tries, the change is `busy`.
-6. Only once the metadata is written are the archives of the packages it removed deleted.
+6. The archives of the packages it removed are not deleted then. They are left unlisted, and
+   are deleted once they have been unlisted for a day, by the next change to the platform or by
+   collecting garbage.
 
 So a repository always reads as it did before a change or as it does after, and two publishers at
 once lose nothing of either. A change that stops part way can leave archives that no metadata
 lists, which harm no reader, and which collecting garbage deletes.
+
+- **Why an archive is not deleted with the change that removed it.** A build that is taken out
+  can be published again, and whoever does that between the metadata being written and the
+  archive being deleted would be left listing a package that has no archive. So:
+  - what removes a package leaves its archive, and whoever publishes it again in the meantime
+    has an archive that stays;
+  - **a publisher writes an archive unless the metadata it read listed the package already.**
+    One that is in the store and is not listed is not relied on, whatever its size: it is
+    written again, which makes it new;
+  - what collects garbage looks at an archive again just before it deletes it, and leaves one
+    that was written since.
+  - **Yanking is the exception:** what is yanked is not published again, so its archive is
+    deleted with the change.
+- **A change says what it did to each platform:** whether its metadata was changed, and the
+  packages that were removed from it. Metadata may be changed with nothing removed, as when a
+  package is taken from one channel and is still in another.
+- **Making a repository** writes its marker in a store that has nothing in it, and deletes
+  nothing. A store that has a repository is `repository-exists`, and one that has something in
+  it and no repository is `invalid-repository`: it is somebody's.
+- **Emptying a repository** deletes everything in it, for every platform, and leaves a
+  repository with nothing in it. It is asked for apart from making one. A store that has no
+  repository is `no-such-repository`, and nothing of it is deleted.
 
 - **Publishing** takes archives, one or more channels and a count to prune to.
   - There must be a repository: otherwise `no-such-repository`.
@@ -948,7 +972,8 @@ lists, which harm no reader, and which collecting garbage deletes.
     platform, each package is added to the metadata, and then the metadata is pruned.
   - If a package cannot be added, nothing of that platform changes, and no archive of it is
     written.
-  - An archive is written unless the store has one under its key of the same size.
+  - An archive is written unless the metadata listed the package already and the store has an
+    archive under its key of the same size.
   - A package that is older than what pruning keeps is added and pruned at once, and its archive
     is not written. It is said to have been removed.
 - **Putting a package in a channel, taking it from one, and yanking it** name a package by id, and
@@ -956,19 +981,24 @@ lists, which harm no reader, and which collecting garbage deletes.
   platform that is named and does not have it is `no-such-package`, and so is a package that no
   platform has.
 - **Pruning** is done for the platforms that are named, or else for every platform the repository
-  has.
+  has. A package that is taken from one channel and is still in another is not removed, and the
+  metadata is written all the same.
 - **Checking** a platform compares its archives with its metadata, and changes nothing. It says
   which archives the metadata does not list, and which packages the metadata lists that have no
   archive, or one of another size.
 - **Repairing** makes the metadata say what there is. For the platforms that are named, or else
   for every platform the repository has, each package whose archive the store does not have, or
-  has at another size, is taken out of the metadata, and an archive of another size is deleted.
+  has at another size, is taken out of the metadata, and an archive of another size is left for
+  collecting garbage.
   It goes one way: an archive that is gone is not looked for, and an archive that no metadata
   lists is not put in, since nothing says which channels it was in. A package taken out this way
   was not yanked: it leaves no record, and can be published again.
 - **Collecting garbage** (`gc`) in a platform deletes each archive in its directory that its metadata does not
   list and that was last written before a given time. The time is to be long enough ago that no
-  publisher is still at work: an archive is written before the metadata that lists it.
+  publisher is still at work: an archive is written before the metadata that lists it. Each
+  archive is looked at again just before it is deleted, and one that was written since is left.
+  Every change to a platform does this of itself, for what was last written more than a day
+  before, and a failure to do so is no failure of the change.
 
 ### Reading a repository
 
@@ -1347,6 +1377,11 @@ and so are the trust snapshots of the publishers.
 - **The repositories come in the order of their priority,** a lower number first, and then of
   their publisher and name.
 - **The list is not changed while a transaction is open:** that is `unfinished-transaction`.
+- **The whole list is put in the place of the one there is at once, or not at all.** Every entry
+  is looked at first, and a repository that is among them twice is `invalid-repository`. Then
+  what is missing is added, what differs is changed and what is not among them is taken out, in
+  one transaction of the database. Where it is refused the list is as it was, and so are the
+  trust snapshots.
 - **A trust snapshot is kept for each publisher,** as opki writes it, and a later one takes its
   place. It is kept while a transaction is open too. It goes when the publisher's last
   repository is taken out of the list.
@@ -1671,7 +1706,7 @@ repository's name, a name alone among them, is `invalid-repository`.
   - They are in the order of the platforms' names, and then as the metadata lists them, each
     with its platform and its channels.
 - **Changing it** is done where the entry says it is published to, or where it is: making it,
-  publishing archives to it in channels, with it pruned to as many versions as the entry says,
+  emptying it, which is asked for apart, publishing archives to it in channels, with it pruned to as many versions as the entry says,
   yanking a package, and putting a package in a channel or taking it from one, each as under
   Changing a repository.
   - What reaches outside the tree gives the store to change, as it gives the one to read. A
@@ -1690,6 +1725,10 @@ not fetched with it.
   fetched for a platform the tree is not for.
 - **Which package** is the best that has the name and meets what is asked: of the repository
   that comes first, and of those the newest. Where nothing does, it is `no-such-package`.
+- **No archive is written over another.** An archive's name does not say whose it is, so two
+  packages of two publishers may have one. Where two that are asked for would be one file, and
+  where the file is there already and is another package, it is `invalid-request`, said before
+  anything is written.
 - **A name without a publisher** is resolved among what the tree has to install, as for any
   request, and so is not found on a tree that was never refreshed.
 - **It is verified** as a package that is installed is. The trust is the tree's snapshot, or one
@@ -1715,6 +1754,9 @@ publisher did not make it, and `trust-lookup` where the trust cannot be looked u
   current tree, the first of the rest is made current, and the current tree that is the only
   one is not destroyed, which is `invalid-request`, with nothing deleted. The registry is the user's, or the one that was said when the tree was
   opened. Destroying a tree beneath that, as a tree alone, does not touch the registry.
+  - **Whether the tree may be destroyed is said first:** that it was opened to be changed, and
+    for one destroyed with everything in it, that its directory is not `/`. A tree that may not
+    be is not forgotten, and the registry is as it was.
 - **Destroying a tree with everything in it** deletes the tree's directory whole, whoever put
   what is in it there. It is asked for apart, and is never the default. A tree whose directory
   is `/` is not destroyed so: that is `invalid-request`, with nothing deleted.
@@ -1821,6 +1863,10 @@ not say is taken out.
     platform, and `darwin` with `x8664` is `invalid-platform`.
   - A repository is as an entry of the trust list is, by the same rules. One that is listed
     twice, by its publisher and name, is `invalid-treefile`.
+  - **A Treefile that a program made is held to the same rules** as one that was read, before
+    anything is done with it: before a tree is made or changed, and before its packages are
+    proposed. Nothing it lists is ever passed over, since what a Treefile does not list is
+    removed.
   - **A repository is given by where it is.** One given by its shorthand is `invalid-repository`:
     a shorthand is not looked up from a Treefile yet.
   - **A package is named with its publisher,** since a file cannot be asked whose a name is: one

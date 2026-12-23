@@ -39,6 +39,7 @@ pub use orbital::{NO_BANNER, Open, Orbital, SUDO_PLACES, Which, find_sudo, sudo_
 #[cfg(unix)]
 pub use read::{PackageStatus, available, contents, info, status};
 pub use repos::{
-    Listed, init_repository, publish, repository_contents, repository_named, set_channel, yank,
+    Listed, init_repository, publish, repository_contents, repository_named, reset_repository,
+    set_channel, yank,
 };
 pub use treefile::Treefile;

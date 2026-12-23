@@ -21,10 +21,10 @@ mod store;
 pub use address::{Address, Kind, Named, find};
 #[cfg(feature = "https")]
 pub use https::{HttpAuth, HttpSource};
-pub use metadata::{APPLICATION_ID, Channel, Entry, METADATA_VERSION, Metadata, SCHEMA};
+pub use metadata::{APPLICATION_ID, Channel, Entry, METADATA_VERSION, Metadata, Pruned, SCHEMA};
 pub use repo::{
-    Changed, Check, MARKER, METADATA_FILE, Published, Refresh, Refreshed, Repository, Unverified,
-    platforms,
+    Changed, Check, GRACE, MARKER, METADATA_FILE, Published, Refresh, Refreshed, Repository,
+    Unverified, platforms,
 };
 #[cfg(feature = "s3")]
 pub use s3::{S3Credentials, S3Store};

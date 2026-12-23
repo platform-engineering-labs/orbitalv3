@@ -126,7 +126,7 @@ impl Step {
             },
             "channel-remove" => removed(metadata.remove_from_channel(&id()?, &channel()?)?),
             "yank" => removed(metadata.yank(&id()?)?),
-            "prune" => removed(metadata.prune(self.count.unwrap_or_default())?),
+            "prune" => removed(metadata.prune(self.count.unwrap_or_default())?.removed),
             other => panic!("unknown step {other}"),
         })
     }

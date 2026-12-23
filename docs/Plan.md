@@ -606,6 +606,11 @@ Work in opki and opki-go, not in orbital (change 4).
     - **Repository servers** (`ops://`): no metadata is generated locally. The server keeps it. The publisher
       uploads packages and the fetcher asks the server's query interface.
 - **Finishes:**
+  - **A client keeps its own copy of a repository server's metadata** (decided 2026-12-23), as
+    it does of a store's: a SQLite file in the tree's cache, refreshed and verified the same
+    way, so that solving, listing and working offline are the same whatever a repository is
+    behind. What goes to a server as an operation, and not as objects of a store, is what
+    changes a repository: publishing, yanking and channels.
   - **The `ops://` repository type is not in this layer** (decided 2026-12-22). The fetcher and
     publisher are stubs in the Go orbital, which succeed and do nothing. The server they would
     talk to reads the old archive, does not answer signatures with its headers, and is to be
@@ -1183,6 +1188,17 @@ Work in opki and opki-go, not in orbital (change 4).
   and leaves what else is in it,** where the Go orbital deleted the directory whole.
   **Not done:** a repository is changed with what the machine has for credentials, until
   those are designed.
+
+  **A review of the API before the CLI** (issue 1, 2026-12-23) is worked through in the three
+  steps it lays out. **The first, what was wrong, is done:** a store that is no repository is
+  never emptied, and making a repository and emptying one are two things; a tree that may not
+  be destroyed is not forgotten first; the trust list is put in place whole or not at all; an
+  archive is no longer deleted with the change that removed it, so that a build published
+  again in the meantime keeps it; a Treefile that a program made is held to the rules a file
+  is read by; pruning that only takes a package from a channel is written; and two packages
+  are not fetched to one file. **Still to do:** the second, a repository's identity and a
+  handle on one, with opening, what is asked to be installed and what is exported made
+  simpler; and the third, the contracts of a store and of what reaches outside a tree.
 
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.
