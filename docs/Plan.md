@@ -1114,7 +1114,10 @@ Work in opki and opki-go, not in orbital (change 4).
 
   **Built so far, in Rust and in Go** (2026-12-22): the first, getting the packages a change
   installs; of the second, proposing a change, applying it, and taking a transaction up
-  again; and the third, what reads. `install`, `remove` and `update` by name wait for the object they are calls of.
+  again; the third, what reads; and the fourth, short names. **Short names** (decided
+  2026-12-22): where one package has the name nobody is asked, where several have it
+  somebody chooses, and without anybody to choose it is an error that lists them. A name to
+  remove or update is looked for among what is installed alone. What is chosen is not kept. `install`, `remove` and `update` by name wait for the object they are calls of.
 
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.

@@ -397,8 +397,9 @@ mod obtaining {
     use super::*;
     use orbital::{
         engine::{
-            Archives, Fetch, apply, available, contents, info, obtain, propose, propose_reversal,
-            retry, status,
+            Archives, Chooser, Fetch, apply, available, contents, info, install_jobs, obtain,
+            propose, propose_reversal, remove_jobs, resolve, resolve_installed, retry, status,
+            update_jobs,
         },
         solve::{Job, Policy},
         tree::{Operation, Status},
@@ -912,5 +913,136 @@ mod obtaining {
         let tree = Tree::open(&root, Access::ReadOnly).unwrap();
         assert_eq!(available(&tree).unwrap().len(), 3);
         assert!(propose(&tree, &[install("tool")]).is_ok());
+    }
+
+    /// Somebody who chooses the package of a publisher, or none, and
+    /// remembers what was offered.
+    struct Picks {
+        publisher: Option<&'static str>,
+        offered: Vec<Vec<String>>,
+    }
+
+    impl Chooser for Picks {
+        fn choose(
+            &mut self,
+            request: &orbital::Request,
+            candidates: &[orbital::PackageName],
+        ) -> orbital::Result<Option<orbital::PackageName>> {
+            self.offered
+                .push(candidates.iter().map(ToString::to_string).collect());
+            Ok(self.publisher.map(|publisher| {
+                format!("{publisher}/{}", request.reference.name)
+                    .parse()
+                    .unwrap()
+            }))
+        }
+    }
+
+    fn picks(publisher: Option<&'static str>) -> Picks {
+        Picks {
+            publisher,
+            offered: Vec::new(),
+        }
+    }
+
+    fn request(text: &str) -> orbital::Request {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_name_without_its_publisher_is_resolved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut outside, mut tree) = world(dir.path(), Security::Default);
+        // another publisher has a package called lib too
+        outside.publisher("b.example");
+        outside.publish("b.example", "lib@1.0.0", "linux-arm64");
+        let address = "https://r.example/b.example/main".parse().unwrap();
+        let entry = TrustEntry::new(address, [stable()].into());
+        tree.state().unwrap().add_repository(&entry).unwrap();
+        tree.refresh(&mut outside, NOW).unwrap();
+        let code = |error: orbital::Error| error.code().to_string();
+
+        // one package has the name: nobody is asked
+        let mut nobody = picks(None);
+        let tool = resolve(&tree, &request("tool"), Some(&mut nobody)).unwrap();
+        assert_eq!(tool, name("tool"));
+        assert!(nobody.offered.is_empty());
+        // a name with its publisher is that package, whether there is one or not
+        let said = resolve(&tree, &request("c.example/whatever"), None).unwrap();
+        assert_eq!(said.to_string(), "c.example/whatever");
+        assert_eq!(
+            code(resolve(&tree, &request("nothing"), None).unwrap_err()),
+            "no-such-package"
+        );
+
+        // more than one has it: somebody chooses, or it is not known which
+        let error = resolve(&tree, &request("lib"), None).unwrap_err();
+        assert!(error.to_string().contains("a.example/lib, b.example/lib"));
+        assert_eq!(code(error), "ambiguous");
+        let mut theirs = picks(Some("b.example"));
+        let lib = resolve(&tree, &request("lib"), Some(&mut theirs)).unwrap();
+        assert_eq!(lib.to_string(), "b.example/lib");
+        assert_eq!(theirs.offered, [["a.example/lib", "b.example/lib"]]);
+        for chooser in [picks(None), picks(Some("c.example"))] {
+            let mut chooser = chooser;
+            let error = resolve(&tree, &request("lib"), Some(&mut chooser)).unwrap_err();
+            assert_eq!(code(error), "ambiguous");
+        }
+
+        // the jobs of what is asked for, with the version that was said
+        let mut theirs = picks(Some("b.example"));
+        let asked = [request("lib@1.0.0"), request("tool")];
+        let jobs = install_jobs(&tree, &asked, Some(&mut theirs)).unwrap();
+        assert_eq!(theirs.offered.len(), 1);
+        let texts: Vec<String> = jobs
+            .iter()
+            .map(|job| match job {
+                Job::Install(requirement) => requirement.to_json().unwrap(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                r#"{"name":"b.example/lib","method":"depends","operator":"EQ","version":"1.0.0"}"#,
+                r#"{"name":"a.example/tool","method":"depends","operator":"ANY"}"#,
+            ]
+        );
+        let proposal = propose(&tree, &jobs).unwrap();
+        apply(&mut tree, &mut outside, &proposal, NOW)
+            .unwrap()
+            .unwrap();
+        assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 1.0.0"));
+
+        // what is installed of a name is what is removed or updated, and
+        // nobody is asked though two publishers have the name
+        let installed = resolve_installed(&tree, &request("lib"), None).unwrap();
+        assert_eq!(installed.to_string(), "b.example/lib");
+        assert_eq!(
+            remove_jobs(&tree, &[request("lib")], true, None).unwrap(),
+            [Job::Remove {
+                name: installed.clone(),
+                dependents: true
+            }]
+        );
+        assert_eq!(
+            update_jobs(&tree, &[request("lib")], None).unwrap(),
+            [Job::Update(installed)]
+        );
+        // to update with no names is to update every installed package
+        assert_eq!(update_jobs(&tree, &[], None).unwrap(), [Job::Upgrade]);
+        assert_eq!(
+            code(resolve_installed(&tree, &request("app"), None).unwrap_err()),
+            "not-installed"
+        );
+        assert_eq!(
+            code(resolve_installed(&tree, &request("lib@1.0.0"), None).unwrap_err()),
+            "invalid-request"
+        );
+        // and to install the name is still to be asked which
+        assert_eq!(
+            code(resolve(&tree, &request("lib"), None).unwrap_err()),
+            "ambiguous"
+        );
     }
 }

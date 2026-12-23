@@ -324,6 +324,8 @@ Every failure has a code, shared with the Go implementation.
 | `no-such-transaction` | a tree has no transaction of an id |
 | `invalid-transaction` | something is asked of a transaction that it cannot do as it stands |
 | `not-reversible` | a transaction cannot be reversed as the tree stands |
+| `ambiguous` | a name without a publisher is the name of more than one package, and nothing chose |
+| `invalid-request` | what was asked for cannot be asked of what it was asked of |
 | `no-trust` | a tree whose security is `offline` has no trust snapshot of a publisher |
 | `trust-lookup` | a publisher's trust could not be looked up |
 | `invalid-key` | a key and a certificate do not go together or the certificate is not a signer's, or a key store is not one, or others can read it |
@@ -1528,3 +1530,29 @@ brought.
   best there is to install.
 - **What a package has in the tree** is the manifest of the one that is installed. A name that
   nothing is installed of is `not-installed`.
+
+### Whose a name is
+
+A package is named with its publisher, `a.example/formae`. A name that is given without one,
+`formae`, is resolved before anything is solved. Nothing is refreshed to resolve it.
+
+- **A name with its publisher** names that package, whether or not there is one: that is found
+  out when the change is proposed.
+- **A name to install** is looked for among the packages there are to install and the packages
+  that are installed.
+- **A name to remove or to update** is looked for among the packages that are installed, and
+  nowhere else. Such a request says no version: what is installed of the name is removed or
+  updated, and a request with a version is `invalid-request`.
+- **Where one package has the name,** it is that one, and nobody is asked.
+- **Where more than one has it,** somebody chooses. A program that uses the library says who
+  that is, since a library cannot ask: it is given what was asked for and the packages, in
+  order. Where nobody was said, where none is chosen, and where what is chosen was not offered,
+  it is `ambiguous`, which lists them. Nothing is picked by the order of the trust list.
+- **Where none has it,** a name to install is `no-such-package`, and a name to remove or to
+  update is `not-installed`.
+- **What is chosen is not kept.** Once the package is installed, a request to remove or to
+  update the name finds it, with nobody asked. To install the name again is to be asked again.
+- **What is asked for becomes jobs:** to install, a requirement on the package, for any
+  version, a release or a build as the request says; to remove, the name, and whether what
+  needs it goes too; to update, the name. To update with no names is the one job that updates
+  every installed package.

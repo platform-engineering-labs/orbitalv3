@@ -1,17 +1,22 @@
 //! The engine: what makes the layers beneath it one thing.
 //!
 //! So far this is getting the packages a change installs, proposing a change
-//! and applying it, and reading how a tree stands. The rules are in
+//! and applying it, reading how a tree stands, and finding whose a name is
+//! that was given without its publisher. The rules are in
 //! `Design.md`, under The engine.
 
 #[cfg(unix)]
 mod change;
+#[cfg(unix)]
+mod names;
 mod obtain;
 #[cfg(unix)]
 mod read;
 
 #[cfg(unix)]
 pub use change::{Fetch, Proposal, apply, pool, propose, propose_reversal, retry};
+#[cfg(unix)]
+pub use names::{Chooser, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs};
 #[cfg(unix)]
 pub use obtain::Archives;
 pub use obtain::{Obtained, obtain};

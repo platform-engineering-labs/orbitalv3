@@ -182,6 +182,13 @@ pub enum Error {
          uses the snapshot it has"
     )]
     TrustLookup(String, String),
+    /// A name without a publisher is the name of more than one package, and
+    /// nothing chose among them.
+    #[error("{0} is more than one package: {1}. Say which, with its publisher")]
+    Ambiguous(String, String),
+    /// What was asked for cannot be asked of what it was asked of.
+    #[error("{0}: {1}")]
+    InvalidRequest(String, &'static str),
     /// A transaction cannot be reversed as the tree stands.
     #[error("the transaction {0} cannot be reversed: {1}")]
     NotReversible(String, String),
@@ -301,6 +308,8 @@ impl Code for Error {
             Error::NoSuchTransaction(_) => "no-such-transaction",
             Error::InvalidTransaction(..) => "invalid-transaction",
             Error::NotReversible(..) => "not-reversible",
+            Error::Ambiguous(..) => "ambiguous",
+            Error::InvalidRequest(..) => "invalid-request",
             Error::NoTrust(_) => "no-trust",
             Error::TrustLookup(..) => "trust-lookup",
             Error::InvalidKey(_) => "invalid-key",
