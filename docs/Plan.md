@@ -75,7 +75,7 @@ and osat already followed:
 | 3 | Archive: the `.opkg` format, build, read, validate, sign | `orbital` | `orbital-go` |
 | 4 | Solve: pool and the osat encoding | `orbital` | `orbital-go` |
 | 5 | Repository: metadata, layered channels, discovery, fetch and publish | `orbital` | `orbital-go` |
-| 6 | Tree: state, trust, cache, lock, providers, transactions | `orbital` | `orbital-go` |
+| 6 | Tree: state, trust, cache, lock, transactions | `orbital` | `orbital-go` |
 | 7 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` |
 | 8 | Credentials: where a repository's secrets are kept, and the backends they come from | `orbital` | `orbital-go` |
 | 9 | CLI, bootstrap, retiring pel-manager, migration from v2 | `ops` binary | none |
@@ -434,6 +434,13 @@ Work in opki and opki-go, not in orbital (change 4).
     `semver.Version(…)` values: 26 give the same JSON, and the other three are refused by both.
   - **Other differences** between the fork and `pkl` are listed in the fork's `TODO.md`. None
     is known to touch an Opkgfile.
+  - **Upstream looked at again** (2026-12-22, `main` at `3420fea`, after 7.1.0). It has
+    `pkl:semver` now, and a function and a class of one name. It does not have the rest: a
+    module that amends another is not refused for leaving a required property unset, a module
+    that mirrors itself from two properties never returns, a `new` typed by an imported alias
+    is a `Dynamic`, and a call still names more than a method. The Opkgfile case `no-name`
+    fails on it. **We stay on the fork.** If that changes, the Go side's libpkl is to be the
+    version of Pkl that upstream pklr is measured against.
   - **Not chosen:** libpkl from Rust, whose packaging has not been looked at, and shipping the
     `pkl` binary, which the plan set out to avoid.
 - **Built in Rust** (2026-12-21), and in Go without Opkgfiles (2026-12-22): the format, reading, checking,
@@ -902,8 +909,10 @@ Work in opki and opki-go, not in orbital (change 4).
       operation refuses and names `transaction retry <id>`, which takes up at the first
       operation that is not done. `transaction abandon <id>` closes one that cannot be
       finished as it stands, and leaves the tree as it is.
-    - **Only what changes the packages is a transaction:** install, update, upgrade and
-      remove. Freezing, thawing and refreshing are not, as now.
+    - **Only what changes the packages is a transaction:** install, update and remove.
+      **There is no `upgrade`** (decided 2026-12-22): `update` with no names updates every
+      installed package, asked for or not, as in the Go orbital. The solver's `upgrade` job is
+      how that is asked of it, and is not a command or a call of the library. Freezing, thawing and refreshing are not, as now.
     - **The tree keeps the archives that reversing needs** (decided 2026-12-22). The Go
       orbital keeps every archive it fetched until `cache clean` deletes them all. Now
       `cache clean` keeps the archives of what is installed and of what the last few
@@ -972,30 +981,134 @@ Work in opki and opki-go, not in orbital (change 4).
 
 ### Layer 7: engine
 
-- **Scope:** the public embedding API, which replaces `orbital.go`, `options.go` and `mgr`.
-- **Design changes:**
-  - **Short-name resolution** (change 3). The library returns the candidates it found through the
-    trust list. Confirming with the user is a hook the caller supplies, because a library cannot
-    prompt.
-  - **Treefile** (change 6): a description of a tree that lists the packages to install. Applying
-    one creates or updates a tree. It is in the library so that programs embedding orbital-go can
-    use it too.
+- **Scope:** the public embedding API, which replaces `orbital.go`, `options.go` and `mgr`. It
+  is what makes the layers beneath it one thing: to install is to resolve the names, solve,
+  fetch, verify, and begin and do a transaction.
+- **How the Go orbital is used** (read 2026-12-22). formae makes a manager for each command,
+  with the tree it finds from where its own program is, the platform, its repositories and
+  channel from its configuration, and whether to write and whether to use `sudo`. It calls
+  `Ready`, `Path`, `Refresh`, `Install`, `Update`, `Remove`, `List`, `Available`, and
+  `AvailableFor` to see whether there is a newer formae. pel-manager does the same from a
+  fixed configuration. A third program uses the model and the archive and no wrapper. The
+  larger `Orbital` with its parts is used by `ops` alone.
+- **One object, `Orbital`, opened on one tree** (decided 2026-12-22). There is no second,
+  thinner one in the place of `mgr`.
+  - **It is opened with:**
+    - the tree: a path, the current one of the registry, or the one the program is in;
+    - whether to read, which is what it does unless told, or to change;
+    - what a program that embeds the library says of a tree: the platform and the security
+      for one that is made, and its repositories;
+    - whether to switch user;
+    - where to say what is happening, and who chooses when a short name is more than one
+      package;
+    - what reaches outside: the lookup of a publisher's trust, the stores, and later the
+      credentials. These are the real ones unless others are given, which is how it is
+      tested.
+  - **What it does:**
+
+    | Of | Calls |
+    |---|---|
+    | Changing packages | `propose`, `apply`, and `install`, `remove` and `update`, which are the two together |
+    | Reading | `installed`, `info`, `contents`, `available`, and `status`: the build that is installed, the candidates, and whether there is a newer one |
+    | Refreshing | `refresh`, which says what each repository gave |
+    | Holding a package | `freeze`, `thaw` |
+    | Transactions | `list`, `show`, `reverse`, which gives a proposal, `retry`, `abandon` |
+    | The cache | `clean`, `clear` |
+    | The trust list | `add`, `remove`, `update`, `list` |
+    | The tree | `init`, `ready`, `path`, and applying a Treefile |
+
+  - **There is no `upgrade`.** `update` with no names updates every installed package.
+  - **Not in it:** the registry of trees, which is not of one tree and is a small type of its
+    own; and building, signing, publishing and keys, which need no tree.
+  - **Calls block** (decided 2026-12-22), as in every layer beneath. In Go each takes a
+    `context`, which stops it.
+- **A change is proposed, and then applied** (decided 2026-12-22). `propose` takes what is
+  asked for and gives a proposal: the jobs, the operations in order, and what has to be
+  fetched. `apply` takes a proposal, fetches and verifies the packages, and begins and does
+  the transaction. `install`, `remove` and `update` are the two together, so what is shown
+  beforehand is what is done. Reversing a transaction gives a proposal too.
+  - **A proposal is not a transaction.** It is in no database and has no id. A transaction
+    is always something a tree has recorded. The word is not "plan", which the Go orbital
+    uses and which says less.
+- **Whose the trust list is** (decided 2026-12-22) goes by how the tree is opened, since no
+  setting marks a tree as embedded any more.
+  - **A program that embeds the library says what its repositories are when it opens a
+    tree,** as formae and pel-manager do. Each time the tree is opened to be changed, the
+    trust list is made to be that list: what is missing is added, what differs is changed,
+    and what is no longer said is removed. A tree opened to read is left as it is, and so is
+    one with a transaction open, until the next time.
+  - **`ops` says none.** It adds the default repositories once, when it makes a tree, and
+    after that the list is changed only by what the user asks.
+  - **The library has no repository of its own.** The defaults are `ops`'s, and are handed in
+    when a tree is made.
+  - **Which repository is the default is not decided,** and waits for layer 9. The Go
+    orbital's cannot be read by this one, so until its packages are published again it is a
+    test repository, which does not exist yet.
+- **Switching user is asked for when a tree is opened** (decided 2026-12-22), and is off unless
+  it is. It takes the place of the Go orbital's `WithSudo`, whose name is not kept: pel-manager
+  goes, and formae is changed to suit. It acts only on a tree that is opened to be changed:
+  - a user on a tree that root owns: the program is run again as `sudo <the program> <the same
+    arguments>`, in the place of the one that asked, so what follows the opening runs once, as
+    root. Without the option that is `privileged`;
+  - root on a tree that a user owns: it becomes the tree's owner and then opens the tree.
+    Without the option that is `not-owner`.
+
+  Layer 6 does neither and gives the two errors, as it does now: only the engine acts on the
+  option, for `ops` and for a program that embeds the library alike. This takes the place of
+  "`ops` becomes the user", under layer 6.
+  - **`sudo` is the one in a place the system keeps it,** `/usr/bin`, `/bin`, `/usr/local/bin`
+    and the like, or the one a program that embeds the library names. It is not looked for on
+    `PATH`, as the Go orbital does: the user types a password into what is found. It is run
+    as it is, without a shell.
+  - **Another program in its place, `doas` or `run0`, is put off.** See the TODO at the end of
+    this plan.
+  - **Nothing of the environment is carried to the program that is run again.** The Go
+    orbital ran `sudo -E` with `PATH`: the environment was for building packages, which no
+    longer needs a tree, and `PATH` was to find the `pkl` binary, which is no longer run.
+    formae's `FORMAE_PEL_ROOT` is for a build of formae that is not in a tree, and is a
+    developer's to pass.
+  - **What needs no tree is done as whoever runs it.** Somebody who builds or signs under
+    `sudo` may mean to do it as root, and nobody is switched back. The key store is not used
+    by a user it is not of, so root does not use or write a user's keys.
+  - **To look at in layer 9:** the registry of trees is in the user's directory too, and
+    where `sudo` keeps the user's home, root making or switching a tree would leave files
+    there that are root's.
+  - **To answer in layer 8:** a user who installs from a private repository into a tree that
+    root owns is root by the time the repository is read, and what the user has for
+    credentials, in their home or their environment, is not there.
+- **Short-name resolution** (change 3). The library returns the candidates it found through the
+  trust list. Confirming with the user is a hook the caller supplies, because a library cannot
+  prompt.
+- **Treefile** (change 6): a description of a tree that lists the repositories, the packages,
+  and the os and arch. Applying one creates or updates a tree, and applying one to an empty
+  path is enough to build the tree. It is in the library so that programs embedding orbital-go
+  can use it too.
+- **`tree.pkl` stays** as the tree's configuration file, holding the platform and the security
+  mode. This is configuration and does not go in the database. Its list of repositories is what
+  moved out.
+- **The resolver that reads DNS** for a publisher's trust is here, behind a feature, so that
+  the library can be built without it.
+- **To consider: asking for a package by its metadata.** A request could name a metadata value
+  as well as a package, `publisher/packagename/namespace.field=whatever`, to pick out a build
+  by something like its commit. This would take the place of semantic versioning's build
+  metadata, which versions no longer carry. It needs a text form that cannot be confused with a
+  reference or a version, and a rule for what the solver does with it.
 - **Acceptance for orbital-go:** the programs that embed the Go orbital, formae among them, can
   move to it. Today they import `mgr`, `ops`, `opkg`, `opkg/payload`, `platform`, `opm/tree`,
   `opm/records` and `opm/security` from it.
-  - **To consider: asking for a package by its metadata.** A request could name a metadata value
-    as well as a package, `publisher/packagename/namespace.field=whatever`, to pick out a build
-    by something like its commit. This would take the place of semantic versioning's build
-    metadata, which versions no longer carry. It needs a text form that cannot be confused with a
-    reference or a version, and a rule for what the solver does with it.
-  - **Managing the trust list:** add, remove, list and change entries, and initialise a tree with
-    the default repositories. A program embedding the library supplies its own defaults, as
-    pel-manager and formae do today by passing a configuration.
-  - **A Treefile lists repositories, packages, and the os and arch.** Applying one to an empty
-    path is enough to build the tree.
-  - **`tree.pkl` stays** as the tree's configuration file, holding the platform and the security
-    mode. This is configuration and does not go in the database. Its list of repositories is what
-    moves out.
+- **The order it is built in:**
+  1. Fetching and verifying: what turns a solution into packages that can be installed, with
+     the cache.
+  2. `propose` and `apply`, and `install`, `remove` and `update`.
+  3. What reads, and `status`.
+  4. Short names, with who chooses.
+  5. The resolver that reads DNS.
+  6. Opening: what a program that embeds the library says, the trust list made to match,
+     switching user, and making a tree.
+  7. Treefile.
+
+  Credentials, layer 8, are given to the first of these afterwards. Until then a repository
+  is read with what the machine has.
 
 ### Layer 8: credentials
 
@@ -1088,6 +1201,10 @@ through it, and each says only what its file may read.
   of an action by what the system has, which zps did and the Go orbital only notes. It is worth
   nothing until there is such an action.
 - **A `replaces` method,** version ranges, and the `ops://` client: each is under its layer.
+- **Becoming root by something other than `sudo`** (put off 2026-12-22): a setting for the
+  program that is run, for a system that has `doas` or `run0` and no `sudo`. To change a tree
+  that root owns with no terminal to ask in, from a desktop program or an agent, would take a
+  service that runs as root and is asked to do the work, which is a design of its own.
 
 ## Still to decide
 
