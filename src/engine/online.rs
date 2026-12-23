@@ -20,6 +20,15 @@ use tokio::runtime::Runtime;
 /// with what it has validated: [`Resolver`], unless another is given. A
 /// repository is reached where its address says, with what the machine has
 /// for credentials and no more.
+///
+/// It blocks, on a tokio runtime of its own, and so does each store in a
+/// bucket it opens, on its own. **It is not to be called on a thread that is
+/// running asynchronous tasks:** tokio panics where one runtime is driven
+/// from inside another. A program that is asynchronous calls it, and
+/// anything that reaches outside a tree, from a thread for what blocks:
+/// tokio's `spawn_blocking`. It is of one thread, as [`Orbital`] is.
+///
+/// [`Orbital`]: super::Orbital
 pub struct Online<L = Resolver> {
     lookup: L,
     runtime: Runtime,

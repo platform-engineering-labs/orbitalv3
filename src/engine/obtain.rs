@@ -202,7 +202,7 @@ pub fn obtain_with(
             continue 'ids;
         }
         for &platform in &accepts {
-            let path = dir.join(format!("{}@{}-{platform}.opkg", id.name.name, id.version));
+            let path = dir.join(id.archive_name(platform));
             if !path.is_file() {
                 continue;
             }

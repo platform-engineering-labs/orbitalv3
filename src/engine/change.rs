@@ -216,7 +216,7 @@ fn cached(tree: &Tree, id: &Id) -> Option<PathBuf> {
         .platform
         .accepts()
         .iter()
-        .map(|platform| dir.join(format!("{}@{}-{platform}.opkg", id.name.name, id.version)))
+        .map(|platform| dir.join(id.archive_name(*platform)))
         .find(|path| path.is_file())
 }
 

@@ -174,6 +174,14 @@ impl Id {
             .expect("an id is made of a version with a build time")
     }
 
+    /// The name of the build's archive for `platform`:
+    /// `formae@1.2.3_20261221T093000Z-darwin-arm64.opkg`. It is what the
+    /// archive is called wherever it is kept: in a repository, in a tree's
+    /// cache and where it is built.
+    pub fn archive_name(&self, platform: crate::Platform) -> String {
+        archive_name(&self.name.name, &self.version, platform)
+    }
+
     /// The package and the version it is made of.
     pub fn into_parts(self) -> (PackageName, Version) {
         (self.name, self.version)
@@ -191,6 +199,12 @@ impl Id {
         }
         Ok(Id { name, version })
     }
+}
+
+/// The name of the archive of a version of a package for a platform. This is
+/// the one place it is spelled.
+pub(crate) fn archive_name(name: &Name, version: &Version, platform: crate::Platform) -> String {
+    format!("{name}@{version}-{platform}.opkg")
 }
 
 impl FromStr for Id {

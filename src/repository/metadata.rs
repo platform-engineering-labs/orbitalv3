@@ -543,14 +543,29 @@ impl Metadata {
     /// Every package, checked, in order: by name, as text, and then from the
     /// oldest version to the newest.
     pub(crate) fn all(&self) -> Result<Vec<Entry>> {
+        self.read(None)
+    }
+
+    /// The packages the file has, in order, or with `only`, the one of that
+    /// name and version: read by the index there is of them, and no other
+    /// row looked at.
+    fn read(&self, only: Option<(&str, &str)>) -> Result<Vec<Entry>> {
+        let (which, of_which, wanted): (&str, &str, Vec<&str>) = match only {
+            Some((name, version)) => (
+                " WHERE name = ?1 AND version = ?2",
+                " WHERE package IN (SELECT id FROM package WHERE name = ?1 AND version = ?2)",
+                vec![name, version],
+            ),
+            None => ("", "", Vec::new()),
+        };
         let mut channels: BTreeMap<i64, Vec<Channel>> = BTreeMap::new();
         {
             let mut statement = self
                 .conn
-                .prepare("SELECT package, channel FROM channel")
+                .prepare(&format!("SELECT package, channel FROM channel{of_which}"))
                 .map_err(db)?;
             let rows = statement
-                .query_map([], |row| {
+                .query_map(rusqlite::params_from_iter(&wanted), |row| {
                     Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
                 })
                 .map_err(db)?;
@@ -562,10 +577,12 @@ impl Metadata {
         }
         let mut statement = self
             .conn
-            .prepare("SELECT id, name, version, header, signatures, size FROM package")
+            .prepare(&format!(
+                "SELECT id, name, version, header, signatures, size FROM package{which}"
+            ))
             .map_err(db)?;
         let rows = statement
-            .query_map([], |row| {
+            .query_map(rusqlite::params_from_iter(&wanted), |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
@@ -645,10 +662,8 @@ impl Metadata {
         if id.name.publisher != self.publisher {
             return Ok(None);
         }
-        Ok(self
-            .all()?
-            .into_iter()
-            .find(|entry| entry.header.name == id.name.name && entry.header.version == id.version))
+        let (name, version) = (id.name.name.as_str(), id.version.to_string());
+        Ok(self.read(Some((name, &version)))?.pop())
     }
 
     /// The packages that were yanked, in order: by name, as text, and then

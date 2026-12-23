@@ -42,10 +42,7 @@ pub const MAX_LEVEL: i32 = 19;
 
 /// The name of a package's archive: `formae@1.2.3_20261221T093000Z-darwin-arm64.opkg`.
 pub fn file_name(header: &Header) -> String {
-    format!(
-        "{}@{}-{}-{}.opkg",
-        header.name, header.version, header.os, header.arch
-    )
+    crate::name::archive_name(&header.name, &header.version, header.platform())
 }
 
 /// An archive that has been opened: its manifest read and its layout checked.

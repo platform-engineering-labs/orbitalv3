@@ -1,7 +1,9 @@
 //! Trees: what is installed, and the transactions that changed it.
 //!
-//! So far this is the id of a transaction. The rules are in `Design.md`,
-//! under Trees.
+//! A tree is a directory and what Orbital keeps in it: its configuration,
+//! what is installed and the transactions that changed that, the
+//! repositories it takes from and the trust of their publishers, and a cache
+//! of what was fetched. The rules are in `Design.md`, under Trees.
 
 mod cache;
 #[cfg(unix)]

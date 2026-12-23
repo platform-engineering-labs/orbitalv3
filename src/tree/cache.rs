@@ -115,7 +115,7 @@ impl Tree {
         // so an archive of it for any platform the tree takes is kept.
         let mut keep = |id: &Id| {
             for &platform in &accepts {
-                let file = format!("{}@{}-{platform}.opkg", id.name.name, id.version);
+                let file = id.archive_name(platform);
                 kept.insert(archive_key(&id.name.publisher, &file));
             }
         };

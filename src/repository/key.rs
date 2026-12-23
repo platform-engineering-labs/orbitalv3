@@ -66,13 +66,7 @@ impl ObjectKey {
 
     /// The key of a package's archive, for a platform.
     pub fn archive(id: &Id, platform: Platform) -> ObjectKey {
-        ObjectKey(format!(
-            "{platform}/{}@{}-{}-{}.opkg",
-            id.name.name,
-            id.version,
-            platform.os(),
-            platform.arch()
-        ))
+        ObjectKey(format!("{platform}/{}", id.archive_name(platform)))
     }
 
     /// Whether it is the key of an archive.

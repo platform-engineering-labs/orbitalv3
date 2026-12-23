@@ -195,7 +195,7 @@ archive.check_contents()?;
 - **An Opkgfile is written in [Pkl](https://pkl-lang.org) and evaluated in process.** No `pkl` has
   to be installed, and an Opkgfile cannot fetch anything.
 
-Two features choose what is compiled. Both are on by default.
+Features choose what is compiled. All are on by default but `s3` and `dns`.
 
 | Feature | Adds |
 |---|---|
@@ -206,8 +206,10 @@ Two features choose what is compiled. Both are on by default.
 | `tree` | `orbital::tree`, and `repository` and `solve` |
 | `s3` | a repository in an S3 bucket, and `https`. Not on by default: it brings AWS's client |
 | `solve` | `orbital::solve` |
+| `engine` | `orbital::engine`, and `tree` |
+| `dns` | looking a publisher's trust up in DNS, and the standard `Online`, with `engine` and `https`. Not on by default: it brings a resolver |
 
-Without either, the crate is the model alone and does no I/O.
+Without any, the crate is the model alone and does no I/O.
 
 Pkl is evaluated by [our fork](https://github.com/platform-engineering-labs/pklr) of
 [pklr](https://github.com/jdx/pklr), which has `pkl:semver` and keeps methods apart from

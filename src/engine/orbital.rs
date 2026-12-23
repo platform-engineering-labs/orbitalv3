@@ -690,10 +690,12 @@ impl Orbital {
     fn frozen(&mut self, names: &[Reference], frozen: bool) -> Result<Vec<bool>> {
         self.tree.writable()?;
         let mut changed = Vec::new();
+        // what is installed is read once, and the state opened once
+        let mut held = super::names::Held::of(&self.tree);
+        let mut state = self.tree.state()?;
         for name in names {
-            let name =
-                resolve_installed(&self.tree, name, chooser_of(&mut self.chooser.borrow_mut()))?;
-            changed.push(self.tree.state()?.set_frozen(&name, frozen)?);
+            let name = held.resolve(name, chooser_of(&mut self.chooser.borrow_mut()))?;
+            changed.push(state.set_frozen(&name, frozen)?);
         }
         Ok(changed)
     }

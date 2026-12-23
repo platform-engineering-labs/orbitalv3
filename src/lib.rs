@@ -1,7 +1,8 @@
 //! Orbital is a packaging system: signed archives, repositories in buckets,
 //! and publishers whose keys are found through DNS.
 //!
-//! This crate is being built a layer at a time. So far it holds:
+//! This crate is being built a layer at a time. The library is whole, and
+//! the command line, `ops`, is to come. It holds:
 //!
 //! - **The model:** what a package is called, its version and platform, what
 //!   it requires and contains, and the signatures over it. Nothing in the
@@ -11,6 +12,19 @@
 //!   `archive` feature.
 //! - **Opkgfiles** ([`opkgfile`]): what a package is, written in Pkl by its
 //!   author and evaluated in process. Behind the `pkl` feature.
+//! - **Solving** ([`solve`]): which packages to install and remove so that
+//!   what is asked for is done. Behind the `solve` feature.
+//! - **Repositories** ([`repository`]): where packages are published, in a
+//!   directory, on a web server or in a bucket, and what is in which
+//!   channel. Behind the `repository` feature, with `https` and `s3` for
+//!   where one is.
+//! - **Trees** ([`tree`]): what is installed, the transactions that changed
+//!   it, and the publishers and repositories it trusts. Behind the `tree`
+//!   feature.
+//! - **The engine** ([`engine`]): what makes the rest one thing, for a
+//!   program that embeds Orbital. [`engine::Orbital`] is where such a
+//!   program begins. Behind the `engine` feature, with `dns` for what looks
+//!   a publisher's trust up.
 //!
 //! The rules are in `Design.md`, tightly enough that
 //! [orbital-go](https://github.com/platform-engineering-labs/orbital-go)

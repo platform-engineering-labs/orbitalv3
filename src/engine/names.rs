@@ -7,7 +7,7 @@
 use super::change::Catalog;
 use crate::{
     Error, PackageName, Reference, Request, Result,
-    solve::{Dependents, Job},
+    solve::{Dependents, Installed, Job},
     tree::Tree,
 };
 use std::collections::BTreeSet;
@@ -108,19 +108,47 @@ pub fn resolve_installed(
     request: &Reference,
     chooser: Option<&mut dyn Chooser>,
 ) -> Result<PackageName> {
-    if let Some(name) = request.package_name() {
-        return Ok(name);
+    Held::of(tree).resolve(request, chooser)
+}
+
+/// What is installed in a tree, read the first time a name has to be looked
+/// for among it and not again: so that a change that names several packages
+/// reads the tree once.
+pub(crate) struct Held<'a> {
+    tree: &'a Tree,
+    installed: Option<Vec<Installed>>,
+}
+
+impl<'a> Held<'a> {
+    pub(crate) fn of(tree: &'a Tree) -> Held<'a> {
+        Held {
+            tree,
+            installed: None,
+        }
     }
-    let short = &request.name;
-    let found: BTreeSet<PackageName> = tree
-        .state()?
-        .installed()?
-        .iter()
-        .filter(|package| package.header.name == *short)
-        .map(|package| package.header.package_name())
-        .collect();
-    let none = Error::NotInstalled(request.to_string());
-    settle(request, found, chooser, none)
+
+    /// The installed package a name names: see [`resolve_installed`].
+    pub(crate) fn resolve(
+        &mut self,
+        request: &Reference,
+        chooser: Option<&mut dyn Chooser>,
+    ) -> Result<PackageName> {
+        // one that says its publisher needs nothing read
+        if let Some(name) = request.package_name() {
+            return Ok(name);
+        }
+        let installed = match &self.installed {
+            Some(installed) => installed,
+            None => self.installed.insert(self.tree.state()?.installed()?),
+        };
+        let found: BTreeSet<PackageName> = installed
+            .iter()
+            .filter(|package| package.header.name == request.name)
+            .map(|package| package.header.package_name())
+            .collect();
+        let none = Error::NotInstalled(request.to_string());
+        settle(request, found, chooser, none)
+    }
 }
 
 /// The chooser, to ask once more.
@@ -163,8 +191,9 @@ pub fn remove_jobs(
     mut chooser: Option<&mut dyn Chooser>,
 ) -> Result<Vec<Job>> {
     let mut jobs = Vec::new();
+    let mut held = Held::of(tree);
     for name in names {
-        let name = resolve_installed(tree, name, again(&mut chooser))?;
+        let name = held.resolve(name, again(&mut chooser))?;
         jobs.push(Job::Remove { name, dependents });
     }
     Ok(jobs)
@@ -181,8 +210,9 @@ pub fn update_jobs(
         return Ok(vec![Job::Upgrade]);
     }
     let mut jobs = Vec::new();
+    let mut held = Held::of(tree);
     for name in names {
-        let name = resolve_installed(tree, name, again(&mut chooser))?;
+        let name = held.resolve(name, again(&mut chooser))?;
         jobs.push(Job::Update(name));
     }
     Ok(jobs)

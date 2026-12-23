@@ -295,8 +295,8 @@ impl FsStore {
         &self.root
     }
 
-    fn path(&self, key: &ObjectKey) -> Result<PathBuf> {
-        Ok(self.root.join(key.as_str()))
+    fn path(&self, key: &ObjectKey) -> PathBuf {
+        self.root.join(key.as_str())
     }
 
     /// The version of the file at `path`, if there is one.
@@ -338,7 +338,7 @@ impl FsStore {
 
 impl Source for FsStore {
     fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> Result<bool> {
-        let path = self.path(key)?;
+        let path = self.path(key);
         match File::open(&path) {
             Ok(mut file) => {
                 io::copy(&mut file, to).map_err(io_at(&path))?;
@@ -355,7 +355,7 @@ impl Source for FsStore {
         known: Option<&Tag>,
         to: &mut dyn Write,
     ) -> Result<Got> {
-        let path = self.path(key)?;
+        let path = self.path(key);
         let mut file = match File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Got::Missing),
@@ -373,7 +373,7 @@ impl Source for FsStore {
     }
 
     fn size(&self, key: &ObjectKey) -> Result<Size> {
-        let path = self.path(key)?;
+        let path = self.path(key);
         match fs::metadata(&path) {
             Ok(found) if found.is_file() => Ok(Size::Known(found.len())),
             Ok(_) => Ok(Size::Missing),
@@ -385,7 +385,7 @@ impl Source for FsStore {
 
 impl Store for FsStore {
     fn write(&self, key: &ObjectKey, from: &Path) -> Result<()> {
-        let path = self.path(key)?;
+        let path = self.path(key);
         let dir = path.parent().unwrap_or(&self.root);
         fs::create_dir_all(dir).map_err(io_at(dir))?;
         FsStore::place(from, &path, dir)?;
@@ -393,7 +393,7 @@ impl Store for FsStore {
     }
 
     fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> Result<Wrote> {
-        let path = self.path(key)?;
+        let path = self.path(key);
         let dir = path.parent().unwrap_or(&self.root);
         fs::create_dir_all(dir).map_err(io_at(dir))?;
 
@@ -420,7 +420,7 @@ impl Store for FsStore {
     }
 
     fn delete(&self, key: &ObjectKey) -> Result<()> {
-        let path = self.path(key)?;
+        let path = self.path(key);
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -465,7 +465,10 @@ impl Store for FsStore {
             Ok(())
         }
         let mut found = Vec::new();
-        walk(&self.root, "", &mut found)?;
+        // only the directory the prefix is in is walked, and not the whole
+        // of the store
+        let within = prefix.as_str().rsplit_once('/').map_or("", |(dir, _)| dir);
+        walk(&self.root.join(within), within, &mut found)?;
         found.retain(|object| object.key.starts_with(prefix.as_str()));
         found.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(found)

@@ -141,7 +141,6 @@ pub struct Repository<S> {
     name: Name,
 }
 
-/// A copy of a platform's metadata that is being changed.
 /// What one try at a change did to a copy of a platform's metadata.
 struct Step<T> {
     /// Whether the copy was changed, and is to be written back.
@@ -172,6 +171,7 @@ enum Version {
     Unsaid,
 }
 
+/// A copy of a platform's metadata that is being changed.
 struct Draft {
     // closed before its directory goes
     metadata: Metadata,

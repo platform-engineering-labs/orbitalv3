@@ -6,6 +6,11 @@
 //!
 //! The client is AWS's own, which is asynchronous. It is driven from here on
 //! a runtime of this store's, so that what uses a store need not be.
+//!
+//! **A store is not to be called on a thread that is running asynchronous
+//! tasks:** tokio panics where one runtime is driven from inside another. A
+//! program that is asynchronous calls it from a thread for what blocks:
+//! tokio's `spawn_blocking`.
 
 use super::key::{ObjectKey, Prefix};
 use super::store::{Got, Object, Size, Source, Store, Tag, When, Wrote};
