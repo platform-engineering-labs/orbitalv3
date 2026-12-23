@@ -1317,6 +1317,13 @@ for S3 uses what the machine has, or nothing.
 - **Still to do:** the release pipeline, which builds `ops` for each platform, packages and
   signs it, publishes the archives, the signature records and `setup.sh`; and the repository
   a new tree is given.
+- **TODO: the release publishes `setup.sh`** (asked for 2026-12-23) to
+  `s3://hub.platform.engineering/get/orbital.sh`, which is where it is fetched from to be run:
+  `https://hub.platform.engineering/get/orbital.sh`. It is a step of the release pipeline, and
+  is done with the rest of it.
+  - **It is still a release artifact on GitHub too.** The script is the root of trust, and the
+    bucket is the host the packages come from: see above. Which of the two a person is told to
+    run it from is to be said when the release is written.
 - **Finishes:** `tree init --os` and `--arch`, which are declared and never take effect; a `--json`
   output mode.
 
