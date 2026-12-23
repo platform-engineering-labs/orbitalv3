@@ -152,6 +152,8 @@ impl Tree {
     /// [`Error::TreeExists`] if `root` is a tree already, or has a `.ops`.
     #[cfg(unix)]
     pub fn init(root: &Path, config: &TreeConfig) -> Result<Tree> {
+        // said before anything is made
+        config.validate()?;
         let data = root.join(DATA_DIR);
         if data.symlink_metadata().is_ok() {
             return Err(Error::TreeExists(format!(

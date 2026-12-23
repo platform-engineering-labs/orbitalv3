@@ -102,6 +102,10 @@ impl Entry {
                 "a package is published to at least one channel".to_string(),
             ));
         }
+        // in order and each once, as a repository lists them
+        let mut channels = channels;
+        channels.sort();
+        channels.dedup();
         Ok(Entry {
             header,
             signatures,
@@ -120,6 +124,11 @@ impl Entry {
         self.header
             .id()
             .expect("a package a repository lists has a build time")
+    }
+
+    /// The platform it is for.
+    pub fn platform(&self) -> Platform {
+        self.header.platform()
     }
 }
 

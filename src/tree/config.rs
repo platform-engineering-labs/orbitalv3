@@ -73,6 +73,17 @@ impl TreeConfig {
         })
     }
 
+    /// Whether this is what a tree may be configured with: one that was
+    /// made by [`TreeConfig::new`] is, and one that was changed since may
+    /// not be.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPlatform`] for a platform that is not a machine's.
+    pub fn validate(&self) -> Result<()> {
+        TreeConfig::new(self.platform).map(|_| ())
+    }
+
     /// The configuration as the text of a `tree.pkl`. What is as the schema
     /// has it is left out.
     pub fn to_pkl(&self) -> String {

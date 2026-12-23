@@ -133,11 +133,17 @@ pub fn bring(remote: &dyn Remote, given: &str, dir: &Path) -> Result<Brought> {
             path
         }
     };
-    let archive = Archive::open(File::open(&path).map_err(io_at(&path))?)?;
+    bring_file(&path)
+}
+
+/// A package that was given as the file at `path`: opened, so that what it
+/// is is known. Nothing is fetched and nothing is copied.
+pub fn bring_file(path: &Path) -> Result<Brought> {
+    let archive = Archive::open(File::open(path).map_err(io_at(path))?)?;
     let header = archive.manifest().header().clone();
     Ok(Brought {
         id: header.id()?,
         header,
-        path,
+        path: path.to_path_buf(),
     })
 }

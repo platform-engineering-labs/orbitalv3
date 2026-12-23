@@ -7,7 +7,7 @@ use super::{
         propose_with, retry,
     },
     fetch::{fetch, validate},
-    files::{Brought, InstallTarget, bring},
+    files::{Brought, InstallTarget, bring, bring_file},
     names::{
         Chooser, install_jobs_in, remove_jobs, resolve, resolve_in, resolve_installed, update_jobs,
     },
@@ -239,8 +239,9 @@ impl Open {
     /// What [`Tree::init`] gives, and what adding a repository gives.
     pub fn init(mut self, config: &TreeConfig) -> Result<Orbital> {
         let root = self.root()?;
-        // what the tree is to have is looked at before anything is made, or
-        // destroyed to make room
+        // what the tree is to be and to have is looked at before anything is
+        // made, or destroyed to make room
+        config.validate()?;
         let entries = self.repositories.take().unwrap_or_default();
         let mut listed = std::collections::BTreeSet::new();
         for entry in &entries {
@@ -253,6 +254,8 @@ impl Open {
             }
         }
         if self.force && is_tree(&root) {
+            // as whoever the tree that is there is to be changed by
+            self.switch(&root)?;
             Tree::open(&root, Access::Writable)?.destroy()?;
         }
         let tree = Tree::init(&root, config)?;
@@ -260,6 +263,26 @@ impl Open {
         // all of them, or none
         tree.state()?.set_repositories(&entries)?;
         Ok(self.orbital(tree))
+    }
+
+    /// Switch user, where that was asked for and the tree at `root` is
+    /// another user's: root on a user's tree becomes that user, and a user
+    /// on a tree that root owns runs the program again under `sudo`, which
+    /// does not return.
+    fn switch(&self, root: &Path) -> Result<()> {
+        if !self.switch_user || !is_tree(root) {
+            return Ok(());
+        }
+        // SAFETY: geteuid takes nothing, changes nothing and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        let owner = std::fs::metadata(root)?.uid();
+        if me == 0 {
+            become_owner(root)?;
+        } else if owner == 0 {
+            log::info!("{} is root's: running again under sudo", root.display());
+            return Err(self.run_again(root));
+        }
+        Ok(())
     }
 
     /// Open the tree.
@@ -277,16 +300,8 @@ impl Open {
     /// `sudo` is found. And what changing the trust list gives.
     pub fn open(self) -> Result<Orbital> {
         let root = self.root()?;
-        if self.access == Access::Writable && self.switch_user && is_tree(&root) {
-            // SAFETY: geteuid takes nothing, changes nothing and cannot fail.
-            let me = unsafe { libc::geteuid() };
-            let owner = std::fs::metadata(&root)?.uid();
-            if me == 0 {
-                become_owner(&root)?;
-            } else if owner == 0 {
-                log::info!("{} is root's: running again under sudo", root.display());
-                return Err(self.run_again(&root));
-            }
+        if self.access == Access::Writable {
+            self.switch(&root)?;
         }
         let tree = Tree::open(&root, self.access)?;
         if self.access == Access::Writable
@@ -388,7 +403,7 @@ impl Open {
             chooser: self.chooser,
             clock: self.clock,
             registry: self.registry,
-            fetched: None,
+            fetched: OnceCell::new(),
         }
     }
 }
@@ -438,7 +453,7 @@ pub struct Orbital {
     registry: Option<PathBuf>,
     /// Where packages that were given by a URL are fetched to: it goes
     /// when this does.
-    fetched: Option<tempfile::TempDir>,
+    fetched: OnceCell<tempfile::TempDir>,
 }
 
 impl std::fmt::Debug for Orbital {
@@ -483,21 +498,14 @@ impl Orbital {
     ///
     /// One at a URL is fetched now, to a place that is kept for as long as
     /// this is, and is this's to delete.
-    pub fn propose_install(&mut self, targets: &[InstallTarget]) -> Result<Proposal> {
+    pub fn propose_install(&self, targets: &[InstallTarget]) -> Result<Proposal> {
         let mut requests = Vec::new();
         let mut brought = Vec::new();
         for target in targets {
             match target {
                 InstallTarget::Package(request) => requests.push(request.clone()),
-                InstallTarget::File(path) => {
-                    let given = path.to_str().ok_or_else(|| {
-                        Error::InvalidRequest(
-                            path.display().to_string(),
-                            "the path of a package that is given is text",
-                        )
-                    })?;
-                    brought.push(self.bring(given)?);
-                }
+                // a file is opened where it is, and nothing is made for it
+                InstallTarget::File(path) => brought.push(bring_file(path)?),
                 InstallTarget::Url(url) => brought.push(self.bring(url)?),
             }
         }
@@ -512,17 +520,15 @@ impl Orbital {
     }
 
     /// Bring a package that was given as a file or by a URL.
-    fn bring(&mut self, given: &str) -> Result<Brought> {
-        let dir = match &self.fetched {
-            Some(dir) => dir.path().to_path_buf(),
+    fn bring(&self, given: &str) -> Result<Brought> {
+        let dir = match self.fetched.get() {
+            Some(dir) => dir,
             None => {
-                let dir = tempfile::tempdir()?;
-                let path = dir.path().to_path_buf();
-                self.fetched = Some(dir);
-                path
+                let made = tempfile::tempdir()?;
+                self.fetched.get_or_init(|| made)
             }
         };
-        bring(&Lazy(&self.remote), given, &dir)
+        bring(&Lazy(&self.remote), given, dir.path())
     }
 
     /// Propose removing the packages `names` name, and with
@@ -766,7 +772,7 @@ impl Orbital {
     /// [`fetch`](super::foundation::fetch()). A name without a publisher is resolved
     /// among what the tree has to install.
     pub fn fetch(
-        &mut self,
+        &self,
         requests: &[Request],
         platform: Option<Platform>,
         dir: &Path,

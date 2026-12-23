@@ -80,7 +80,7 @@ pub mod foundation {
         propose_with, retry,
     };
     pub use super::fetch::{fetch, validate};
-    pub use super::files::{Brought, bring, is_file};
+    pub use super::files::{Brought, bring, bring_file, is_file};
     #[cfg(unix)]
     pub use super::names::{
         install_jobs, install_jobs_in, remove_jobs, resolve, resolve_in, resolve_installed,

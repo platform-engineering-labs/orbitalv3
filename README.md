@@ -149,7 +149,7 @@ Nothing was released under the old names, so they are gone and not deprecated.
 | a repository was changed through its store only | `Backends::operations(entry)` gives its `repository::Operations`, which is the repository in the store unless said otherwise |
 | each name read the tree's metadata | `Catalog::of(&tree)` once, and `resolve_in`, `install_jobs_in`, `propose_from` |
 | `.remote(Box::new(r))`, `.chooser(Box::new(c))`, `.progress(Box::new(p))`, `.clock(fn)` | `.remote(r)`, `.chooser(c)`, `.progress(p)`, and `.clock(..)` takes any closure |
-| `status`, `info`, `contents`, `propose_remove`, `propose_update` took `&mut self` | they take `&self` |
+| `status`, `info`, `contents`, `fetch` and every `propose_*` took `&mut self` | they take `&self`: only what changes the tree takes `&mut self` |
 | a repository handle changed every platform | `.on(&[platform])` says which, and `.pruning(count)` how many versions are kept |
 | `platform.os`, `platform.arch`, `Platform { .. }` | `platform.os()`, `platform.arch()`, `Platform::new(..)?` or `Platform::LINUX_ARM64` and the other constants |
 | `platform.accepts()` gave three, with repeats for `linux-all` and `all-all` | it gives each once |

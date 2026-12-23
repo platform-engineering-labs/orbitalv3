@@ -1907,7 +1907,7 @@ mod obtaining {
         );
 
         // on a tree that was opened to read, and never refreshed
-        let mut orbital = open().open().unwrap();
+        let orbital = open().open().unwrap();
         let to = dir.path().join("fetched");
         let names = |paths: &[PathBuf]| -> Vec<String> {
             paths
@@ -2258,7 +2258,7 @@ mod obtaining {
         let mut outside = publisher_only();
         outside.publisher("b.example");
         outside.publish("b.example", "tool@1.0.0", "all-all");
-        let mut orbital = Orbital::at(dir.path().join("tree"))
+        let orbital = Orbital::at(dir.path().join("tree"))
             .remote(outside)
             .managed_repositories(vec![entry("a.example"), entry("b.example")])
             .clock(now)
@@ -2651,6 +2651,27 @@ mod obtaining {
         let mut seen = 0;
         walk(&orbital.tree().cache_dir(), &mut seen);
         assert!(seen >= 4, "{seen} files");
+    }
+
+    #[test]
+    fn a_tree_that_is_there_is_not_destroyed_for_one_that_cannot_be_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let config = TreeConfig::new(platform("linux-arm64")).unwrap();
+        drop(Orbital::at(&root).clock(now).init(&config).unwrap());
+
+        // a configuration that was changed to what no tree is for
+        let mut every = config;
+        every.platform = Platform::ALL;
+        let made = Orbital::at(&root).clock(now).force().init(&every);
+        assert_eq!(made.err().unwrap().code(), "invalid-platform");
+        // what was there is there still
+        assert!(orbital::tree::is_tree(&root));
+        assert_eq!(
+            Tree::init(&root.join("other"), &every).unwrap_err().code(),
+            "invalid-platform"
+        );
+        assert!(!root.join("other").exists());
     }
 
     #[test]

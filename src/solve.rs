@@ -192,6 +192,11 @@ impl Installed {
             .id()
             .expect("an installed package is made of a header with a build time")
     }
+
+    /// The platform it is for.
+    pub fn platform(&self) -> Platform {
+        self.header.platform()
+    }
 }
 
 /// Whether removing a package takes what needs it too.

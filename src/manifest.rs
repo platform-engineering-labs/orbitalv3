@@ -23,6 +23,11 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// The platform it is for.
+    pub fn platform(&self) -> crate::Platform {
+        self.header.platform()
+    }
+
     /// The id of the build this is the manifest of. A manifest is made of a
     /// header that has one.
     pub fn id(&self) -> crate::Id {

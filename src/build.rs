@@ -379,10 +379,32 @@ impl Builder {
         Ok(())
     }
 
+    /// Whether an archive can be made of this, by what is known before any
+    /// file is read: the header keeps its rules, and nothing is beneath what
+    /// is not a directory. The manifest checks the rest when it is made.
+    fn check(&self) -> Result<()> {
+        self.header.validate()?;
+        for path in self.entries.keys() {
+            let above = path.ancestors().find(|above| {
+                above
+                    .parse::<TreePath>()
+                    .ok()
+                    .and_then(|above| self.entries.get(&above))
+                    .is_some_and(|entry| !matches!(entry, Entry::Dir { .. }))
+            });
+            if let Some(parent) = above {
+                return Err(Error::InvalidManifest(format!(
+                    "{path} is beneath {parent}, which is not a directory"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Write the archive to `out`. Returns the manifest written.
     pub fn write(self, out: &mut dyn Write) -> Result<Manifest> {
         // said before anything is compressed
-        self.header.validate()?;
+        self.check()?;
         let jobs = self.jobs.unwrap_or_else(default_jobs);
         // in path order, which is the order the payload is in
         let sources: Vec<&Contents> = self
@@ -450,6 +472,8 @@ impl Builder {
     ///
     /// The file appears under its name only once it is whole.
     pub fn write_into(self, dir: &Path) -> Result<(Manifest, PathBuf)> {
+        // said before anything is made in the directory
+        self.check()?;
         let path = dir.join(archive::file_name(&self.header));
         let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(io_at(dir))?;
         let manifest = self.write(staged.as_file_mut())?;
