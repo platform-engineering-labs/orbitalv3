@@ -113,7 +113,7 @@ pub fn fetch(
         let channels: Vec<_> = entry.channels.iter().cloned().collect();
         for (_, kept) in fresh(tree, remote, entry, &of, scratch.path(), trust, &policy)? {
             for found in Metadata::open_read_only(&kept)?.entries(&channels)? {
-                let id = found.header.id()?;
+                let id = found.id();
                 if pool.add(found.header.clone(), place as u32)? {
                     listed.insert(id, (entry, found));
                 }

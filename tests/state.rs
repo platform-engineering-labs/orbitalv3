@@ -428,14 +428,17 @@ impl Case {
             .unwrap()
             .into_iter()
             .map(|package| {
-                let record = state.get(&package.header.package_name()).unwrap().unwrap();
-                assert_eq!(record.manifest.header(), &package.header);
+                let record = state
+                    .get(&package.header().package_name())
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(record.manifest.header(), package.header());
                 assert_eq!(
                     (record.requested, record.frozen),
                     (package.requested, package.frozen)
                 );
                 Held {
-                    id: package.header.id().unwrap().to_string(),
+                    id: package.id().to_string(),
                     requested: package.requested,
                     frozen: package.frozen,
                     by: record.installed_by.to_string(),

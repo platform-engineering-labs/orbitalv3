@@ -76,7 +76,7 @@ use orbital::engine::{Dependents, InstallTarget, Orbital, View};
 // read a tree: nothing reaches outside it, and no resolver is made
 let mut orbital = Orbital::current().open()?;
 for package in orbital.installed()? {
-    println!("{}", package.header.id()?);
+    println!("{}", package.id());
 }
 
 // change one: proposed, shown, and then applied
@@ -101,7 +101,7 @@ orbital.remove(&["formae".parse()?], Dependents::Keep)?;
 // a repository of the trust list, by its one name
 let repository = orbital.repository(&"platform.engineering/pel".parse()?)?;
 for listed in repository.contents(View::All)? {
-    println!("{} {}", listed.platform, listed.entry.header.id()?);
+    println!("{} {}", listed.platform, listed.entry.id());
 }
 repository.publish(&["./formae.opkg".into()], &["stable".parse()?])?;
 ```
@@ -156,6 +156,7 @@ Nothing was released under the old names, so they are gone and not deprecated.
 | `id.name`, `id.version`, `Id { .. }` | `id.name()`, `id.version()`, `id.build_time()`, `Id::new(..)?` |
 | `requirement.name`, `.method`, `.operator`, `.version`, `Requirement { .. }` | `requirement.name()`, `.method()`, `.operator()`, `.version()`, `Requirement::new(..)?` or `Requirement::any(..)` |
 | `manifest.header().id()?` | `manifest.id()` |
+| `installed.header`, `entry.header`, `Installed { .. }`, `.header.id()?` | `installed.header()`, `entry.header()`, `Installed::new(..)?`, `Entry::new(..)?`, and `.id()`, which cannot fail |
 | `Job::Remove { dependents: bool }` | `dependents: solve::Dependents`, which `engine::Dependents` is |
 | `Builder::from_spec(.., restrict)` | `Builder::from_spec(.., Undeclared::Include \| Undeclared::Leave)` |
 | `KeyStore::import(.., replace)` | `KeyStore::import(.., Existing::Keep \| Existing::Replace)` |

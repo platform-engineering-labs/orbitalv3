@@ -414,7 +414,7 @@ impl<S: Source> Repository<S> {
             && let Ok(entries) = metadata.all()
         {
             for entry in entries {
-                before.insert(entry.header.id()?.to_string(), entry);
+                before.insert(entry.id().to_string(), entry);
             }
         }
         let mut unverified = Vec::new();
@@ -428,7 +428,7 @@ impl<S: Source> Repository<S> {
             let mut to_verify = Vec::new();
             let mut signers = BTreeSet::new();
             for entry in metadata.all()? {
-                let id = entry.header.id()?;
+                let id = entry.id();
                 let verified = before.get(&id.to_string()).is_some_and(|held| {
                     held.header == entry.header && held.signatures == entry.signatures
                 });
@@ -500,7 +500,7 @@ impl<S: Source> Repository<S> {
     ///   archive.
     /// - [`Error::InvalidArchive`] if it is not the package that was listed.
     pub fn fetch(&self, entry: &Entry, dir: &Path) -> Result<PathBuf> {
-        let id = entry.header.id()?;
+        let id = entry.id();
         let listed = entry.header.to_json()?;
         let is_listed = |path: &Path| -> Result<bool> {
             let file = File::open(path).map_err(io_at(path))?;
@@ -946,7 +946,7 @@ impl<S: Store> Repository<S> {
             }
             let mut removed = Vec::new();
             for entry in metadata.all()? {
-                let id = entry.header.id()?;
+                let id = entry.id();
                 if sizes.get(&ObjectKey::archive(&id, platform)) != Some(&entry.size) {
                     metadata.forget(&id)?;
                     removed.push(id);
@@ -967,7 +967,7 @@ impl<S: Store> Repository<S> {
         let mut listed: BTreeMap<ObjectKey, (Id, u64)> = BTreeMap::new();
         if let Some(draft) = self.draft(platform, false)? {
             for entry in draft.metadata.all()? {
-                let id = entry.header.id()?;
+                let id = entry.id();
                 listed.insert(ObjectKey::archive(&id, platform), (id, entry.size));
             }
         }

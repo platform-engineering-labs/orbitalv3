@@ -201,9 +201,9 @@ impl World {
                 let held: Vec<&str> = entry.channels.iter().map(Channel::as_str).collect();
                 format!(
                     "{}@{} {}",
-                    entry.header.name,
+                    entry.header().name,
                     entry
-                        .header
+                        .header()
                         .version
                         .to_string()
                         .replace(&format!("_{BUILT}"), ""),
@@ -1098,7 +1098,7 @@ fn a_refresh_verifies_headers_and_leaves_out_what_does_not_verify() {
         let entries = metadata.entries(&stable).unwrap();
         entries
             .iter()
-            .map(|entry| entry.header.name.to_string())
+            .map(|entry| entry.header().name.to_string())
             .collect()
     };
     assert_eq!(listed(&kept), ["app"]);
@@ -1342,7 +1342,7 @@ mod interop {
             archive.manifest().verify(&trust, &policy()).unwrap();
             archive.check_contents().unwrap();
             let held: Vec<&str> = entry.channels.iter().map(Channel::as_str).collect();
-            listed.push(format!("{} {}", entry.header.id().unwrap(), held.join(",")));
+            listed.push(format!("{} {}", entry.id(), held.join(",")));
         }
         assert_eq!(metadata.yanked().unwrap(), [id("app@1.0.0")], "{side}");
         (listed, unverified)

@@ -368,7 +368,7 @@ fn afterwards<'a>(
     let leaving: BTreeSet<&Id> = solution.remove.iter().collect();
     let mut after = Vec::new();
     for package in installed {
-        if !leaving.contains(&package.header.id()?) {
+        if !leaving.contains(&package.id()) {
             after.push(&package.header);
         }
     }
@@ -450,7 +450,7 @@ pub fn propose_exactly(tree: &Tree, requirements: &[Requirement]) -> Result<Prop
                 .iter()
                 .any(|held| std::ptr::eq(*held, &package.header))
         {
-            return Err(Error::Frozen(package.header.id()?.to_string()));
+            return Err(Error::Frozen(package.id().to_string()));
         }
     }
     let coming: BTreeSet<&PackageName> = solution.install.iter().map(|id| &id.name).collect();
@@ -523,7 +523,7 @@ fn proposal(
     let leaving: BTreeSet<&Id> = solution.remove.iter().collect();
     let mut outgoing = Vec::new();
     for package in installed {
-        if leaving.contains(&package.header.id()?) {
+        if leaving.contains(&package.id()) {
             outgoing.push(&package.header);
         }
     }

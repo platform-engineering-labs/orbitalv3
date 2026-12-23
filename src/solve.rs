@@ -155,12 +155,43 @@ impl Pool {
 /// A package that is in the tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
-    pub header: Header,
+    /// Its header, which keeps every rule a header has to.
+    pub(crate) header: Header,
     /// A frozen package stays as it is.
     pub frozen: bool,
     /// Whether it was asked for, as opposed to brought in by something that
     /// needs it.
     pub requested: bool,
+}
+
+impl Installed {
+    /// A package that is installed, by its header.
+    ///
+    /// # Errors
+    ///
+    /// Whatever rule the header breaks: an installed package is a build,
+    /// and has an id.
+    pub fn new(header: Header, frozen: bool, requested: bool) -> Result<Installed> {
+        header.validate()?;
+        header.id()?;
+        Ok(Installed {
+            header,
+            frozen,
+            requested,
+        })
+    }
+
+    /// Its header.
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// Which build it is.
+    pub fn id(&self) -> Id {
+        self.header
+            .id()
+            .expect("an installed package is made of a header with a build time")
+    }
 }
 
 /// Whether removing a package takes what needs it too.

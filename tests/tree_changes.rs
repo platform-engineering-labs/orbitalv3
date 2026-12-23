@@ -256,10 +256,13 @@ impl Case {
             .unwrap()
             .iter()
             .map(|package| {
-                let record = state.get(&package.header.package_name()).unwrap().unwrap();
+                let record = state
+                    .get(&package.header().package_name())
+                    .unwrap()
+                    .unwrap();
                 format!(
                     "{}{} by {}",
-                    package.header.id().unwrap(),
+                    package.id(),
                     if package.requested { " asked" } else { "" },
                     record.installed_by
                 )

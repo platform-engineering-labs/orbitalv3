@@ -291,10 +291,10 @@ fn kept(tree: &Tree, publisher: &str, on: &str) -> Vec<String> {
     entries
         .iter()
         .map(|entry| {
-            let version = entry.header.version.to_string();
+            let version = entry.header().version.to_string();
             format!(
                 "{}@{}",
-                entry.header.name,
+                entry.header().name,
                 version.replace(&format!("_{BUILT}"), "")
             )
         })
@@ -744,10 +744,10 @@ mod obtaining {
         let all = tree.state().unwrap().installed().unwrap();
         all.iter()
             .map(|package| {
-                let version = package.header.version.to_string();
+                let version = package.header().version.to_string();
                 format!(
                     "{}@{}{}",
-                    package.header.name,
+                    package.header().name,
                     version.replace(&format!("_{BUILT}"), ""),
                     if package.requested { "!" } else { "" }
                 )
@@ -1006,7 +1006,7 @@ mod obtaining {
         // what is installed, the candidates from the newest, and the update
         let lib = status(&tree, &name("lib")).unwrap();
         let held = lib.installed.unwrap();
-        assert_eq!(held.header.id().unwrap(), id("lib@1.0.0"));
+        assert_eq!(held.id(), id("lib@1.0.0"));
         assert!(!held.requested && !held.frozen);
         assert_eq!(versions(&lib.candidates), ["2.0.0", "1.0.0"]);
         assert_eq!(lib.update, Some(id("lib@2.0.0")));
@@ -1743,12 +1743,12 @@ mod obtaining {
         listed
             .iter()
             .map(|one| {
-                let version = one.entry.header.version.to_string();
+                let version = one.entry.header().version.to_string();
                 let channels: Vec<String> =
                     one.entry.channels.iter().map(ToString::to_string).collect();
                 format!(
                     "{}@{} {} {}",
-                    one.entry.header.name,
+                    one.entry.header().name,
                     version.replace(&format!("_{BUILT}"), ""),
                     one.platform,
                     channels.join(",")
@@ -2650,7 +2650,7 @@ mod obtaining {
         assert!(!listed.is_empty());
         // every platform's metadata is left there, with no package in it
         for one in &listed {
-            repository.yank(&one.entry.header.id().unwrap()).unwrap();
+            repository.yank(&one.entry.id()).unwrap();
         }
         assert!(repository.contents(View::All).unwrap().is_empty());
     }

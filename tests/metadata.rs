@@ -157,7 +157,7 @@ impl Case {
                 .entries(&channels)?
                 .into_iter()
                 .map(|entry| Listed {
-                    id: entry.header.id().unwrap().to_string(),
+                    id: entry.id().to_string(),
                     channels: entry.channels.iter().map(ToString::to_string).collect(),
                     size: entry.size,
                     signatures: entry.signatures.len(),
@@ -895,7 +895,7 @@ mod files {
                     .map(|entry| {
                         let held: Vec<&str> = entry.channels.iter().map(Channel::as_str).collect();
                         assert_eq!((entry.size, entry.signatures.len()), (100, 1), "{file}");
-                        format!("{} {}", entry.header.id().unwrap(), held.join(","))
+                        format!("{} {}", entry.id(), held.join(","))
                     })
                     .collect()
             };

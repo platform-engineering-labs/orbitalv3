@@ -258,11 +258,8 @@ impl State {
             if header.publisher.as_str() != publisher || header.name.as_str() != name {
                 return Err(bad("the header is of another package".to_string()));
             }
-            installed.push(Installed {
-                header,
-                frozen,
-                requested,
-            });
+            installed
+                .push(Installed::new(header, frozen, requested).map_err(|e| bad(e.to_string()))?);
         }
         installed.sort_by_key(|package| package.header.package_name());
         Ok(installed)

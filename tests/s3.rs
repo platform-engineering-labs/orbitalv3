@@ -303,7 +303,7 @@ fn a_repository_in_a_bucket() {
         std::fs::read(&archive).unwrap()
     );
 
-    let id = entries[0].header.id().unwrap();
+    let id = entries[0].id();
     assert_eq!(repo.yank(&id, None).unwrap()[0].removed, [id]);
     assert_eq!(
         repo.refresh(linux, &kept, &trust, &policy).unwrap().state,

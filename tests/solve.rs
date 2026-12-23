@@ -157,11 +157,11 @@ impl Case {
             }
             let mut installed = Vec::new();
             for held in &self.installed {
-                installed.push(Installed {
-                    header: Header::from_json(held.header.as_bytes())?,
-                    frozen: held.frozen,
-                    requested: held.requested,
-                });
+                installed.push(Installed::new(
+                    Header::from_json(held.header.as_bytes())?,
+                    held.frozen,
+                    held.requested,
+                )?);
             }
             let mut jobs = Vec::new();
             for asked in &self.jobs {
@@ -1425,3 +1425,16 @@ fn cases() -> Vec<Case> {
 }
 
 vector_tests!("testdata/vectors/solve.json", Layout::Pretty);
+
+#[test]
+fn what_is_installed_is_a_build_and_has_an_id() {
+    let whole = Header::from_json(package("app@1.0.0", &[]).as_bytes()).unwrap();
+    let installed = Installed::new(whole.clone(), false, true).unwrap();
+    assert_eq!(installed.id(), whole.id().unwrap());
+    assert_eq!(installed.header(), &whole);
+
+    // a release, which no build time says which build of, is not installed
+    let mut release = whole;
+    release.version = release.version.release();
+    assert!(Installed::new(release, false, true).is_err());
+}

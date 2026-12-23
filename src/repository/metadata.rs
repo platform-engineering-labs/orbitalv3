@@ -57,7 +57,8 @@ impl fmt::Display for Channel {
 /// A package as a repository's metadata has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    pub header: Header,
+    /// Its header, which keeps every rule a header has to.
+    pub(crate) header: Header,
     /// The package's `Signature` actions, in the order of its manifest. There
     /// is at least one.
     pub signatures: Vec<Signature>,
@@ -78,6 +79,50 @@ impl std::borrow::Borrow<str> for Channel {
         &self.0
     }
 }
+impl Entry {
+    /// A package a repository lists.
+    ///
+    /// # Errors
+    ///
+    /// Whatever rule the header breaks, [`Error::NoSignature`] without a
+    /// signature, and [`Error::InvalidChannel`] without a channel.
+    pub fn new(
+        header: Header,
+        signatures: Vec<Signature>,
+        size: u64,
+        channels: Vec<Channel>,
+    ) -> Result<Entry> {
+        header.validate()?;
+        header.id()?;
+        if signatures.is_empty() {
+            return Err(Error::NoSignature);
+        }
+        if channels.is_empty() {
+            return Err(Error::InvalidChannel(
+                "a package is published to at least one channel".to_string(),
+            ));
+        }
+        Ok(Entry {
+            header,
+            signatures,
+            size,
+            channels,
+        })
+    }
+
+    /// Its header.
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// Which build it is.
+    pub fn id(&self) -> Id {
+        self.header
+            .id()
+            .expect("a package a repository lists has a build time")
+    }
+}
+
 /// What pruning did to a platform's metadata.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pruned {
