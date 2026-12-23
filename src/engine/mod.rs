@@ -1,8 +1,22 @@
 //! The engine: what makes the layers beneath it one thing.
 //!
-//! This is getting the packages a change installs, proposing a change and
-//! applying it, reading how a tree stands, finding whose a name is that was
-//! given without its publisher, Orbital on a tree, and Treefiles. The rules are in
+//! What a program uses is here, at the top:
+//!
+//! - **[`Orbital`]**, which is Orbital on one tree, and [`Open`], which is how
+//!   one is opened: begun with [`Orbital::at`], [`Orbital::current`] or
+//!   [`Orbital::of_program`].
+//! - **What is asked of it:** [`InstallTarget`], [`Dependents`], [`Treefile`],
+//!   and for a repository of the trust list, [`View`].
+//! - **What it gives:** [`Proposal`], [`Applied`], [`Marked`], [`Fetch`],
+//!   [`PackageStatus`], [`TrustedRepository`], [`Listed`], and from a
+//!   refresh, [`RefreshReport`].
+//! - **What a program gives it:** [`Remote`], which reaches outside a tree,
+//!   of which [`Online`] is the standard one; [`Chooser`], which chooses
+//!   when a name is more than one package; and [`Progress`], which hears
+//!   each [`Event`] as it happens.
+//!
+//! What those are made of is in [`foundation`]: the steps themselves, for a
+//! program that puts them together another way. The rules are in
 //! `Design.md`, under The engine.
 
 #[cfg(unix)]
@@ -23,24 +37,52 @@ mod repos;
 pub mod treefile;
 
 #[cfg(unix)]
-pub use change::{
-    Applied, Fetch, Marked, Proposal, apply, pool, propose, propose_exactly, propose_reversal,
-    propose_with, retry,
-};
-pub use fetch::{fetch, validate};
-pub use files::{Brought, InstallTarget, bring, is_file};
+pub use change::{Applied, Fetch, Marked, Proposal};
+pub use files::InstallTarget;
 #[cfg(unix)]
-pub use names::{
-    Chooser, Dependents, install_jobs, remove_jobs, resolve, resolve_installed, update_jobs,
-};
-#[cfg(unix)]
-pub use obtain::Archives;
-pub use obtain::{Obtained, obtain, obtain_with};
+pub use names::{Chooser, Dependents};
 #[cfg(feature = "dns")]
 pub use online::Online;
 #[cfg(unix)]
-pub use orbital::{NO_BANNER, Open, Orbital, SUDO_PLACES, find_sudo, sudo_command};
+pub use orbital::{Open, Orbital};
 #[cfg(unix)]
-pub use read::{PackageStatus, available, contents, info, status};
+pub use read::PackageStatus;
 pub use repos::{Listed, TrustedRepository, View};
 pub use treefile::Treefile;
+
+// what a program gives the engine, and what it hears, which are a tree's
+pub use crate::tree::{Event, Progress, RefreshReport, Remote, RepositoryRefresh};
+
+/// What [`Orbital`] is made of: each step on its own, on a tree that is
+/// open, for a program that puts them together another way. Nothing here is
+/// needed to use [`Orbital`], and what is here is held to the same rules.
+///
+/// - **Changing packages:** [`pool`](foundation::pool),
+///   [`propose`](foundation::propose) and its kin, [`apply`](foundation::apply)
+///   and [`retry`](foundation::retry); and beneath them
+///   [`obtain`](foundation::obtain), which gets the packages a change
+///   installs.
+/// - **Names:** [`resolve`](foundation::resolve) and the jobs a request
+///   becomes.
+/// - **Reading:** [`status`](foundation::status) and its kin.
+/// - **Without installing:** [`fetch`](foundation::fetch) and
+///   [`validate`](foundation::validate), and [`bring`](foundation::bring)
+///   for a package that is given as a file.
+/// - **The process:** how the program is run again under `sudo`.
+pub mod foundation {
+    #[cfg(unix)]
+    pub use super::change::{
+        apply, pool, propose, propose_exactly, propose_reversal, propose_with, retry,
+    };
+    pub use super::fetch::{fetch, validate};
+    pub use super::files::{Brought, bring, is_file};
+    #[cfg(unix)]
+    pub use super::names::{install_jobs, remove_jobs, resolve, resolve_installed, update_jobs};
+    #[cfg(unix)]
+    pub use super::obtain::Archives;
+    pub use super::obtain::{Obtained, obtain, obtain_with};
+    #[cfg(unix)]
+    pub use super::orbital::{NO_BANNER, SUDO_PLACES, find_sudo, sudo_command};
+    #[cfg(unix)]
+    pub use super::read::{available, contents, info, status};
+}

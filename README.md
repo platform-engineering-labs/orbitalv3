@@ -17,7 +17,7 @@ of the library side.
 ## Status
 
 Orbital is being built a layer at a time, each in Rust and then in Go. The model is done in both.
-The first five layers are done, here and in Go. There is no command line yet.
+The first seven layers are done, here and in Go. There is no command line yet.
 
 | Layer | What it is | |
 |---|---|---|
@@ -26,10 +26,11 @@ The first five layers are done, here and in Go. There is no command line yet.
 | 3 | Archive: the `.opkg` format, building from an Opkgfile, signing | done |
 | 4 | Solve: dependency resolution on osat | done |
 | 5 | Repository: metadata, channels, fetch and publish, in a directory, over HTTPS and in S3 | done |
-| 6 | Tree: state, trust, transactions | |
-| 7 | Engine: the embedding API | |
-| 8 | Credentials: where a repository's secrets are kept | |
-| 9 | Command line, bootstrap, migration | |
+| 6 | Tree: state, trust, transactions | done |
+| 7 | Engine: the embedding API | done |
+| 8 | Credentials: where a repository's secrets are kept | put off |
+| 9 | Command line and bootstrap | |
+| 10 | Cleanup: retiring pel-manager, and migration | |
 
 ## The model
 
@@ -63,6 +64,73 @@ let verified = manifest.verify(&trust, &VerifyPolicy::at(OffsetDateTime::now_utc
 
 The model does no I/O: signing takes a key and a time, and verifying takes the publisher's trust
 snapshot from opki and a clock.
+
+## The engine
+
+What a program embeds is Orbital on one tree. It is begun with which tree, and nothing is on
+unless it is asked for: a tree is opened to read.
+
+```rust
+use orbital::engine::{Dependents, InstallTarget, Orbital, View};
+
+// read a tree: nothing reaches outside it, and no resolver is made
+let mut orbital = Orbital::current().open()?;
+for package in orbital.installed()? {
+    println!("{}", package.header.id()?);
+}
+
+// change one: proposed, shown, and then applied
+let mut orbital = Orbital::at("/opt/pel").writable().switch_user().open()?;
+let report = orbital.refresh()?;
+for (repository, why) in report.failures() {
+    eprintln!("{repository} was not refreshed: {why}");
+}
+// a package by name, an archive in a file, and one at a URL, together
+let targets: Vec<InstallTarget> = ["platform.engineering/formae", "./extra.opkg"]
+    .iter()
+    .map(|text| text.parse())
+    .collect::<Result<_, _>>()?;
+let proposal = orbital.propose_install(&targets)?;
+for operation in proposal.operations() {
+    println!("{} {}", operation.change.as_str(), operation.package);
+}
+let applied = orbital.apply(&proposal)?;
+
+orbital.remove(&["formae".parse()?], Dependents::Keep)?;
+
+// a repository of the trust list, by its one name
+let repository = orbital.repository(&"platform.engineering/pel".parse()?)?;
+for listed in repository.contents(View::All)? {
+    println!("{} {}", listed.platform, listed.entry.header.id()?);
+}
+repository.publish(&["./formae.opkg".into()], &["stable".parse()?])?;
+```
+
+What `Orbital` is made of, each step on its own, is in `orbital::engine::foundation`.
+
+### Moving from the names before the review of December 2026
+
+Nothing was released under the old names, so they are gone and not deprecated.
+
+| Before | Now |
+|---|---|
+| `Open::new(Which::At(path), remote)` | `Orbital::at(path).remote(remote)` |
+| `Open::new(Which::Current, remote)`, `Which::OfProgram` | `Orbital::current()`, `Orbital::of_program()` |
+| a remote was required | `.remote(..)` is optional: without one, what reaches outside is made when first needed |
+| `.repositories(list)` when opening | `.managed_repositories(list)` |
+| `install(&[Request])`, `install_with(&[Request], &[Brought])`, `bring(text)` | `install(&[InstallTarget])` |
+| `remove(&[Request], true)` / `false` | `remove(&[Reference], Dependents::Remove)` / `Dependents::Keep` |
+| `update`, `status`, `info`, `contents` with a `Request` | the same with a `Reference` |
+| `set_frozen(&[Request], true)` / `false` | `freeze(&[Reference])` / `thaw(&[Reference])` |
+| `install`, `remove`, `update`, `apply` gave `Option<TransactionId>` | they give `Applied`: `.transaction`, `.marked` |
+| `proposal.operations`, `.fetch`, `.jobs` | `proposal.operations()`, `.fetch()`, `.jobs()`, and `.marks()`, `.is_noop()` |
+| `refresh()` gave `Vec<Refreshed>` | it gives `RefreshReport`: `.repositories()`, `.failures()`, `.is_complete()` |
+| `tree::Refreshed`, `repository::Refreshed` | `tree::RepositoryRefresh`, `repository::PlatformRefresh` |
+| `repository_contents(name, all)`, `publish(name, ..)`, `yank(name, ..)`, `init_repository(name)`, `reset_repository(name)` | `repository(&name)?` and then `.contents(View::Subscribed \| View::All)`, `.publish(..)`, `.yank(..)`, `.init()`, `.reset()` |
+| `set_channel(name, id, channel, true)` / `false` | `.add_to_channel(id, channel)` / `.remove_from_channel(id, channel)` |
+| a repository named by text, or by a publisher and a name apart | `RepositoryName`, parsed from `publisher/reponame` |
+| `engine::{obtain, propose, apply, retry, resolve, fetch, validate, bring, find_sudo, ..}` | `engine::foundation::{..}` |
+| `Repository::init()` emptied a store | `init()` deletes nothing; `reset()` empties a repository |
 
 ## Archives
 

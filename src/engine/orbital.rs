@@ -442,7 +442,7 @@ impl Orbital {
 
     /// Propose installing `targets`: packages that are asked for by name,
     /// and packages that are given as a file or by a URL, together. See
-    /// [`propose_with`](super::propose_with) for how one that
+    /// [`propose_with`](super::foundation::propose_with) for how one that
     /// is given takes part.
     ///
     /// One at a URL is fetched now, to a place that is kept for as long as
@@ -700,7 +700,7 @@ impl Orbital {
 
     /// Fetch the package each of `requests` asks for into `dir`, for
     /// `platform`, or for what the tree is for: see
-    /// [`fetch`](super::fetch()). A name without a publisher is resolved
+    /// [`fetch`](super::foundation::fetch()). A name without a publisher is resolved
     /// among what the tree has to install.
     pub fn fetch(
         &mut self,

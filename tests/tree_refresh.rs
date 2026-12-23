@@ -490,10 +490,12 @@ mod obtaining {
     use super::*;
     use orbital::{
         engine::{
-            Archives, Chooser, Dependents, Fetch, InstallTarget, NO_BANNER, Orbital, Treefile,
-            View, apply, available, contents, find_sudo, info, install_jobs, is_file, obtain,
-            propose, propose_reversal, remove_jobs, resolve, resolve_installed, retry, status,
-            sudo_command, update_jobs,
+            Chooser, Dependents, Fetch, InstallTarget, Orbital, Treefile, View,
+            foundation::{
+                Archives, NO_BANNER, apply, available, contents, find_sudo, info, install_jobs,
+                is_file, obtain, propose, propose_reversal, remove_jobs, resolve,
+                resolve_installed, retry, status, sudo_command, update_jobs,
+            },
         },
         solve::{Job, Policy},
         tree::{Event, Operation, Progress, Status},
@@ -2466,7 +2468,10 @@ mod obtaining {
 mod online {
     use super::*;
     use orbital::{
-        engine::{Online, apply, propose},
+        engine::{
+            Online,
+            foundation::{apply, propose},
+        },
         opki::dns::{Lookup, TxtAnswer, TxtRrset, desired_records},
         repository::FsStore,
         solve::Job,
