@@ -1506,3 +1506,25 @@ there is one way to work out a change, and installing, removing and updating all
 - **Taking a transaction up again** gets the packages that its operations which are not done
   install, as when it was applied, and does those operations. One that is not open is
   `invalid-transaction`.
+
+### Reading how a tree stands
+
+What is installed and what there is to install are read together, from a tree that was opened to
+read or to change. Nothing is refreshed: what there is to install is what the last refresh
+brought.
+
+- **How a name stands** is the package of the name that is installed, if one is, with whether it
+  was asked for and whether it is frozen; the packages of the name that there are to install,
+  the best first; and the update, if there is one.
+  - **The best** is as the policy `updated` has it: one of a repository that comes first in the
+    trust list, and of those of one repository a newer version.
+  - **The update** is the best candidate, where it is another version than the one installed and
+    the installed one is not frozen. It is what an update would try: whether what it needs can
+    be had is what proposing the update says.
+  - A name that nothing is installed of and no repository has a package of is `no-such-package`.
+- **Every name** that is installed, or that there is a package to install of, is listed in the
+  order of the names.
+- **The header of a name** is that of the package that is installed, or where none is, of the
+  best there is to install.
+- **What a package has in the tree** is the manifest of the one that is installed. A name that
+  nothing is installed of is `not-installed`.

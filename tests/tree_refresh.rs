@@ -396,7 +396,10 @@ fn a_tree_that_was_opened_to_read_is_not_refreshed() {
 mod obtaining {
     use super::*;
     use orbital::{
-        engine::{Archives, Fetch, apply, obtain, propose, propose_reversal, retry},
+        engine::{
+            Archives, Fetch, apply, available, contents, info, obtain, propose, propose_reversal,
+            retry, status,
+        },
         solve::{Job, Policy},
         tree::{Operation, Status},
     };
@@ -824,5 +827,90 @@ mod obtaining {
         let unknown = "3NnzQ7hukquUC5KuGBoKjcxB2D9".parse().unwrap();
         let error = retry(&mut tree, &mut outside, &unknown, NOW).unwrap_err();
         assert_eq!(error.code(), "no-such-transaction");
+    }
+
+    fn versions(headers: &[Header]) -> Vec<String> {
+        headers
+            .iter()
+            .map(|header| header.version.to_string().replace(&format!("_{BUILT}"), ""))
+            .collect()
+    }
+
+    #[test]
+    fn how_a_name_stands_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut outside, mut tree) = world(dir.path(), Security::Default);
+
+        // nothing is installed: there is what there is to install
+        let lib = status(&tree, &name("lib")).unwrap();
+        assert_eq!(lib.installed, None);
+        assert_eq!(versions(&lib.candidates), ["1.0.0"]);
+        assert_eq!(lib.update, None);
+        let names: Vec<String> = available(&tree)
+            .unwrap()
+            .iter()
+            .map(|one| one.name.to_string())
+            .collect();
+        assert_eq!(names, ["a.example/app", "a.example/lib", "a.example/tool"]);
+        assert_eq!(
+            info(&tree, &name("tool")).unwrap().id().unwrap(),
+            id("tool@1.0.0")
+        );
+        assert_eq!(
+            status(&tree, &name("nothing")).unwrap_err().code(),
+            "no-such-package"
+        );
+        assert_eq!(
+            info(&tree, &name("nothing")).unwrap_err().code(),
+            "no-such-package"
+        );
+        assert_eq!(
+            contents(&tree, &name("lib")).unwrap_err().code(),
+            "not-installed"
+        );
+
+        let proposal = propose(&tree, &[install("app")]).unwrap();
+        apply(&mut tree, &mut outside, &proposal, NOW)
+            .unwrap()
+            .unwrap();
+        outside.publish("a.example", "lib@2.0.0", "linux-arm64");
+        tree.refresh(&mut outside, NOW).unwrap();
+
+        // what is installed, the candidates from the newest, and the update
+        let lib = status(&tree, &name("lib")).unwrap();
+        let held = lib.installed.unwrap();
+        assert_eq!(held.header.id().unwrap(), id("lib@1.0.0"));
+        assert!(!held.requested && !held.frozen);
+        assert_eq!(versions(&lib.candidates), ["2.0.0", "1.0.0"]);
+        assert_eq!(lib.update, Some(id("lib@2.0.0")));
+        let app = status(&tree, &name("app")).unwrap();
+        assert!(app.installed.unwrap().requested);
+        assert_eq!(app.update, None);
+        assert_eq!(
+            info(&tree, &name("lib")).unwrap().id().unwrap(),
+            id("lib@1.0.0")
+        );
+        let paths: Vec<String> = contents(&tree, &name("app"))
+            .unwrap()
+            .contents()
+            .filter_map(|action| action.path().map(ToString::to_string))
+            .collect();
+        assert_eq!(paths, ["bin/app"]);
+
+        // a frozen package stays as it is, and has no update
+        tree.state()
+            .unwrap()
+            .set_frozen(&name("lib"), true)
+            .unwrap();
+        let lib = status(&tree, &name("lib")).unwrap();
+        assert!(lib.installed.unwrap().frozen);
+        assert_eq!(lib.update, None);
+
+        // and all of it is read from a tree that was opened to read
+        let root = tree.root().to_path_buf();
+        drop(tree);
+        let tree = Tree::open(&root, Access::ReadOnly).unwrap();
+        assert_eq!(available(&tree).unwrap().len(), 3);
+        assert!(propose(&tree, &[install("tool")]).is_ok());
     }
 }

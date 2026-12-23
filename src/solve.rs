@@ -101,6 +101,23 @@ impl Pool {
         Some(header)
     }
 
+    /// The names the pool has packages of, in order.
+    pub fn names(&self) -> impl Iterator<Item = &PackageName> {
+        self.packages.keys()
+    }
+
+    /// The packages the pool has of a name, the best first as the policy
+    /// [`Policy::Updated`] has it: one of a repository that comes first, and
+    /// of those of one repository a newer version.
+    pub fn candidates(&self, name: &PackageName) -> Vec<&Header> {
+        let mut found: Vec<_> = match self.packages.get(name) {
+            Some(versions) => versions.values().collect(),
+            None => Vec::new(),
+        };
+        found.sort_by(|one, other| (one.0, &other.2.version).cmp(&(other.0, &one.2.version)));
+        found.into_iter().map(|(_, _, header)| header).collect()
+    }
+
     /// How many packages the pool has.
     pub fn len(&self) -> usize {
         self.packages.values().map(BTreeMap::len).sum()

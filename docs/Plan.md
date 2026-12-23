@@ -1113,8 +1113,8 @@ Work in opki and opki-go, not in orbital (change 4).
   7. Treefile.
 
   **Built so far, in Rust and in Go** (2026-12-22): the first, getting the packages a change
-  installs; and of the second, proposing a change, applying it, and taking a transaction up
-  again. `install`, `remove` and `update` by name wait for the object they are calls of.
+  installs; of the second, proposing a change, applying it, and taking a transaction up
+  again; and the third, what reads. `install`, `remove` and `update` by name wait for the object they are calls of.
 
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.
