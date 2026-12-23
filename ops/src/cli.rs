@@ -331,11 +331,15 @@ pub enum Channel {
 #[derive(Debug, Subcommand)]
 pub enum Opkg {
     /// Build an archive from an Opkgfile.
+    ///
+    /// What goes into the package is what is in `dist/` beside the Opkgfile,
+    /// laid out as it is to be in a tree: `dist/bin/tool` is the package's
+    /// `bin/tool`. --target-path says another directory.
     Build {
         /// The Opkgfile.
         #[arg(default_value = "Opkgfile")]
         file: PathBuf,
-        /// Where what goes into the package is.
+        /// Where what goes into the package is [default: dist/ beside the Opkgfile].
         #[arg(long, value_name = "DIR")]
         target_path: Option<PathBuf>,
         /// Where the archive is put.

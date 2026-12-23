@@ -21,6 +21,7 @@ orbital = { path = "..", features = ["dns", "s3"] }
 pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.0" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+tempfile = "3.27.0"
 time = { version = "0.3.55", features = ["formatting"] }
 
 [dev-dependencies]

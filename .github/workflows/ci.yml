@@ -40,6 +40,8 @@ jobs:
       - run: cargo clippy --all-targets --features s3 -- -D warnings
       # nor is looking a publisher up in DNS, which brings a resolver
       - run: cargo clippy --all-targets --features dns -- -D warnings
+      # the command line, which is a crate of its own
+      - run: cargo clippy -p ops --all-targets -- -D warnings
 
   test:
     strategy:
@@ -63,6 +65,8 @@ jobs:
       - run: cargo test --no-default-features --features engine
       # what is outside a tree, with DNS answered from memory: nothing is reached
       - run: cargo test --features dns --test tree_refresh
+      # the command line, run as a program
+      - run: cargo test -p ops
       # What root does on a user's tree can only be tried as root. The test
       # program is built as the runner's user, and that one program is run.
       - name: As root, on a user's tree

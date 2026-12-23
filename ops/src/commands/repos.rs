@@ -1,0 +1,377 @@
+//! The commands that are about repositories: a tree's trust list, what a
+//! repository has, and changing one.
+
+use super::{changing, parse, reading};
+use crate::{
+    Failure, Result,
+    cli::{self, Cli, Command, OfRepository},
+    out::Out,
+    prompt::confirm,
+};
+use orbital::{
+    Id, Platform,
+    engine::{Orbital, TrustedRepository, View},
+    repository::{Changed, Channel, GRACE, RepositoryName, platforms},
+    tree::TrustEntry,
+};
+use serde_json::{Value, json};
+use std::time::SystemTime;
+
+/// The repository that was named, or the tree's only one.
+fn named(orbital: &Orbital, name: Option<&str>) -> Result<RepositoryName> {
+    if let Some(name) = name {
+        return parse(name);
+    }
+    let all = orbital.repositories()?;
+    match all.as_slice() {
+        [only] => Ok(only.repository()),
+        [] => Err(Failure::Usage(
+            "the tree has no repository: add one with repo add".to_string(),
+        )),
+        _ => Err(Failure::Usage(
+            "the tree has more than one repository: say which".to_string(),
+        )),
+    }
+}
+
+/// A repository of the tree's, with what changes it done to the platforms
+/// that were said.
+fn handle<'a>(orbital: &'a Orbital, of: &OfRepository) -> Result<TrustedRepository<'a>> {
+    let repository = orbital.repository(&named(orbital, of.repo.as_deref())?)?;
+    match of.platform.is_empty() {
+        true => Ok(repository),
+        false => Ok(repository.on(&said(of)?)),
+    }
+}
+
+fn said(of: &OfRepository) -> Result<Vec<Platform>> {
+    of.platform.iter().map(|text| parse(text)).collect()
+}
+
+/// The platforms a command goes over: the ones that were said, or all.
+fn each(of: &OfRepository) -> Result<Vec<Platform>> {
+    match of.platform.is_empty() {
+        true => Ok(platforms()),
+        false => said(of),
+    }
+}
+
+fn ids(ids: &[Id]) -> Vec<String> {
+    ids.iter().map(ToString::to_string).collect()
+}
+
+/// Say what a change did, platform by platform.
+fn changed(out: &Out, what: &str, changed: &[Changed]) {
+    out.say(
+        json!({ what: changed.iter().map(|one| json!({
+            "platform": one.platform.to_string(),
+            "changed": one.changed,
+            "removed": ids(&one.removed),
+        })).collect::<Vec<_>>() }),
+        |_| {
+            changed
+                .iter()
+                .map(|one| {
+                    let mut line = match one.changed {
+                        true => format!("{}: {what}", one.platform),
+                        false => format!("{}: nothing to do", one.platform),
+                    };
+                    for id in &one.removed {
+                        line.push_str(&format!("\n  removed {id}"));
+                    }
+                    line
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        },
+    );
+}
+
+pub fn run(cli: &Cli, out: &Out) -> Result<()> {
+    match &cli.command {
+        Command::Repo { command } => repo(cli, out, command),
+        Command::Publish(publish) => {
+            let orbital = reading(cli, out)?;
+            let repository = orbital.repository(&named(&orbital, publish.repo.as_deref())?)?;
+            let channels: Vec<Channel> = publish
+                .channel
+                .iter()
+                .map(|text| parse(text))
+                .collect::<Result<_>>()?;
+            let published = repository.publish(&publish.archives, &channels)?;
+            out.say(
+                json!({"published": published.iter().map(|one| json!({
+                    "platform": one.platform.to_string(),
+                    "added": ids(&one.added),
+                    "had": ids(&one.had),
+                    "removed": ids(&one.removed),
+                })).collect::<Vec<_>>()}),
+                |out| {
+                    let mut lines = Vec::new();
+                    for one in &published {
+                        for id in &one.added {
+                            lines.push(format!(
+                                "{} {id} for {}",
+                                out.good("published"),
+                                one.platform
+                            ));
+                        }
+                        for id in &one.had {
+                            lines.push(format!("{id} was there already, for {}", one.platform));
+                        }
+                        for id in &one.removed {
+                            lines.push(format!(
+                                "{} {id} from {}",
+                                out.note("pruned"),
+                                one.platform
+                            ));
+                        }
+                    }
+                    lines.join("\n")
+                },
+            );
+            Ok(())
+        }
+        Command::Yank { id, of } => {
+            let id: Id = parse(id)?;
+            let orbital = reading(cli, out)?;
+            let repository = handle(&orbital, of)?;
+            confirm(
+                out,
+                cli.yes,
+                &format!(
+                    "{id} is yanked from {}: it is not published again.",
+                    repository.name()
+                ),
+            )?;
+            changed(out, "yanked", &repository.yank(&id)?);
+            Ok(())
+        }
+        Command::Channel { command } => {
+            let orbital = reading(cli, out)?;
+            match command {
+                cli::Channel::Add { id, channel, of } => {
+                    let done =
+                        handle(&orbital, of)?.add_to_channel(&parse(id)?, &parse(channel)?)?;
+                    changed(out, "added", &done);
+                }
+                cli::Channel::Remove { id, channel, of } => {
+                    let done =
+                        handle(&orbital, of)?.remove_from_channel(&parse(id)?, &parse(channel)?)?;
+                    changed(out, "removed", &done);
+                }
+            }
+            Ok(())
+        }
+        _ => unreachable!("only the commands that are about repositories come here"),
+    }
+}
+
+fn entry_json(entry: &TrustEntry) -> Value {
+    json!({
+        "repository": entry.repository().to_string(),
+        "address": entry.address.to_string(),
+        "publish": entry.publish.as_ref().map(ToString::to_string),
+        "channels": entry.channels.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "priority": entry.priority,
+        "prune": entry.prune,
+        "enabled": entry.enabled,
+    })
+}
+
+fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
+    match command {
+        cli::Repo::Add {
+            address,
+            channel,
+            publish,
+            priority,
+            prune,
+        } => {
+            let channels = channel
+                .iter()
+                .map(|text| parse(text))
+                .collect::<Result<_>>()?;
+            let mut entry = TrustEntry::new(parse(address)?, channels);
+            entry.publish = publish.as_deref().map(parse).transpose()?;
+            entry.priority = *priority;
+            entry.prune = *prune;
+            changing(cli, out)?.add_repository(&entry)?;
+            out.say(entry_json(&entry), |out| {
+                format!(
+                    "added {}: refresh to take from it",
+                    out.name(&entry.repository().to_string())
+                )
+            });
+            Ok(())
+        }
+        cli::Repo::Remove { name } => {
+            let name: RepositoryName = parse(name)?;
+            let removed = changing(cli, out)?.remove_repository(&name)?;
+            out.say(entry_json(&removed), |out| {
+                format!("removed {}", out.name(&name.to_string()))
+            });
+            Ok(())
+        }
+        cli::Repo::List => {
+            let all = reading(cli, out)?.repositories()?;
+            out.say(
+                json!({"repositories": all.iter().map(entry_json).collect::<Vec<_>>()}),
+                |out| {
+                    let rows = all
+                        .iter()
+                        .map(|entry| {
+                            vec![
+                                out.name(&entry.repository().to_string()),
+                                entry
+                                    .channels
+                                    .iter()
+                                    .map(ToString::to_string)
+                                    .collect::<Vec<_>>()
+                                    .join(","),
+                                entry.address.to_string(),
+                                match entry.enabled {
+                                    true => String::new(),
+                                    false => out.note("disabled"),
+                                },
+                            ]
+                        })
+                        .collect();
+                    match all.is_empty() {
+                        true => "the tree has no repository: add one with repo add".to_string(),
+                        false => out.table(&["repository", "channels", "address", ""], rows),
+                    }
+                },
+            );
+            Ok(())
+        }
+        cli::Repo::Contents { name, all } => {
+            let orbital = reading(cli, out)?;
+            let repository = orbital.repository(&named(&orbital, name.as_deref())?)?;
+            let listed = repository.contents(match all {
+                true => View::All,
+                false => View::Subscribed,
+            })?;
+            out.say(
+                json!({"packages": listed.iter().map(|one| json!({
+                    "package": one.entry.id().to_string(),
+                    "platform": one.platform.to_string(),
+                    "channels": one.entry.channels.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                    "size": one.entry.size,
+                })).collect::<Vec<_>>()}),
+                |out| {
+                    let rows = listed
+                        .iter()
+                        .map(|one| {
+                            vec![
+                                out.name(one.entry.header().name.as_str()),
+                                one.entry.header().version.to_string(),
+                                one.platform.to_string(),
+                                one.entry
+                                    .channels
+                                    .iter()
+                                    .map(ToString::to_string)
+                                    .collect::<Vec<_>>()
+                                    .join(","),
+                            ]
+                        })
+                        .collect();
+                    match listed.is_empty() {
+                        true => "it has no packages".to_string(),
+                        false => out.table(&["package", "version", "platform", "channels"], rows),
+                    }
+                },
+            );
+            Ok(())
+        }
+        cli::Repo::Init { name } => {
+            let orbital = reading(cli, out)?;
+            let name = named(&orbital, name.as_deref())?;
+            orbital.repository(&name)?.init()?;
+            out.say(json!({"made": name.to_string()}), |out| {
+                format!("made the repository {}", out.name(&name.to_string()))
+            });
+            Ok(())
+        }
+        cli::Repo::Reset { name } => {
+            let orbital = reading(cli, out)?;
+            let name = named(&orbital, name.as_deref())?;
+            confirm(
+                out,
+                cli.yes,
+                &format!("Everything in the repository {name} is deleted."),
+            )?;
+            orbital.repository(&name)?.reset()?;
+            out.say(json!({"emptied": name.to_string()}), |out| {
+                format!("emptied the repository {}", out.name(&name.to_string()))
+            });
+            Ok(())
+        }
+        cli::Repo::Prune(of) => {
+            let orbital = reading(cli, out)?;
+            changed(out, "pruned", &handle(&orbital, of)?.prune()?);
+            Ok(())
+        }
+        cli::Repo::Repair(of) => {
+            let orbital = reading(cli, out)?;
+            changed(out, "repaired", &handle(&orbital, of)?.repair()?);
+            Ok(())
+        }
+        cli::Repo::Check(of) => {
+            let orbital = reading(cli, out)?;
+            let repository = handle(&orbital, of)?;
+            let mut found = Vec::new();
+            for platform in each(of)? {
+                let check = repository.check(platform)?;
+                if !check.unlisted.is_empty() || !check.missing.is_empty() {
+                    found.push((platform, check));
+                }
+            }
+            out.say(
+                json!({"sound": found.is_empty(), "platforms": found.iter().map(|(platform, check)| json!({
+                    "platform": platform.to_string(),
+                    "unlisted": check.unlisted.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                    "missing": ids(&check.missing),
+                })).collect::<Vec<_>>()}),
+                |out| {
+                    let mut lines = Vec::new();
+                    for (platform, check) in &found {
+                        for key in &check.unlisted {
+                            lines.push(format!("{platform}: {} {key}", out.note("not listed:")));
+                        }
+                        for id in &check.missing {
+                            lines.push(format!("{platform}: {} {id}", out.bad("no archive:")));
+                        }
+                    }
+                    match found.is_empty() {
+                        true => out.good("what it lists is what it has"),
+                        false => lines.join("\n"),
+                    }
+                },
+            );
+            match found.is_empty() {
+                true => Ok(()),
+                false => Err(Failure::Usage(
+                    "the repository is not what it lists: repo repair, and repo gc".to_string(),
+                )),
+            }
+        }
+        cli::Repo::Gc(of) => {
+            let orbital = reading(cli, out)?;
+            let repository = handle(&orbital, of)?;
+            let before = SystemTime::now()
+                .checked_sub(GRACE)
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            let mut deleted = Vec::new();
+            for platform in each(of)? {
+                deleted.extend(repository.gc(platform, before)?);
+            }
+            let keys: Vec<String> = deleted.iter().map(ToString::to_string).collect();
+            out.say(json!({"deleted": keys}), |_| match keys.is_empty() {
+                true => "there was nothing to delete".to_string(),
+                false => format!("deleted:\n  {}", keys.join("\n  ")),
+            });
+            Ok(())
+        }
+    }
+}

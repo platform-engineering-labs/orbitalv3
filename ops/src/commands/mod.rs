@@ -1,11 +1,13 @@
 //! What each command does.
 
+mod archives;
 mod packages;
+mod repos;
 mod transactions;
 mod trees;
 
 use crate::{
-    Failure, Result,
+    Result,
     cli::{Cli, Command},
     out::{Out, bytes},
     progress::Shown,
@@ -39,11 +41,9 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         Command::Repo { .. }
         | Command::Publish(_)
         | Command::Yank { .. }
-        | Command::Channel { .. }
-        | Command::Opkg { .. }
-        | Command::Keypair { .. } => {
-            Err(Failure::Usage("this command is not built yet".to_string()))
-        }
+        | Command::Channel { .. } => repos::run(cli, out),
+        Command::Opkg { command } => archives::opkg(cli, out, command),
+        Command::Keypair { command } => archives::keypair(cli, out, command),
     }
 }
 

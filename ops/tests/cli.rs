@@ -177,3 +177,136 @@ fn what_goes_wrong_is_said_with_its_code() {
     // what clap refuses ends as clap ends it
     assert_eq!(ops(home.path(), &["install"]).code, 2);
 }
+
+#[test]
+fn a_package_is_built_signed_and_published() {
+    let home = tempfile::tempdir().unwrap();
+    let at = |name: &str| home.path().join(name).to_str().unwrap().to_string();
+    let keys = concat!(env!("CARGO_MANIFEST_DIR"), "/../testdata/vectors/keys");
+
+    // the key a publisher signs with is kept, and listed without the key
+    let kept = ops(
+        home.path(),
+        &[
+            "--json",
+            "keypair",
+            "import",
+            &format!("{keys}/a-signer.cert.pem"),
+            &format!("{keys}/a-signer.key.pem"),
+        ],
+    );
+    assert_eq!(kept.code, 0, "{}", kept.err);
+    assert_eq!(json(&kept)["publisher"], "a.example");
+    // one that issues, and does not sign, is not a key to sign with
+    let issuer = ops(
+        home.path(),
+        &[
+            "--json",
+            "keypair",
+            "import",
+            &format!("{keys}/a-issuer.cert.pem"),
+            &format!("{keys}/a-issuer.key.pem"),
+        ],
+    );
+    assert_eq!(json(&issuer)["error"]["code"], "invalid-key");
+
+    // what is beside the Opkgfile, in dist, is what goes in
+    std::fs::create_dir_all(home.path().join("pkg/dist/bin")).unwrap();
+    std::fs::write(home.path().join("pkg/dist/bin/hello"), "echo hello\n").unwrap();
+    std::fs::write(
+        home.path().join("pkg/Opkgfile"),
+        "amends \"orbital:/opkg.pkl\"\n\nimport \"pkl:semver\"\n\nname = \"hello\"\nversion = semver.Version(\"1.0.0\")\npublisher = \"a.example\"\n",
+    )
+    .unwrap();
+    let built = ops(
+        home.path(),
+        &[
+            "--json",
+            "opkg",
+            "build",
+            &at("pkg/Opkgfile"),
+            "--output-path",
+            &at("out"),
+            "--os",
+            "linux",
+            "--arch",
+            "arm64",
+            "--sign",
+        ],
+    );
+    assert_eq!(built.code, 0, "{}{}", built.out, built.err);
+    let built = json(&built);
+    let (archive, id) = (
+        built["archive"].as_str().unwrap(),
+        built["package"].as_str().unwrap(),
+    );
+    assert!(id.starts_with("a.example/hello@1.0.0_"), "{id}");
+
+    let info = json(&ops(home.path(), &["--json", "opkg", "info", archive]));
+    assert_eq!(info["platform"], "linux-arm64");
+    assert_eq!(info["signed_by"].as_array().unwrap().len(), 1);
+    let contents = json(&ops(home.path(), &["--json", "opkg", "contents", archive]));
+    assert!(
+        contents["contents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|one| one["path"] == "bin/hello")
+    );
+    assert_eq!(
+        ops(home.path(), &["opkg", "extract", archive, "-o", &at("x")]).code,
+        0
+    );
+    assert!(home.path().join("x/bin/hello").is_file());
+
+    // a repository in a directory: made, published to, checked and changed
+    assert_eq!(
+        ops(
+            home.path(),
+            &[
+                "tree",
+                "init",
+                "main",
+                &at("tree"),
+                "--os",
+                "linux",
+                "--arch",
+                "arm64"
+            ]
+        )
+        .code,
+        0
+    );
+    let address = format!("file://{}", at("repo/a.example/main"));
+    assert_eq!(
+        ops(home.path(), &["repo", "add", &address, "-c", "stable"]).code,
+        0
+    );
+    let listed = json(&ops(home.path(), &["--json", "repo", "list"]));
+    assert_eq!(listed["repositories"][0]["repository"], "a.example/main");
+    assert_eq!(ops(home.path(), &["repo", "init"]).code, 0);
+    assert_eq!(
+        json(&ops(home.path(), &["--json", "repo", "init"]))["error"]["code"],
+        "repository-exists"
+    );
+    let published = json(&ops(
+        home.path(),
+        &["--json", "publish", archive, "-c", "stable"],
+    ));
+    assert_eq!(published["published"][0]["added"][0], id);
+    assert_eq!(
+        json(&ops(home.path(), &["--json", "repo", "check"]))["sound"],
+        true
+    );
+    let added = json(&ops(home.path(), &["--json", "channel", "add", id, "dev"]));
+    assert_eq!(added["added"][0]["changed"], true);
+
+    // yanking asks, and with --yes it is done
+    assert_eq!(ops(home.path(), &["yank", id]).code, 1);
+    let yanked = json(&ops(home.path(), &["--json", "--yes", "yank", id]));
+    assert_eq!(yanked["yanked"][0]["removed"][0], id);
+    assert_eq!(
+        json(&ops(home.path(), &["--json", "repo", "check"]))["sound"],
+        true
+    );
+}

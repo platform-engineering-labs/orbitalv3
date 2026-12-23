@@ -2043,3 +2043,55 @@ has what is said above as calls of one thing, and it is where a tree is found, m
   - What is asked for by name is resolved as under Whose a name is, with whoever was said to
     choose.
   - What changes the tree is `read-only` on a tree that was opened to read.
+
+## The command line
+
+`ops` is the engine, asked from a terminal. It is a crate of its own beside the library, so that
+a program which embeds the library does not carry what a terminal needs. It decides nothing the
+engine does not: what it is asked is parsed, done by the engine, and said back.
+
+- **Which tree.** The current tree of the user's registry, unless `--tree` says a path, or
+  `OPS_TREE` does. A command that changes a tree opens it to be changed, as whoever it is changed
+  by: on a tree that root owns, it runs again under `sudo`.
+- **What is said, to whom.** What a command found or did goes to standard output: as text for a
+  person, or with `--json` as one JSON value, on one line, for a program. What is said along the
+  way, progress and warnings and what is logged, goes to standard error, so that standard
+  output is the answer and nothing else.
+  - **An error** is said on standard error as `error: ` and what the engine says of it. With
+    `--json` it is said on standard output, as `{"error": {"code": …, "message": …}}`, where the
+    code is the error's own, as the library has it.
+  - **`-v`** says what is done, and `-vv` how.
+  - **Text is styled only for a person:** where standard output is a terminal and `NO_COLOR`
+    is not set. Otherwise a table is columns with two spaces between.
+- **What is asked.** A command that changes a tree's packages shows what it would do and asks
+  before it does it. So does one that deletes what cannot be had back: destroying a tree,
+  emptying a repository, yanking a package.
+  - **`-y`, `--yes`** answers yes to whatever would be asked, on every command.
+  - **Where nobody can be asked,** because there is no terminal or `--json` was said, a command
+    that would ask does nothing and fails, and says that `--yes` goes on. Nothing is ever
+    taken for a yes.
+  - **A name that is more than one package** is asked about the same way: with nobody to ask,
+    it is the engine's error, which lists them.
+- **How it ends.** With 0 where what was asked was done; with 1 where it was not; and with 2
+  where the user was asked and said no, or the command was not one `ops` takes.
+- **`plan`** says what a change would do and does nothing: of installing, removing, updating,
+  applying a Treefile and reversing a transaction. It opens the tree to read.
+- **What makes a tree** registers it under a name, and makes it the current tree where there is
+  none. A new tree has no repositories until one is added.
+- **Signing keys** are the user's, in the user's key store, and never a tree's. An archive is
+  signed with the key of the publisher its header names.
+- **What is built** takes what is in `dist` beside its Opkgfile, laid out as it is to be in a
+  tree, unless it is said where.
+
+The commands:
+
+| | |
+|---|---|
+| a tree's packages | `install`, `remove`, `update`, `apply`, `plan`, `fetch`, `freeze`, `thaw`, `list`, `status`, `info`, `contents`, `refresh` |
+| trees | `tree init`, `add`, `list`, `switch`, `forget`, `destroy`, `config` |
+| transactions | `transaction list`, `show`, `retry`, `abandon`, `reverse` |
+| the cache | `cache clean`, `clear` |
+| a tree's repositories | `repo add`, `remove`, `list`, `contents` |
+| a repository | `repo init`, `reset`, `prune`, `check`, `repair`, `gc`, and `publish`, `yank`, `channel add`, `channel remove` |
+| archives | `opkg build`, `sign`, `info`, `contents`, `extract`, `validate` |
+| signing keys | `keypair import`, `list`, `remove` |
