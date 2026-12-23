@@ -77,7 +77,7 @@ and osat already followed:
 | 5 | Repository: metadata, layered channels, discovery, fetch and publish | `orbital` | `orbital-go` |
 | 6 | Tree: state, trust, cache, lock, transactions | `orbital` | `orbital-go` |
 | 7 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` |
-| 8 | Credentials: where a repository's secrets are kept, and the backends they come from | `orbital` | `orbital-go` |
+| 8 | Credentials: **put off** (2026-12-23), see the TODO at the end of this plan | `orbital` | `orbital-go` |
 | 9 | CLI, bootstrap, retiring pel-manager, migration from v2 | `ops` binary | none |
 
 Layers 1 and 4 do no I/O. Layer 2 comes after layer 1 because the bootstrap record describes the
@@ -1177,6 +1177,12 @@ Work in opki and opki-go, not in orbital (change 4).
 
 ### Layer 8: credentials
 
+**Put off, 2026-12-23.** A design was proposed that day: a Pkl file of named credentials, in
+the tree's own directory and in the user's, read by the engine. It was not liked, and nothing
+of it is built. Credentials, authentication and where keys are kept are to be designed
+together and afresh: see the TODO at the end of this plan. What follows is what was written
+before that, and is kept as what was thought, not as what is decided. Layer 9 is next.
+
 Added 2026-12-22, and put after the engine the same day. Until it is built, a repository is
 used with what the machine has and no more: the engine gives layer 5 no credential. zps took a repository's credentials from its URI: `https://user:password@host`
 was basic authentication and `s3://KEY:SECRET@bucket` was a pair of keys, with one URI to fetch
@@ -1258,6 +1264,19 @@ through it, and each says only what its file may read.
   themselves.
 
 ## TODO once every layer is done
+
+- **Credentials, authentication and where keys are kept: the major one** (put off
+  2026-12-23). It is one design, and is not made yet. Until it is, a repository and a
+  package at a URL are reached with what the machine has and no more. What it has to answer:
+  - how a private repository is read and published to, over HTTPS and in a bucket: what a
+    credential is, where it is kept, and how one is found for a repository;
+  - how somebody is authenticated, to a repository server, `ops://`, when there is one, and
+    what a login is and keeps;
+  - where a signing key is kept. Today that is `~/.config/orbital/signing.db`, not encrypted;
+  - what a user has for any of these once the program is root, on a tree that root owns;
+  - what is already in place and may change with it: a trust list entry names a credential
+    to fetch with and one to publish with, a Treefile's repository does too, a URI with a
+    user in it is refused, and layer 5 takes a credential it is given for HTTPS and S3.
 
 - **The `configure` phase and templates** (decided 2026-12-22). A package would carry
   templates, and configuring would write files from them and what the tree is told. The Go
