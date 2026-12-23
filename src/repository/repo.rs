@@ -7,6 +7,7 @@
 //! that stops half way leaves a repository that reads as it did before.
 
 use super::{
+    key::{MARKER, METADATA_FILE, ObjectKey, Prefix},
     metadata::{Channel, Entry, Metadata},
     store::{Got, Size, Source, Store, Tag, When, Wrote},
 };
@@ -24,11 +25,6 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
-
-/// The empty object at a repository's root that says a repository is there.
-pub const MARKER: &str = ".ops";
-/// The name of a platform's metadata, in its directory.
-pub const METADATA_FILE: &str = "metadata.db.zst";
 
 /// The largest that metadata may be once it is unpacked. More is refused, so
 /// that a small object cannot fill a disk.
@@ -54,19 +50,6 @@ pub fn platforms() -> Vec<Platform> {
     .iter()
     .map(|text| text.parse().expect("a platform"))
     .collect()
-}
-
-/// The key of a platform's metadata.
-fn metadata_key(platform: Platform) -> String {
-    format!("{platform}/{METADATA_FILE}")
-}
-
-/// The key of a package's archive.
-fn package_key(id: &Id, platform: Platform) -> String {
-    format!(
-        "{platform}/{}@{}-{}-{}.opkg",
-        id.name.name, id.version, platform.os, platform.arch
-    )
 }
 
 /// What refreshing a platform's metadata found.
@@ -253,7 +236,7 @@ impl<S> Repository<S> {
 impl<S: Source> Repository<S> {
     /// Whether there is a repository in the store.
     pub fn exists(&self) -> Result<bool> {
-        Ok(self.store.size(MARKER)? != Size::Missing)
+        Ok(self.store.size(&ObjectKey::marker())? != Size::Missing)
     }
 
     fn require(&self) -> Result<()> {
@@ -372,7 +355,7 @@ impl<S: Source> Repository<S> {
 
         let mut packed = tempfile::NamedTempFile::new_in(dir).map_err(io_at(dir))?;
         let got = self.store.read_versioned(
-            &metadata_key(platform),
+            &ObjectKey::metadata(platform),
             known.as_ref(),
             packed.as_file_mut(),
         )?;
@@ -504,7 +487,7 @@ impl<S: Source> Repository<S> {
             return Ok(dest);
         }
         let mut fetched = tempfile::NamedTempFile::new_in(dir).map_err(io_at(dir))?;
-        let key = package_key(&id, entry.header.platform());
+        let key = ObjectKey::archive(&id, entry.header.platform());
         if !self.store.read(&key, fetched.as_file_mut())? {
             return Err(Error::NoSuchPackage(id.to_string()));
         }
@@ -538,7 +521,7 @@ impl<S: Store> Repository<S> {
                 self.publisher, self.name
             )));
         }
-        if let Some(object) = self.store.list("")?.first() {
+        if let Some(object) = self.store.list(&Prefix::all())?.first() {
             return Err(Error::InvalidRepository(format!(
                 "the store that {}/{} is to be made in has {} in it, and is no repository: one \
                  is made in a store that has nothing in it",
@@ -546,7 +529,7 @@ impl<S: Store> Repository<S> {
             )));
         }
         let empty = tempfile::NamedTempFile::new()?;
-        self.store.write(MARKER, empty.path())?;
+        self.store.write(&ObjectKey::marker(), empty.path())?;
         Ok(())
     }
 
@@ -560,7 +543,7 @@ impl<S: Store> Repository<S> {
     /// in a store that is not one is never deleted.
     pub fn reset(&self) -> Result<()> {
         self.require()?;
-        for object in self.store.list("")? {
+        for object in self.store.list(&Prefix::all())? {
             if object.key != MARKER {
                 self.store.delete(&object.key)?;
             }
@@ -587,7 +570,7 @@ impl<S: Store> Repository<S> {
         let mut out = File::create(&packed).map_err(io_at(&packed))?;
         let got = self
             .store
-            .read_versioned(&metadata_key(platform), None, &mut out)?;
+            .read_versioned(&ObjectKey::metadata(platform), None, &mut out)?;
         drop(out);
         let (tag, metadata) = match got {
             Got::Found(tag) => {
@@ -628,7 +611,7 @@ impl<S: Store> Repository<S> {
         };
         let wrote = self
             .store
-            .write_if(&metadata_key(platform), &packed, &when)?;
+            .write_if(&ObjectKey::metadata(platform), &packed, &when)?;
         Ok(wrote == Wrote::Written)
     }
 
@@ -638,7 +621,7 @@ impl<S: Store> Repository<S> {
 
     fn delete_archives(&self, platform: Platform, removed: &[Id]) -> Result<()> {
         for id in removed {
-            self.store.delete(&package_key(id, platform))?;
+            self.store.delete(&ObjectKey::archive(id, platform))?;
         }
         Ok(())
     }
@@ -714,7 +697,7 @@ impl<S: Store> Repository<S> {
                 }
                 let removed = draft.metadata.prune(prune)?.removed;
                 for package in packages {
-                    let key = package_key(&package.id, platform);
+                    let key = ObjectKey::archive(&package.id, platform);
                     if removed.contains(&package.id) {
                         continue;
                     }
@@ -881,14 +864,14 @@ impl<S: Store> Repository<S> {
     /// published again.
     pub fn repair(&self, platforms: Option<&[Platform]>) -> Result<Vec<Changed>> {
         self.each(platforms, None, false, |platform, metadata| {
-            let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
-            for object in self.store.list(&format!("{platform}/"))? {
+            let mut sizes: BTreeMap<ObjectKey, u64> = BTreeMap::new();
+            for object in self.store.list(&Prefix::platform(platform))? {
                 sizes.insert(object.key, object.size);
             }
             let mut removed = Vec::new();
             for entry in metadata.all()? {
                 let id = entry.header.id()?;
-                if sizes.get(&package_key(&id, platform)) != Some(&entry.size) {
+                if sizes.get(&ObjectKey::archive(&id, platform)) != Some(&entry.size) {
                     metadata.forget(&id)?;
                     removed.push(id);
                 }
@@ -905,19 +888,19 @@ impl<S: Store> Repository<S> {
     /// archive cannot be installed.
     pub fn check(&self, platform: Platform) -> Result<Check> {
         self.require()?;
-        let mut listed: BTreeMap<String, (Id, u64)> = BTreeMap::new();
+        let mut listed: BTreeMap<ObjectKey, (Id, u64)> = BTreeMap::new();
         if let Some(draft) = self.draft(platform, false)? {
             for entry in draft.metadata.all()? {
                 let id = entry.header.id()?;
-                listed.insert(package_key(&id, platform), (id, entry.size));
+                listed.insert(ObjectKey::archive(&id, platform), (id, entry.size));
             }
         }
         let mut check = Check::default();
-        for object in self.store.list(&format!("{platform}/"))? {
+        for object in self.store.list(&Prefix::platform(platform))? {
             match listed.remove(&object.key) {
                 Some((id, size)) if size != object.size => check.missing.push(id),
                 Some(_) => {}
-                None if object.key.ends_with(".opkg") => check.unlisted.push(object.key),
+                None if object.key.is_archive() => check.unlisted.push(object.key.to_string()),
                 None => {}
             }
         }
@@ -936,17 +919,17 @@ impl<S: Store> Repository<S> {
     /// to be long enough ago that none is.
     pub fn gc(&self, platform: Platform, before: SystemTime) -> Result<Vec<String>> {
         self.require()?;
-        let listed: BTreeSet<String> = match self.draft(platform, false)? {
+        let listed: BTreeSet<ObjectKey> = match self.draft(platform, false)? {
             Some(draft) => draft
                 .metadata
                 .ids()?
                 .iter()
-                .map(|id| package_key(id, platform))
+                .map(|id| ObjectKey::archive(id, platform))
                 .collect(),
             None => BTreeSet::new(),
         };
         let mut deleted = Vec::new();
-        for object in self.store.list(&format!("{platform}/"))? {
+        for object in self.store.list(&Prefix::platform(platform))? {
             if !object.key.ends_with(".opkg")
                 || listed.contains(&object.key)
                 || object.modified >= before
@@ -955,13 +938,13 @@ impl<S: Store> Repository<S> {
             }
             // looked at again just before it goes: one that was written
             // since is somebody's who is publishing it
-            let still = self.store.list(&object.key)?;
+            let still = self.store.list(&object.key.as_prefix())?;
             let old = still
                 .iter()
                 .any(|now| now.key == object.key && now.modified < before);
             if old {
                 self.store.delete(&object.key)?;
-                deleted.push(object.key);
+                deleted.push(object.key.to_string());
             }
         }
         Ok(deleted)

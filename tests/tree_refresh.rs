@@ -639,7 +639,7 @@ mod obtaining {
         let key = format!("linux-arm64/lib@1.0.0_{BUILT}-linux-arm64.opkg");
         let (other, _) = signer("a.example", NOW);
         let forged = build(dir.path(), "a.example", "lib@1.0.0", "linux-arm64", &other);
-        orbital::repository::Store::write(store, &key, &forged).unwrap();
+        orbital::repository::Store::write(store, &key.parse().unwrap(), &forged).unwrap();
         // It has the header that was listed, so it is told apart by its
         // size, or where that happens to be the same, by its signature.
         let error = obtain(&tree, &outside, &[id("lib@1.0.0")], NOW).unwrap_err();
@@ -725,7 +725,10 @@ mod obtaining {
     fn size(outside: &Outside, short: &str, on: &str) -> u64 {
         let (name, version) = short.split_once('@').unwrap();
         let key = format!("{on}/{name}@{version}_{BUILT}-{on}.opkg");
-        match outside.stores["a.example/main"].size(&key).unwrap() {
+        match outside.stores["a.example/main"]
+            .size(&key.parse().unwrap())
+            .unwrap()
+        {
             orbital::repository::Size::Known(bytes) => bytes,
             other => panic!("{other:?}"),
         }

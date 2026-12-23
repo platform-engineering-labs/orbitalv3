@@ -11,7 +11,8 @@
 //! if it is as it was read. That is what lets two publishers change a
 //! repository without a lock that both must hold.
 
-use crate::{Error, Result, error::io_at};
+use super::key::{ObjectKey, Prefix};
+use crate::{Result, error::io_at};
 use opki::Digest;
 use std::{
     collections::BTreeMap,
@@ -72,7 +73,7 @@ pub enum When {
 /// An object as a listing has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Object {
-    pub key: String,
+    pub key: ObjectKey,
     pub size: u64,
     /// When it was last written.
     pub modified: SystemTime,
@@ -81,113 +82,112 @@ pub struct Object {
 /// A store that is read.
 pub trait Source {
     /// Write the object under `key` to `to`. Returns whether there is one.
-    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool>;
+    fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> Result<bool>;
 
     /// Write the object under `key` to `to`, and say which version it is.
     /// With `known`, an object that is that version is not read. This is for
     /// an object that changes: metadata. An archive is read with
     /// [`Source::read`], which does no more than stream it.
-    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got>;
+    fn read_versioned(
+        &self,
+        key: &ObjectKey,
+        known: Option<&Tag>,
+        to: &mut dyn Write,
+    ) -> Result<Got>;
 
     /// Whether there is an object under `key`, and its size.
-    fn size(&self, key: &str) -> Result<Size>;
+    fn size(&self, key: &ObjectKey) -> Result<Size>;
 }
 
 /// A store that is read and written.
 pub trait Store: Source {
     /// Write the file at `from` under `key`, whatever is there.
-    fn write(&self, key: &str, from: &Path) -> Result<()>;
+    fn write(&self, key: &ObjectKey, from: &Path) -> Result<()>;
 
     /// Write the file at `from` under `key` if `when` holds, and say
     /// whether it did. This is for an object that changes: metadata. The
     /// version it then is is not said: whoever wants it reads it.
-    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote>;
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> Result<Wrote>;
 
     /// Delete the object under `key`. One that is not there is no error.
-    fn delete(&self, key: &str) -> Result<()>;
+    fn delete(&self, key: &ObjectKey) -> Result<()>;
 
     /// The objects whose keys start with `prefix`, in the order of their
     /// keys.
-    fn list(&self, prefix: &str) -> Result<Vec<Object>>;
+    fn list(&self, prefix: &Prefix) -> Result<Vec<Object>>;
 }
 
 impl<S: Source + ?Sized> Source for &S {
-    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
+    fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> Result<bool> {
         (**self).read(key, to)
     }
 
-    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+    fn read_versioned(
+        &self,
+        key: &ObjectKey,
+        known: Option<&Tag>,
+        to: &mut dyn Write,
+    ) -> Result<Got> {
         (**self).read_versioned(key, known, to)
     }
 
-    fn size(&self, key: &str) -> Result<Size> {
+    fn size(&self, key: &ObjectKey) -> Result<Size> {
         (**self).size(key)
     }
 }
 
 impl<S: Store + ?Sized> Store for &S {
-    fn write(&self, key: &str, from: &Path) -> Result<()> {
+    fn write(&self, key: &ObjectKey, from: &Path) -> Result<()> {
         (**self).write(key, from)
     }
 
-    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote> {
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> Result<Wrote> {
         (**self).write_if(key, from, when)
     }
 
-    fn delete(&self, key: &str) -> Result<()> {
+    fn delete(&self, key: &ObjectKey) -> Result<()> {
         (**self).delete(key)
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<Object>> {
+    fn list(&self, prefix: &Prefix) -> Result<Vec<Object>> {
         (**self).list(prefix)
     }
 }
 
 impl<S: Source + ?Sized> Source for Box<S> {
-    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
+    fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> Result<bool> {
         (**self).read(key, to)
     }
 
-    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+    fn read_versioned(
+        &self,
+        key: &ObjectKey,
+        known: Option<&Tag>,
+        to: &mut dyn Write,
+    ) -> Result<Got> {
         (**self).read_versioned(key, known, to)
     }
 
-    fn size(&self, key: &str) -> Result<Size> {
+    fn size(&self, key: &ObjectKey) -> Result<Size> {
         (**self).size(key)
     }
 }
 
 impl<S: Store + ?Sized> Store for Box<S> {
-    fn write(&self, key: &str, from: &Path) -> Result<()> {
+    fn write(&self, key: &ObjectKey, from: &Path) -> Result<()> {
         (**self).write(key, from)
     }
 
-    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote> {
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> Result<Wrote> {
         (**self).write_if(key, from, when)
     }
 
-    fn delete(&self, key: &str) -> Result<()> {
+    fn delete(&self, key: &ObjectKey) -> Result<()> {
         (**self).delete(key)
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<Object>> {
+    fn list(&self, prefix: &Prefix) -> Result<Vec<Object>> {
         (**self).list(prefix)
-    }
-}
-
-/// A key is parts with `/` between them, none of them empty, `.` or `..`.
-fn check_key(key: &str) -> Result<()> {
-    let sound = !key.is_empty()
-        && !key.contains(['\\', '\0'])
-        && key
-            .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..");
-    match sound {
-        true => Ok(()),
-        false => Err(Error::Io(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{key:?} is not a key of a store"),
-        ))),
     }
 }
 
@@ -215,9 +215,8 @@ impl FsStore {
         &self.root
     }
 
-    fn path(&self, key: &str) -> Result<PathBuf> {
-        check_key(key)?;
-        Ok(self.root.join(key))
+    fn path(&self, key: &ObjectKey) -> Result<PathBuf> {
+        Ok(self.root.join(key.as_str()))
     }
 
     /// The version of the file at `path`, if there is one.
@@ -258,7 +257,7 @@ impl FsStore {
 }
 
 impl Source for FsStore {
-    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
+    fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> Result<bool> {
         let path = self.path(key)?;
         match File::open(&path) {
             Ok(mut file) => {
@@ -270,7 +269,12 @@ impl Source for FsStore {
         }
     }
 
-    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+    fn read_versioned(
+        &self,
+        key: &ObjectKey,
+        known: Option<&Tag>,
+        to: &mut dyn Write,
+    ) -> Result<Got> {
         let path = self.path(key)?;
         let mut file = match File::open(&path) {
             Ok(file) => file,
@@ -288,7 +292,7 @@ impl Source for FsStore {
         Ok(Got::Found(Some(tag)))
     }
 
-    fn size(&self, key: &str) -> Result<Size> {
+    fn size(&self, key: &ObjectKey) -> Result<Size> {
         let path = self.path(key)?;
         match fs::metadata(&path) {
             Ok(found) if found.is_file() => Ok(Size::Known(found.len())),
@@ -300,7 +304,7 @@ impl Source for FsStore {
 }
 
 impl Store for FsStore {
-    fn write(&self, key: &str, from: &Path) -> Result<()> {
+    fn write(&self, key: &ObjectKey, from: &Path) -> Result<()> {
         let path = self.path(key)?;
         let dir = path.parent().unwrap_or(&self.root);
         fs::create_dir_all(dir).map_err(io_at(dir))?;
@@ -308,7 +312,7 @@ impl Store for FsStore {
         Ok(())
     }
 
-    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote> {
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> Result<Wrote> {
         let path = self.path(key)?;
         let dir = path.parent().unwrap_or(&self.root);
         fs::create_dir_all(dir).map_err(io_at(dir))?;
@@ -335,7 +339,7 @@ impl Store for FsStore {
         Ok(Wrote::Written)
     }
 
-    fn delete(&self, key: &str) -> Result<()> {
+    fn delete(&self, key: &ObjectKey) -> Result<()> {
         let path = self.path(key)?;
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
@@ -344,7 +348,7 @@ impl Store for FsStore {
         }
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<Object>> {
+    fn list(&self, prefix: &Prefix) -> Result<Vec<Object>> {
         fn walk(dir: &Path, key: &str, found: &mut Vec<Object>) -> Result<()> {
             let entries = match fs::read_dir(dir) {
                 Ok(entries) => entries,
@@ -366,6 +370,11 @@ impl Store for FsStore {
                     walk(&path, &key, found)?;
                 } else if kind.is_file() && name != LOCK {
                     let about = entry.metadata().map_err(io_at(&path))?;
+                    // what is in the directory under a name that is no key
+                    // is no object of the store
+                    let Ok(key) = ObjectKey::new(key) else {
+                        continue;
+                    };
                     found.push(Object {
                         key,
                         size: about.len(),
@@ -377,7 +386,7 @@ impl Store for FsStore {
         }
         let mut found = Vec::new();
         walk(&self.root, "", &mut found)?;
-        found.retain(|object| object.key.starts_with(prefix));
+        found.retain(|object| object.key.starts_with(prefix.as_str()));
         found.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(found)
     }
@@ -393,7 +402,7 @@ pub struct MemoryStore {
 #[derive(Debug, Default)]
 struct Objects {
     writes: u64,
-    held: BTreeMap<String, (Vec<u8>, u64, SystemTime)>,
+    held: BTreeMap<ObjectKey, (Vec<u8>, u64, SystemTime)>,
 }
 
 impl MemoryStore {
@@ -402,7 +411,7 @@ impl MemoryStore {
     }
 
     /// Set when the object under `key` was last written, if there is one.
-    pub fn set_modified(&self, key: &str, modified: SystemTime) {
+    pub fn set_modified(&self, key: &ObjectKey, modified: SystemTime) {
         if let Some(object) = self.objects.lock().unwrap().held.get_mut(key) {
             object.2 = modified;
         }
@@ -410,8 +419,7 @@ impl MemoryStore {
 }
 
 impl Source for MemoryStore {
-    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
-        check_key(key)?;
+    fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> Result<bool> {
         let objects = self.objects.lock().unwrap();
         match objects.held.get(key) {
             Some((bytes, _, _)) => {
@@ -422,8 +430,12 @@ impl Source for MemoryStore {
         }
     }
 
-    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
-        check_key(key)?;
+    fn read_versioned(
+        &self,
+        key: &ObjectKey,
+        known: Option<&Tag>,
+        to: &mut dyn Write,
+    ) -> Result<Got> {
         let objects = self.objects.lock().unwrap();
         let Some((bytes, version, _)) = objects.held.get(key) else {
             return Ok(Got::Missing);
@@ -436,8 +448,7 @@ impl Source for MemoryStore {
         Ok(Got::Found(Some(tag)))
     }
 
-    fn size(&self, key: &str) -> Result<Size> {
-        check_key(key)?;
+    fn size(&self, key: &ObjectKey) -> Result<Size> {
         let objects = self.objects.lock().unwrap();
         Ok(match objects.held.get(key) {
             Some((bytes, _, _)) => Size::Known(bytes.len() as u64),
@@ -447,26 +458,24 @@ impl Source for MemoryStore {
 }
 
 impl MemoryStore {
-    fn store(objects: &mut Objects, key: &str, bytes: Vec<u8>) -> Tag {
+    fn store(objects: &mut Objects, key: &ObjectKey, bytes: Vec<u8>) -> Tag {
         objects.writes += 1;
         let version = objects.writes;
         objects
             .held
-            .insert(key.to_string(), (bytes, version, SystemTime::now()));
+            .insert(key.clone(), (bytes, version, SystemTime::now()));
         Tag(version.to_string())
     }
 }
 
 impl Store for MemoryStore {
-    fn write(&self, key: &str, from: &Path) -> Result<()> {
-        check_key(key)?;
+    fn write(&self, key: &ObjectKey, from: &Path) -> Result<()> {
         let bytes = fs::read(from).map_err(io_at(from))?;
         MemoryStore::store(&mut self.objects.lock().unwrap(), key, bytes);
         Ok(())
     }
 
-    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote> {
-        check_key(key)?;
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> Result<Wrote> {
         let bytes = fs::read(from).map_err(io_at(from))?;
         let mut objects = self.objects.lock().unwrap();
         let held = objects
@@ -484,18 +493,17 @@ impl Store for MemoryStore {
         Ok(Wrote::Written)
     }
 
-    fn delete(&self, key: &str) -> Result<()> {
-        check_key(key)?;
+    fn delete(&self, key: &ObjectKey) -> Result<()> {
         self.objects.lock().unwrap().held.remove(key);
         Ok(())
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<Object>> {
+    fn list(&self, prefix: &Prefix) -> Result<Vec<Object>> {
         let objects = self.objects.lock().unwrap();
         Ok(objects
             .held
             .iter()
-            .filter(|(key, _)| key.starts_with(prefix))
+            .filter(|(key, _)| key.starts_with(prefix.as_str()))
             .map(|(key, (bytes, _, modified))| Object {
                 key: key.clone(),
                 size: bytes.len() as u64,

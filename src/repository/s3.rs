@@ -7,6 +7,7 @@
 //! The client is AWS's own, which is asynchronous. It is driven from here on
 //! a runtime of this store's, so that what uses a store need not be.
 
+use super::key::{ObjectKey, Prefix};
 use super::store::{Got, Object, Size, Source, Store, Tag, When, Wrote};
 use crate::{Error, Result, error::io_at};
 use aws_credential_types::provider::error::CredentialsError;
@@ -196,7 +197,7 @@ impl S3Store {
         }
     }
 
-    fn cache_control(key: &str) -> &'static str {
+    fn cache_control(key: &ObjectKey) -> &'static str {
         match key.ends_with(".opkg") {
             true => NEVER_CHANGES,
             false => CHANGES,
@@ -204,7 +205,7 @@ impl S3Store {
     }
 
     /// Write a file in parts, each read from the file as it is sent.
-    async fn write_parts(&self, key: &str, from: &Path, size: u64) -> Result<()> {
+    async fn write_parts(&self, key: &ObjectKey, from: &Path, size: u64) -> Result<()> {
         let object = self.key(key);
         let failed = |why: String| {
             Error::Io(io::Error::other(format!(
@@ -314,11 +315,16 @@ fn region_of(bucket: &str) -> std::result::Result<String, String> {
 }
 
 impl Source for S3Store {
-    fn read(&self, key: &str, to: &mut dyn Write) -> Result<bool> {
+    fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> Result<bool> {
         Ok(self.read_versioned(key, None, to)? != Got::Missing)
     }
 
-    fn read_versioned(&self, key: &str, known: Option<&Tag>, to: &mut dyn Write) -> Result<Got> {
+    fn read_versioned(
+        &self,
+        key: &ObjectKey,
+        known: Option<&Tag>,
+        to: &mut dyn Write,
+    ) -> Result<Got> {
         self.runtime.block_on(async {
             let mut request = self
                 .client
@@ -352,7 +358,7 @@ impl Source for S3Store {
         })
     }
 
-    fn size(&self, key: &str) -> Result<Size> {
+    fn size(&self, key: &ObjectKey) -> Result<Size> {
         self.runtime.block_on(async {
             let request = self
                 .client
@@ -374,7 +380,7 @@ impl Source for S3Store {
 }
 
 impl Store for S3Store {
-    fn write(&self, key: &str, from: &Path) -> Result<()> {
+    fn write(&self, key: &ObjectKey, from: &Path) -> Result<()> {
         self.writable()?;
         let size = std::fs::metadata(from).map_err(io_at(from))?.len();
         self.runtime.block_on(async {
@@ -405,7 +411,7 @@ impl Store for S3Store {
         })
     }
 
-    fn write_if(&self, key: &str, from: &Path, when: &When) -> Result<Wrote> {
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> Result<Wrote> {
         self.writable()?;
         self.runtime.block_on(async {
             let body = ByteStream::from_path(from)
@@ -438,7 +444,7 @@ impl Store for S3Store {
         })
     }
 
-    fn delete(&self, key: &str) -> Result<()> {
+    fn delete(&self, key: &ObjectKey) -> Result<()> {
         self.writable()?;
         self.runtime.block_on(async {
             let request = self
@@ -453,7 +459,7 @@ impl Store for S3Store {
         })
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<Object>> {
+    fn list(&self, prefix: &Prefix) -> Result<Vec<Object>> {
         self.runtime.block_on(async {
             let mut objects = Vec::new();
             let mut next: Option<String> = None;
@@ -472,7 +478,12 @@ impl Store for S3Store {
                     }
                 };
                 for object in page.contents() {
-                    let Some(key) = object.key().and_then(|key| key.strip_prefix(&self.prefix))
+                    // what the bucket has under a name that is no key is no
+                    // object of the store
+                    let Some(key) = object
+                        .key()
+                        .and_then(|key| key.strip_prefix(&self.prefix))
+                        .and_then(|key| ObjectKey::new(key).ok())
                     else {
                         continue;
                     };
@@ -481,7 +492,7 @@ impl Store for S3Store {
                         .and_then(|at| SystemTime::try_from(*at).ok())
                         .unwrap_or(SystemTime::UNIX_EPOCH);
                     objects.push(Object {
-                        key: key.to_string(),
+                        key,
                         size: u64::try_from(object.size().unwrap_or(0)).unwrap_or(0),
                         modified,
                     });

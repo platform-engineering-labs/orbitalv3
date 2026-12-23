@@ -9,8 +9,8 @@ use orbital::{
     build::Builder,
     opki::{Algorithm, DomainTrust, PrivateKey, SigningKey, VerifyPolicy, ca},
     repository::{
-        Channel, FsStore, Got, MARKER, MemoryStore, Metadata, Object, Refresh, Repository, Size,
-        Source, Store, Tag, When, Wrote,
+        Channel, FsStore, Got, MARKER, MemoryStore, Metadata, Object, ObjectKey, Prefix, Refresh,
+        Repository, Size, Source, Store, Tag, When, Wrote,
     },
 };
 use pelz::Code;
@@ -22,6 +22,16 @@ use std::{
     time::{Duration, SystemTime},
 };
 use time::{Duration as Span, OffsetDateTime, macros::datetime};
+
+/// A key of a store.
+fn k(text: &str) -> ObjectKey {
+    text.parse().unwrap()
+}
+
+/// How keys begin, to list them by.
+fn p(text: &str) -> Prefix {
+    text.parse().unwrap()
+}
 
 const BUILT: &str = "20261221T093000Z";
 
@@ -209,7 +219,7 @@ fn repository<S>(store: S) -> Repository<S> {
 }
 
 fn keys(store: &impl Store) -> Vec<String> {
-    let listed = store.list("").unwrap();
+    let listed = store.list(&p("")).unwrap();
     listed
         .into_iter()
         .map(|object| object.key.replace(&format!("_{BUILT}"), ""))
@@ -235,11 +245,11 @@ fn a_repository_is_initialised_before_it_is_used() {
         repo.yank(&id("app@1.0.0"), None).unwrap_err().code(),
         "no-such-repository"
     );
-    assert!(bare.list("").unwrap().is_empty());
+    assert!(bare.list(&p("")).unwrap().is_empty());
 
     repo.init().unwrap();
     assert!(repo.exists().unwrap());
-    assert_eq!(bare.size(MARKER).unwrap(), Size::Known(0));
+    assert_eq!(bare.size(&ObjectKey::marker()).unwrap(), Size::Known(0));
     repo.publish(&[archive], &channels(&["stable"]), 0).unwrap();
     assert_eq!(
         keys(&bare),
@@ -270,7 +280,7 @@ fn a_store_that_is_no_repository_is_left_as_it_is() {
     let theirs = MemoryStore::new();
     let other = world.dir.path().join("somebody-elses");
     std::fs::write(&other, "not ours").unwrap();
-    theirs.write("backups/2026.tar", &other).unwrap();
+    theirs.write(&k("backups/2026.tar"), &other).unwrap();
     let repo = repository(&theirs);
 
     // one is not made over what is in it, and it is not emptied either
@@ -321,11 +331,11 @@ fn packages_are_published_by_platform() {
         ]
     );
     assert_eq!(
-        world.read("linux-arm64", &["stable"]),
+        world.read(&k("linux-arm64"), &["stable"]),
         ["app@1.0.0 stable", "app@2.0.0 stable"]
     );
-    assert_eq!(world.read("all-all", &["stable"]), ["lib@2.0.0 stable"]);
-    assert!(world.read("linux-x8664", &["stable"]).is_empty());
+    assert_eq!(world.read(&k("all-all"), &["stable"]), ["lib@2.0.0 stable"]);
+    assert!(world.read(&k("linux-x8664"), &["stable"]).is_empty());
 
     // publishing what is there again says so, and puts it in a new channel
     let again = world
@@ -335,7 +345,7 @@ fn packages_are_published_by_platform() {
     assert_eq!(again[0].had, [id("app@1.0.0")]);
     assert!(again[0].added.is_empty());
     assert_eq!(
-        world.read("linux-arm64", &["dev"]),
+        world.read(&k("linux-arm64"), &["dev"]),
         ["app@1.0.0 dev,stable"]
     );
 }
@@ -389,7 +399,10 @@ fn what_cannot_be_published_changes_nothing() {
     assert_eq!(error.unwrap_err().code(), "conflict");
 
     assert_eq!(world.keys(), before);
-    assert_eq!(world.read("linux-arm64", &["stable"]), ["app@1.0.0 stable"]);
+    assert_eq!(
+        world.read(&k("linux-arm64"), &["stable"]),
+        ["app@1.0.0 stable"]
+    );
 }
 
 #[test]
@@ -399,7 +412,7 @@ fn pruning_deletes_the_archives_of_what_it_removes() {
     world.publish(&["app@3.0.0"], "linux-arm64", &["stable"], 2);
     // what was pruned is not listed, and its archive is there until it has
     // been unlisted for long enough
-    assert_eq!(world.read("linux-arm64", &["stable"]).len(), 2);
+    assert_eq!(world.read(&k("linux-arm64"), &["stable"]).len(), 2);
     assert_eq!(world.keys().len(), 4);
     world.sweep();
     assert_eq!(
@@ -461,16 +474,16 @@ fn channels_and_yanking_are_for_every_platform_or_the_ones_named() {
     let linux = [platform("linux-arm64")];
     repo.add_to_channel(&app, stable, Some(&linux)).unwrap();
     assert_eq!(
-        world.read("linux-arm64", &["stable"]),
+        world.read(&k("linux-arm64"), &["stable"]),
         ["app@1.0.0 dev,stable"]
     );
-    assert!(world.read("darwin-arm64", &["stable"]).is_empty());
+    assert!(world.read(&k("darwin-arm64"), &["stable"]).is_empty());
 
     // on every platform that has it
     let changed = repo.add_to_channel(&app, stable, None).unwrap();
     assert_eq!(changed.len(), 2);
     assert_eq!(
-        world.read("darwin-arm64", &["stable"]),
+        world.read(&k("darwin-arm64"), &["stable"]),
         ["app@1.0.0 dev,stable"]
     );
 
@@ -492,7 +505,7 @@ fn channels_and_yanking_are_for_every_platform_or_the_ones_named() {
     // taken from one channel it stays, and from its last it goes
     repo.remove_from_channel(&app, dev, None).unwrap();
     assert_eq!(
-        world.read("linux-arm64", &["dev", "stable"]),
+        world.read(&k("linux-arm64"), &["dev", "stable"]),
         ["app@1.0.0 stable"]
     );
     let changed = repo
@@ -527,7 +540,7 @@ fn channels_and_yanking_are_for_every_platform_or_the_ones_named() {
     assert_eq!(world.keys().len(), 3);
     // on linux it was taken from its channels, which leaves no record
     world.publish(&["app@1.0.0"], "linux-arm64", &["dev"], 0);
-    assert_eq!(world.read("linux-arm64", &["dev"]), ["app@1.0.0 dev"]);
+    assert_eq!(world.read(&k("linux-arm64"), &["dev"]), ["app@1.0.0 dev"]);
 }
 
 #[test]
@@ -537,21 +550,21 @@ fn gc_deletes_old_archives_that_are_not_listed() {
     let stray = world.build("app@2.0.0", "linux-arm64");
     for name in ["old", "new"] {
         let key = format!("linux-arm64/{name}@1.0.0_{BUILT}-linux-arm64.opkg");
-        world.store.write(&key, &stray).unwrap();
+        world.store.write(&k(&key), &stray).unwrap();
     }
     let now = SystemTime::now();
     let day = Duration::from_secs(86_400);
     world.store.set_modified(
-        &format!("linux-arm64/old@1.0.0_{BUILT}-linux-arm64.opkg"),
+        &k(&format!("linux-arm64/old@1.0.0_{BUILT}-linux-arm64.opkg")),
         now - 2 * day,
     );
     world.store.set_modified(
-        &format!("linux-arm64/app@1.0.0_{BUILT}-linux-arm64.opkg"),
+        &k(&format!("linux-arm64/app@1.0.0_{BUILT}-linux-arm64.opkg")),
         now - 2 * day,
     );
     world
         .store
-        .set_modified("linux-arm64/metadata.db.zst", now - 2 * day);
+        .set_modified(&k("linux-arm64/metadata.db.zst"), now - 2 * day);
 
     let deleted = world.repo().gc(platform("linux-arm64"), now - day).unwrap();
     assert_eq!(
@@ -617,12 +630,12 @@ fn a_refresh_fetches_only_what_changed() {
     let packed = world.dir.path().join("other.zst");
     let mut out = File::create(&packed).unwrap();
     other_store
-        .read_versioned("linux-arm64/metadata.db.zst", None, &mut out)
+        .read_versioned(&k("linux-arm64/metadata.db.zst"), None, &mut out)
         .unwrap();
     out.flush().unwrap();
     world
         .store
-        .write("linux-arm64/metadata.db.zst", &packed)
+        .write(&k("linux-arm64/metadata.db.zst"), &packed)
         .unwrap();
     assert_eq!(
         repo.refresh(linux, &kept, &world.trust, &policy())
@@ -637,7 +650,7 @@ fn a_refresh_fetches_only_what_changed() {
     std::fs::write(&junk, b"not zstd").unwrap();
     world
         .store
-        .write("linux-arm64/metadata.db.zst", &junk)
+        .write(&k("linux-arm64/metadata.db.zst"), &junk)
         .unwrap();
     assert_eq!(
         repo.refresh(linux, &kept, &world.trust, &policy())
@@ -647,7 +660,10 @@ fn a_refresh_fetches_only_what_changed() {
     );
 
     // when a platform's metadata goes, so does the copy
-    world.store.delete("linux-arm64/metadata.db.zst").unwrap();
+    world
+        .store
+        .delete(&k("linux-arm64/metadata.db.zst"))
+        .unwrap();
     assert_eq!(world.refresh("linux-arm64", &kept), Refresh::Absent);
     assert!(!kept.exists());
 }
@@ -678,7 +694,7 @@ fn a_package_is_fetched_and_is_the_one_listed() {
     );
     // one that is there is not fetched again: the store no longer has it
     let key = format!("linux-arm64/app@1.0.0_{BUILT}-linux-arm64.opkg");
-    world.store.delete(&key).unwrap();
+    world.store.delete(&k(&key)).unwrap();
     assert_eq!(repo.fetch(&app, &into).unwrap(), fetched);
     // one that is there and is not the package is
     std::fs::write(&fetched, b"something else").unwrap();
@@ -689,7 +705,7 @@ fn a_package_is_fetched_and_is_the_one_listed() {
 
     // what the repository has under a package's key is another package
     let lib_key = format!("linux-arm64/lib@1.0.0_{BUILT}-linux-arm64.opkg");
-    world.store.write(&lib_key, &archive).unwrap();
+    world.store.write(&k(&lib_key), &archive).unwrap();
     assert_eq!(
         repo.fetch(&lib, &into).unwrap_err().code(),
         "invalid-archive"
@@ -712,28 +728,28 @@ struct Raced<'a> {
 impl Source for Raced<'_> {
     fn read_versioned(
         &self,
-        key: &str,
+        key: &ObjectKey,
         known: Option<&Tag>,
         to: &mut dyn Write,
     ) -> orbital::Result<orbital::repository::Got> {
         self.inner.read_versioned(key, known, to)
     }
 
-    fn read(&self, key: &str, to: &mut dyn Write) -> orbital::Result<bool> {
+    fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> orbital::Result<bool> {
         self.inner.read(key, to)
     }
 
-    fn size(&self, key: &str) -> orbital::Result<Size> {
+    fn size(&self, key: &ObjectKey) -> orbital::Result<Size> {
         self.inner.size(key)
     }
 }
 
 impl Store for Raced<'_> {
-    fn write(&self, key: &str, from: &Path) -> orbital::Result<()> {
+    fn write(&self, key: &ObjectKey, from: &Path) -> orbital::Result<()> {
         self.inner.write(key, from)
     }
 
-    fn write_if(&self, key: &str, from: &Path, when: &When) -> orbital::Result<Wrote> {
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> orbital::Result<Wrote> {
         if self.races.get() > 0 {
             self.races.set(self.races.get() - 1);
             (self.other)(self.races.get());
@@ -741,11 +757,11 @@ impl Store for Raced<'_> {
         self.inner.write_if(key, from, when)
     }
 
-    fn delete(&self, key: &str) -> orbital::Result<()> {
+    fn delete(&self, key: &ObjectKey) -> orbital::Result<()> {
         self.inner.delete(key)
     }
 
-    fn list(&self, prefix: &str) -> orbital::Result<Vec<Object>> {
+    fn list(&self, prefix: &Prefix) -> orbital::Result<Vec<Object>> {
         self.inner.list(prefix)
     }
 }
@@ -773,7 +789,7 @@ fn a_publisher_that_loses_a_race_does_its_work_over() {
     assert_eq!(published[0].added, [id("app@2.0.0")]);
     // nothing of either publisher is lost
     assert_eq!(
-        world.read("linux-arm64", &["dev", "stable"]),
+        world.read(&k("linux-arm64"), &["dev", "stable"]),
         ["app@1.0.0 stable", "app@2.0.0 stable", "lib@1.0.0 dev"]
     );
 
@@ -795,7 +811,7 @@ fn a_publisher_that_loses_a_race_does_its_work_over() {
         .publish(&[ours], &channels(&["stable"]), 0)
         .unwrap();
     assert_eq!(
-        world.read("darwin-arm64", &["dev", "stable"]),
+        world.read(&k("darwin-arm64"), &["dev", "stable"]),
         ["app@1.0.0 dev", "lib@1.0.0 stable"]
     );
 
@@ -810,7 +826,7 @@ fn a_publisher_that_loses_a_race_does_its_work_over() {
     };
     repository(&raced).yank(&id("app@1.0.0"), None).unwrap();
     assert_eq!(
-        world.read("linux-arm64", &["dev", "stable"]),
+        world.read(&k("linux-arm64"), &["dev", "stable"]),
         ["app@2.0.0 stable", "lib@1.0.0 dev", "tool@1.0.0 dev"]
     );
 }
@@ -834,8 +850,11 @@ fn a_publisher_that_always_loses_gives_up() {
     assert_eq!(error.code(), "busy");
     // five tries, and the repository reads as the others left it
     assert_eq!(raced.races.get(), 95);
-    assert_eq!(world.read("linux-arm64", &["stable"]), ["app@1.0.0 stable"]);
-    assert_eq!(world.read("linux-arm64", &["dev"]).len(), 5);
+    assert_eq!(
+        world.read(&k("linux-arm64"), &["stable"]),
+        ["app@1.0.0 stable"]
+    );
+    assert_eq!(world.read(&k("linux-arm64"), &["dev"]).len(), 5);
 }
 
 /// What every store does.
@@ -847,47 +866,47 @@ fn a_store(store: &impl Store, dir: &Path) {
     };
     let read = |key: &str, known: Option<&Tag>| {
         let mut out = Vec::new();
-        let got = store.read_versioned(key, known, &mut out).unwrap();
+        let got = store.read_versioned(&k(key), known, &mut out).unwrap();
         (got, String::from_utf8(out).unwrap())
     };
     use orbital::repository::Got;
 
     assert_eq!(read("a/one", None), (Got::Missing, String::new()));
-    assert_eq!(store.size("a/one").unwrap(), Size::Missing);
-    store.delete("a/one").unwrap();
+    assert_eq!(store.size(&k("a/one")).unwrap(), Size::Missing);
+    store.delete(&k("a/one")).unwrap();
 
     // a plain write and a plain read, with no version
-    store.write("a/one", &file("1", "first")).unwrap();
+    store.write(&k("a/one"), &file("1", "first")).unwrap();
     let mut plain = Vec::new();
-    assert!(store.read("a/one", &mut plain).unwrap());
+    assert!(store.read(&k("a/one"), &mut plain).unwrap());
     assert_eq!(plain, b"first");
-    assert!(!store.read("a/none", &mut plain).unwrap());
+    assert!(!store.read(&k("a/none"), &mut plain).unwrap());
     let (got, contents) = read("a/one", None);
     let Got::Found(Some(first)) = got else {
         panic!("{got:?}")
     };
     assert_eq!(contents, "first");
     assert_eq!(read("a/one", Some(&first)), (Got::Unchanged, String::new()));
-    assert_eq!(store.size("a/one").unwrap(), Size::Known(5));
+    assert_eq!(store.size(&k("a/one")).unwrap(), Size::Known(5));
 
     // written only if it is absent, or as it was read
     assert_eq!(
         store
-            .write_if("a/one", &file("2", "second"), &When::Absent)
+            .write_if(&k("a/one"), &file("2", "second"), &When::Absent)
             .unwrap(),
         Wrote::Conflict
     );
     let stale = Tag("stale".to_string());
     assert_eq!(
         store
-            .write_if("a/one", &file("2", "second"), &When::Is(stale))
+            .write_if(&k("a/one"), &file("2", "second"), &When::Is(stale))
             .unwrap(),
         Wrote::Conflict
     );
     assert_eq!(read("a/one", None).1, "first");
     assert_eq!(
         store
-            .write_if("a/one", &file("2", "second"), &When::Is(first.clone()))
+            .write_if(&k("a/one"), &file("2", "second"), &When::Is(first.clone()))
             .unwrap(),
         Wrote::Written
     );
@@ -902,29 +921,29 @@ fn a_store(store: &impl Store, dir: &Path) {
     );
     assert_eq!(
         store
-            .write_if("a/one", &file("3", "third"), &When::Is(first))
+            .write_if(&k("a/one"), &file("3", "third"), &When::Is(first))
             .unwrap(),
         Wrote::Conflict
     );
     assert!(
         store
-            .write_if("b/two", &file("3", "third"), &When::Absent)
+            .write_if(&k("b/two"), &file("3", "third"), &When::Absent)
             .unwrap()
             == Wrote::Written
     );
     assert_eq!(
         store
-            .write_if("b/two", &file("3", "third"), &When::Absent)
+            .write_if(&k("b/two"), &file("3", "third"), &When::Absent)
             .unwrap(),
         Wrote::Conflict
     );
-    store.write("a/three", &file("4", "")).unwrap();
+    store.write(&k("a/three"), &file("4", "")).unwrap();
 
     let listed = |prefix: &str| -> Vec<(String, u64)> {
-        let objects = store.list(prefix).unwrap();
+        let objects = store.list(&p(prefix)).unwrap();
         objects
             .into_iter()
-            .map(|object| (object.key, object.size))
+            .map(|object| (object.key.to_string(), object.size))
             .collect()
     };
     assert_eq!(
@@ -938,10 +957,10 @@ fn a_store(store: &impl Store, dir: &Path) {
     assert_eq!(listed("b/"), [("b/two".to_string(), 5)]);
     assert!(listed("c/").is_empty());
 
-    store.delete("a/one").unwrap();
+    store.delete(&k("a/one")).unwrap();
     assert_eq!(read("a/one", Some(&second)).0, Got::Missing);
     for key in ["", "/a", "a//b", "a/../b", "a/.", "a\\b"] {
-        assert_eq!(store.size(key).unwrap_err().code(), "io", "{key:?}");
+        assert_eq!(ObjectKey::new(key).unwrap_err().code(), "io", "{key:?}");
     }
 }
 
@@ -1152,16 +1171,16 @@ fn checking_says_what_is_not_listed_and_what_is_missing() {
 
     let key = |short: &str| format!("linux-arm64/{short}_{BUILT}-linux-arm64.opkg");
     let stray = world.build("stray@1.0.0", "linux-arm64");
-    world.store.write(&key("stray@1.0.0"), &stray).unwrap();
-    world.store.delete(&key("lib@1.0.0")).unwrap();
+    world.store.write(&k(&key("stray@1.0.0")), &stray).unwrap();
+    world.store.delete(&k(&key("lib@1.0.0"))).unwrap();
     // an archive of another size is not the package
     world
         .store
-        .write(&key("tool@1.0.0"), &world.dir.path().join("cache"))
+        .write(&k(&key("tool@1.0.0")), &world.dir.path().join("cache"))
         .unwrap_err();
     let short = world.dir.path().join("short");
     std::fs::write(&short, b"cut off").unwrap();
-    world.store.write(&key("tool@1.0.0"), &short).unwrap();
+    world.store.write(&k(&key("tool@1.0.0")), &short).unwrap();
 
     let check = repo.check(linux).unwrap();
     assert_eq!(check.unlisted, [key("stray@1.0.0")]);
@@ -1195,12 +1214,12 @@ fn repairing_takes_out_what_has_no_archive() {
     );
 
     let key = |short: &str| format!("linux-arm64/{short}_{BUILT}-linux-arm64.opkg");
-    world.store.delete(&key("lib@1.0.0")).unwrap();
+    world.store.delete(&k(&key("lib@1.0.0"))).unwrap();
     let short = world.dir.path().join("short");
     std::fs::write(&short, b"cut off").unwrap();
-    world.store.write(&key("tool@1.0.0"), &short).unwrap();
+    world.store.write(&k(&key("tool@1.0.0")), &short).unwrap();
     let stray = world.build("stray@1.0.0", "linux-arm64");
-    world.store.write(&key("stray@1.0.0"), &stray).unwrap();
+    world.store.write(&k(&key("stray@1.0.0")), &stray).unwrap();
 
     let repaired = repo.repair(None).unwrap();
     let removed: Vec<(String, Vec<Id>)> = repaired
@@ -1218,9 +1237,12 @@ fn repairing_takes_out_what_has_no_archive() {
         ]
     );
     // what is listed is what there is, and the archive that was cut off is gone
-    assert_eq!(world.read("linux-arm64", &["stable"]), ["app@1.0.0 stable"]);
     assert_eq!(
-        world.read("darwin-arm64", &["stable"]),
+        world.read(&k("linux-arm64"), &["stable"]),
+        ["app@1.0.0 stable"]
+    );
+    assert_eq!(
+        world.read(&k("darwin-arm64"), &["stable"]),
         ["app@1.0.0 stable"]
     );
     let check = repo.check(linux).unwrap();
@@ -1231,16 +1253,18 @@ fn repairing_takes_out_what_has_no_archive() {
 
     // what was taken out was not yanked, and is published again
     world.publish(&["lib@1.0.0"], "linux-arm64", &["dev"], 0);
-    assert_eq!(world.read("linux-arm64", &["dev"]), ["lib@1.0.0 dev"]);
+    assert_eq!(world.read(&k("linux-arm64"), &["dev"]), ["lib@1.0.0 dev"]);
 
     // on a platform that is named
     world
         .store
-        .delete(&format!("darwin-arm64/app@1.0.0_{BUILT}-darwin-arm64.opkg"))
+        .delete(&k(&format!(
+            "darwin-arm64/app@1.0.0_{BUILT}-darwin-arm64.opkg"
+        )))
         .unwrap();
     assert_eq!(repo.repair(Some(&[linux])).unwrap()[0].removed, []);
     assert_eq!(
-        world.read("darwin-arm64", &["stable"]),
+        world.read(&k("darwin-arm64"), &["stable"]),
         ["app@1.0.0 stable"]
     );
     let darwin = platform("darwin-arm64");
@@ -1248,7 +1272,7 @@ fn repairing_takes_out_what_has_no_archive() {
         repo.repair(Some(&[darwin])).unwrap()[0].removed,
         [id("app@1.0.0")]
     );
-    assert!(world.read("darwin-arm64", &["stable"]).is_empty());
+    assert!(world.read(&k("darwin-arm64"), &["stable"]).is_empty());
 }
 
 /// A repository in a directory that the Go implementation reads, and one it
@@ -1344,30 +1368,30 @@ struct Between<'a> {
 }
 
 impl Source for Between<'_> {
-    fn read(&self, key: &str, to: &mut dyn std::io::Write) -> orbital::Result<bool> {
+    fn read(&self, key: &ObjectKey, to: &mut dyn std::io::Write) -> orbital::Result<bool> {
         self.store.read(key, to)
     }
 
     fn read_versioned(
         &self,
-        key: &str,
+        key: &ObjectKey,
         known: Option<&Tag>,
         to: &mut dyn std::io::Write,
     ) -> orbital::Result<Got> {
         self.store.read_versioned(key, known, to)
     }
 
-    fn size(&self, key: &str) -> orbital::Result<Size> {
+    fn size(&self, key: &ObjectKey) -> orbital::Result<Size> {
         self.store.size(key)
     }
 }
 
 impl Store for Between<'_> {
-    fn write(&self, key: &str, from: &Path) -> orbital::Result<()> {
+    fn write(&self, key: &ObjectKey, from: &Path) -> orbital::Result<()> {
         self.store.write(key, from)
     }
 
-    fn write_if(&self, key: &str, from: &Path, when: &When) -> orbital::Result<Wrote> {
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> orbital::Result<Wrote> {
         let written = self.store.write_if(key, from, when)?;
         if written == Wrote::Written
             && let Some(then) = self.then.borrow_mut().take()
@@ -1377,11 +1401,11 @@ impl Store for Between<'_> {
         Ok(written)
     }
 
-    fn delete(&self, key: &str) -> orbital::Result<()> {
+    fn delete(&self, key: &ObjectKey) -> orbital::Result<()> {
         self.store.delete(key)
     }
 
-    fn list(&self, prefix: &str) -> orbital::Result<Vec<Object>> {
+    fn list(&self, prefix: &Prefix) -> orbital::Result<Vec<Object>> {
         self.store.list(prefix)
     }
 }
@@ -1416,7 +1440,7 @@ fn a_build_that_is_published_again_while_it_is_removed_keeps_its_archive() {
     assert!(between.then.borrow().is_none());
 
     // both were done, and what was published is there to be fetched
-    assert_eq!(world.read("linux-arm64", &["dev"]), ["app@1.0.0 dev"]);
+    assert_eq!(world.read(&k("linux-arm64"), &["dev"]), ["app@1.0.0 dev"]);
     let check = world.repo().check(linux).unwrap();
     assert!(check.missing.is_empty() && check.unlisted.is_empty());
     world.sweep();
@@ -1443,7 +1467,7 @@ fn an_archive_that_is_not_listed_is_written_again_and_not_relied_on() {
         .remove_from_channel(&id("app@1.0.0"), &stable[0], None)
         .unwrap();
     // its archive is there still, and old enough to be deleted
-    let old = world.store.list("linux-arm64/app").unwrap()[0].modified;
+    let old = world.store.list(&p("linux-arm64/app")).unwrap()[0].modified;
     assert_eq!(world.repo().check(linux).unwrap().unlisted.len(), 1);
 
     // published again, it is written again: it is as new as its publishing
@@ -1452,7 +1476,7 @@ fn an_archive_that_is_not_listed_is_written_again_and_not_relied_on() {
         .repo()
         .publish(std::slice::from_ref(&archive), &stable, 0)
         .unwrap();
-    let new = world.store.list("linux-arm64/app").unwrap()[0].modified;
+    let new = world.store.list(&p("linux-arm64/app")).unwrap()[0].modified;
     assert!(new > old);
     // one that is listed is left as it is
     world
@@ -1460,7 +1484,7 @@ fn an_archive_that_is_not_listed_is_written_again_and_not_relied_on() {
         .publish(std::slice::from_ref(&archive), &channels(&["dev"]), 0)
         .unwrap();
     assert_eq!(
-        world.store.list("linux-arm64/app").unwrap()[0].modified,
+        world.store.list(&p("linux-arm64/app")).unwrap()[0].modified,
         new
     );
 }
@@ -1476,8 +1500,11 @@ fn pruning_that_only_takes_from_a_channel_is_kept() {
     let pruned = world.repo().prune(1, None).unwrap();
     assert_eq!(pruned.len(), 1);
     assert!(pruned[0].changed && pruned[0].removed.is_empty());
-    assert_eq!(world.read("linux-arm64", &["stable"]), ["app@2.0.0 stable"]);
-    assert_eq!(world.read("linux-arm64", &["dev"]), ["app@1.0.0 dev"]);
+    assert_eq!(
+        world.read(&k("linux-arm64"), &["stable"]),
+        ["app@2.0.0 stable"]
+    );
+    assert_eq!(world.read(&k("linux-arm64"), &["dev"]), ["app@1.0.0 dev"]);
     world.sweep();
     assert_eq!(world.keys().len(), 3);
 
@@ -1490,13 +1517,13 @@ fn pruning_that_only_takes_from_a_channel_is_kept() {
 struct Unversioned<'a>(&'a MemoryStore);
 
 impl Source for Unversioned<'_> {
-    fn read(&self, key: &str, to: &mut dyn std::io::Write) -> orbital::Result<bool> {
+    fn read(&self, key: &ObjectKey, to: &mut dyn std::io::Write) -> orbital::Result<bool> {
         self.0.read(key, to)
     }
 
     fn read_versioned(
         &self,
-        key: &str,
+        key: &ObjectKey,
         _known: Option<&Tag>,
         to: &mut dyn std::io::Write,
     ) -> orbital::Result<Got> {
@@ -1506,25 +1533,25 @@ impl Source for Unversioned<'_> {
         })
     }
 
-    fn size(&self, key: &str) -> orbital::Result<Size> {
+    fn size(&self, key: &ObjectKey) -> orbital::Result<Size> {
         self.0.size(key)
     }
 }
 
 impl Store for Unversioned<'_> {
-    fn write(&self, key: &str, from: &Path) -> orbital::Result<()> {
+    fn write(&self, key: &ObjectKey, from: &Path) -> orbital::Result<()> {
         self.0.write(key, from)
     }
 
-    fn write_if(&self, key: &str, from: &Path, when: &When) -> orbital::Result<Wrote> {
+    fn write_if(&self, key: &ObjectKey, from: &Path, when: &When) -> orbital::Result<Wrote> {
         self.0.write_if(key, from, when)
     }
 
-    fn delete(&self, key: &str) -> orbital::Result<()> {
+    fn delete(&self, key: &ObjectKey) -> orbital::Result<()> {
         self.0.delete(key)
     }
 
-    fn list(&self, prefix: &str) -> orbital::Result<Vec<Object>> {
+    fn list(&self, prefix: &Prefix) -> orbital::Result<Vec<Object>> {
         self.0.list(prefix)
     }
 }
@@ -1548,8 +1575,43 @@ fn metadata_whose_version_is_not_said_is_read_each_time_and_not_changed() {
     let more = world.build("app@2.0.0", "linux-arm64");
     let error = repo.publish(&[more], &channels(&["stable"]), 0);
     assert_eq!(error.unwrap_err().code(), "invalid-repository");
-    assert_eq!(world.read("linux-arm64", &["stable"]), ["app@1.0.0 stable"]);
+    assert_eq!(
+        world.read(&k("linux-arm64"), &["stable"]),
+        ["app@1.0.0 stable"]
+    );
     // a platform that has no metadata yet is written: there is none to lose
     let mac = world.build("app@1.0.0", "darwin-arm64");
     repo.publish(&[mac], &channels(&["stable"]), 0).unwrap();
+}
+
+#[test]
+fn a_key_is_checked_once_and_a_prefix_is_not_a_key() {
+    // a key is parts with / between them, none of them empty, . or ..
+    for good in [".ops", "linux-arm64/metadata.db.zst", "a/b/c.opkg"] {
+        assert_eq!(k(good).as_str(), good);
+    }
+    for bad in ["", "/a", "a/", "a//b", "a/../b", "a/.", "a\\b", "a\0b"] {
+        assert_eq!(ObjectKey::new(bad).unwrap_err().code(), "io", "{bad:?}");
+    }
+    // how keys begin: every key, the keys of a directory, or of a name
+    for good in ["", "linux-arm64/", "linux-arm64/app", "a/b/"] {
+        assert_eq!(p(good).as_str(), good);
+    }
+    for bad in ["/a", "a//b", "../a", "a/..", "a\\"] {
+        assert_eq!(Prefix::new(bad).unwrap_err().code(), "io", "{bad:?}");
+    }
+    assert_eq!(Prefix::all().as_str(), "");
+    assert_eq!(k("a/one").as_prefix().as_str(), "a/one");
+
+    // what a repository calls its own objects is said in one place
+    let linux = platform("linux-arm64");
+    assert_eq!(ObjectKey::marker(), MARKER);
+    assert_eq!(ObjectKey::metadata(linux), "linux-arm64/metadata.db.zst");
+    assert_eq!(
+        ObjectKey::archive(&id("app@1.0.0"), linux).as_str(),
+        format!("linux-arm64/app@1.0.0_{BUILT}-linux-arm64.opkg")
+    );
+    assert_eq!(Prefix::platform(linux).as_str(), "linux-arm64/");
+    assert!(ObjectKey::archive(&id("app@1.0.0"), linux).is_archive());
+    assert!(!ObjectKey::metadata(linux).is_archive());
 }

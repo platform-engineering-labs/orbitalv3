@@ -15,13 +15,23 @@ use orbital::{
     build::Builder,
     opki::{Algorithm, DomainTrust, PrivateKey, SigningKey, VerifyPolicy, ca},
     repository::{
-        Got, Metadata, Refresh, Repository, S3Credentials, S3Store, Size, Source, Store, Tag, When,
-        Wrote,
+        Got, Metadata, ObjectKey, Prefix, Refresh, Repository, S3Credentials, S3Store, Size,
+        Source, Store, Tag, When, Wrote,
     },
 };
 use pelz::Code;
 use std::{path::Path, time::SystemTime};
 use time::{Duration, OffsetDateTime};
+
+/// A key of a store.
+fn k(text: &str) -> ObjectKey {
+    text.parse().unwrap()
+}
+
+/// How keys begin, to list them by.
+fn p(text: &str) -> Prefix {
+    text.parse().unwrap()
+}
 
 #[test]
 fn a_url_names_a_bucket_and_nothing_more() {
@@ -65,10 +75,10 @@ fn store(test: &str) -> S3Store {
 }
 
 fn empty(store: &S3Store) {
-    for object in store.list("").unwrap() {
+    for object in store.list(&p("")).unwrap() {
         store.delete(&object.key).unwrap();
     }
-    assert!(store.list("").unwrap().is_empty());
+    assert!(store.list(&p("")).unwrap().is_empty());
 }
 
 #[test]
@@ -83,20 +93,20 @@ fn a_store_in_a_bucket() {
     };
     let read = |key: &str, known: Option<&Tag>| {
         let mut out = Vec::new();
-        let got = store.read_versioned(key, known, &mut out).unwrap();
+        let got = store.read_versioned(&k(key), known, &mut out).unwrap();
         (got, out)
     };
 
     assert_eq!(read("a/one", None).0, Got::Missing);
-    assert_eq!(store.size("a/one").unwrap(), Size::Missing);
-    store.delete("a/one").unwrap();
+    assert_eq!(store.size(&k("a/one")).unwrap(), Size::Missing);
+    store.delete(&k("a/one")).unwrap();
 
-    store.write("a/one", &file("1", b"first")).unwrap();
+    store.write(&k("a/one"), &file("1", b"first")).unwrap();
     let mut plain = Vec::new();
-    assert!(store.read("a/one", &mut plain).unwrap());
+    assert!(store.read(&k("a/one"), &mut plain).unwrap());
     assert_eq!(plain, b"first");
-    assert!(!store.read("a/none", &mut plain).unwrap());
-    assert_eq!(store.size("a/one").unwrap(), Size::Known(5));
+    assert!(!store.read(&k("a/none"), &mut plain).unwrap());
+    assert_eq!(store.size(&k("a/one")).unwrap(), Size::Known(5));
     let (Got::Found(Some(first)), contents) = read("a/one", None) else {
         panic!()
     };
@@ -106,21 +116,21 @@ fn a_store_in_a_bucket() {
     // written only if it is absent, or as it was read
     assert_eq!(
         store
-            .write_if("a/one", &file("2", b"second"), &When::Absent)
+            .write_if(&k("a/one"), &file("2", b"second"), &When::Absent)
             .unwrap(),
         Wrote::Conflict
     );
     let stale = Tag("\"00000000000000000000000000000000\"".to_string());
     assert_eq!(
         store
-            .write_if("a/one", &file("2", b"second"), &When::Is(stale.clone()))
+            .write_if(&k("a/one"), &file("2", b"second"), &When::Is(stale.clone()))
             .unwrap(),
         Wrote::Conflict
     );
     assert_eq!(read("a/one", None).1, b"first");
     assert_eq!(
         store
-            .write_if("a/one", &file("2", b"second"), &When::Is(first.clone()))
+            .write_if(&k("a/one"), &file("2", b"second"), &When::Is(first.clone()))
             .unwrap(),
         Wrote::Written
     );
@@ -135,44 +145,47 @@ fn a_store_in_a_bucket() {
     );
     assert_eq!(
         store
-            .write_if("a/one", &file("3", b"third"), &When::Is(first))
+            .write_if(&k("a/one"), &file("3", b"third"), &When::Is(first))
             .unwrap(),
         Wrote::Conflict
     );
     assert!(
         store
-            .write_if("b/two", &file("3", b"third"), &When::Absent)
+            .write_if(&k("b/two"), &file("3", b"third"), &When::Absent)
             .unwrap()
             == Wrote::Written
     );
     assert_eq!(
         store
-            .write_if("b/two", &file("3", b"third"), &When::Absent)
+            .write_if(&k("b/two"), &file("3", b"third"), &When::Absent)
             .unwrap(),
         Wrote::Conflict
     );
     // on a condition that names a version, an object that is gone is not written
     assert_eq!(
         store
-            .write_if("b/gone", &file("3", b"third"), &When::Is(stale))
+            .write_if(&k("b/gone"), &file("3", b"third"), &When::Is(stale))
             .unwrap(),
         Wrote::Conflict
     );
-    store.write("a/three", &file("4", b"")).unwrap();
+    store.write(&k("a/three"), &file("4", b"")).unwrap();
 
     // an object that is written in parts
     let big = vec![9u8; (70 << 20) + 17];
-    store.write("a/big", &file("big", &big)).unwrap();
-    assert_eq!(store.size("a/big").unwrap(), Size::Known(big.len() as u64));
+    store.write(&k("a/big"), &file("big", &big)).unwrap();
+    assert_eq!(
+        store.size(&k("a/big")).unwrap(),
+        Size::Known(big.len() as u64)
+    );
     let mut back = Vec::new();
-    assert!(store.read("a/big", &mut back).unwrap());
+    assert!(store.read(&k("a/big"), &mut back).unwrap());
     assert!(back == big);
 
     let listed: Vec<(String, u64)> = store
-        .list("")
+        .list(&p(""))
         .unwrap()
         .into_iter()
-        .map(|object| (object.key, object.size))
+        .map(|object| (object.key.to_string(), object.size))
         .collect();
     assert_eq!(
         listed,
@@ -183,8 +196,8 @@ fn a_store_in_a_bucket() {
             ("b/two".to_string(), 5)
         ]
     );
-    assert_eq!(store.list("b/").unwrap().len(), 1);
-    let written = store.list("b/").unwrap()[0].modified;
+    assert_eq!(store.list(&p("b/")).unwrap().len(), 1);
+    let written = store.list(&p("b/")).unwrap()[0].modified;
     assert!(written.elapsed().unwrap() < std::time::Duration::from_secs(3600));
     empty(&store);
 }
@@ -298,11 +311,11 @@ fn a_repository_in_a_bucket() {
         repo.refresh(linux, &kept, &trust, &policy).unwrap().state,
         Refresh::Changed
     );
-    assert_eq!(store.list("linux-arm64/").unwrap().len(), 1);
+    assert_eq!(store.list(&p("linux-arm64/")).unwrap().len(), 1);
 
     // initialising a repository that is there empties it
     repo.init().unwrap();
-    assert_eq!(store.list("").unwrap().len(), 1);
+    assert_eq!(store.list(&p("")).unwrap().len(), 1);
     empty(&store);
 }
 
@@ -323,24 +336,27 @@ fn without_credentials_a_bucket_is_read_as_anybody_may_and_not_written() {
     let file = dir.path().join("file");
     std::fs::write(&file, b"contents").unwrap();
     // what the bucket does not let anybody read is, to anybody, not there
-    assert_eq!(store.size(".ops").unwrap(), Size::Missing);
+    assert_eq!(store.size(&k(".ops")).unwrap(), Size::Missing);
     let mut out = Vec::new();
-    assert!(!store.read("a/one", &mut out).unwrap());
+    assert!(!store.read(&k("a/one"), &mut out).unwrap());
     assert_eq!(
-        store.read_versioned("a/one", None, &mut out).unwrap(),
+        store.read_versioned(&k("a/one"), None, &mut out).unwrap(),
         Got::Missing
     );
     // and nothing is written
     assert_eq!(
-        store.write("a/one", &file).unwrap_err().code(),
+        store.write(&k("a/one"), &file).unwrap_err().code(),
         "access-denied"
     );
     assert_eq!(
         store
-            .write_if("a/one", &file, &When::Absent)
+            .write_if(&k("a/one"), &file, &When::Absent)
             .unwrap_err()
             .code(),
         "access-denied"
     );
-    assert_eq!(store.delete("a/one").unwrap_err().code(), "access-denied");
+    assert_eq!(
+        store.delete(&k("a/one")).unwrap_err().code(),
+        "access-denied"
+    );
 }

@@ -12,6 +12,7 @@
 mod address;
 #[cfg(feature = "https")]
 mod https;
+mod key;
 mod metadata;
 mod repo;
 #[cfg(feature = "s3")]
@@ -21,10 +22,10 @@ mod store;
 pub use address::{Address, Kind, Named, RepositoryName, find};
 #[cfg(feature = "https")]
 pub use https::{HttpAuth, HttpSource};
+pub use key::{MARKER, METADATA_FILE, ObjectKey, Prefix};
 pub use metadata::{APPLICATION_ID, Channel, Entry, METADATA_VERSION, Metadata, Pruned, SCHEMA};
 pub use repo::{
-    Changed, Check, GRACE, MARKER, METADATA_FILE, PlatformRefresh, Published, Refresh, Repository,
-    Unverified, platforms,
+    Changed, Check, GRACE, PlatformRefresh, Published, Refresh, Repository, Unverified, platforms,
 };
 #[cfg(feature = "s3")]
 pub use s3::{S3Credentials, S3Store};

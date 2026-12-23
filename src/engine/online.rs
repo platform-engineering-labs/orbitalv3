@@ -80,6 +80,7 @@ fn parted(url: &str) -> Result<(&str, &str)> {
 impl<L: Lookup> Remote for Online<L> {
     fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
         let (base, key) = parted(url)?;
+        let key = &crate::repository::ObjectKey::new(key)?;
         let found = match url.split_once("://").map(|(scheme, _)| scheme) {
             Some("https" | "http") => HttpSource::new(base, HttpAuth::None)?.read(key, to)?,
             #[cfg(feature = "s3")]

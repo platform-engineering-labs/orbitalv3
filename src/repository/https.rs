@@ -4,6 +4,7 @@
 //! bucket or a directory, and served by whatever serves it. Nothing is
 //! written this way.
 
+use super::key::ObjectKey;
 use super::store::{Got, Size, Source, Tag};
 use crate::{Error, Result};
 use std::{
@@ -177,7 +178,7 @@ impl HttpSource {
         })
     }
 
-    fn url(&self, key: &str) -> String {
+    fn url(&self, key: &ObjectKey) -> String {
         format!("{}/{key}", self.root)
     }
 
@@ -185,7 +186,7 @@ impl HttpSource {
     fn ask(
         &self,
         head: bool,
-        key: &str,
+        key: &ObjectKey,
         known: Option<&Tag>,
     ) -> Result<Option<Response<ureq::Body>>> {
         let url = self.url(key);
@@ -227,7 +228,7 @@ impl HttpSource {
 }
 
 impl Source for HttpSource {
-    fn read(&self, key: &str, to: &mut dyn io::Write) -> Result<bool> {
+    fn read(&self, key: &ObjectKey, to: &mut dyn io::Write) -> Result<bool> {
         match self.ask(false, key, None)? {
             Some(response) => HttpSource::copy(response, to).map(|()| true),
             None => Ok(false),
@@ -236,7 +237,7 @@ impl Source for HttpSource {
 
     fn read_versioned(
         &self,
-        key: &str,
+        key: &ObjectKey,
         known: Option<&Tag>,
         to: &mut dyn io::Write,
     ) -> Result<Got> {
@@ -258,7 +259,7 @@ impl Source for HttpSource {
         Ok(Got::Found(tag))
     }
 
-    fn size(&self, key: &str) -> Result<Size> {
+    fn size(&self, key: &ObjectKey) -> Result<Size> {
         Ok(match self.ask(true, key, None)? {
             None => Size::Missing,
             Some(response) => {

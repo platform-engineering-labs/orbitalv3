@@ -875,6 +875,17 @@ listing objects, a store does two things that the rest depends on:
 Only metadata has a version. An archive is written once, under a name that has its version and
 build time, and the `.ops` file is empty: neither changes, so both are read and written plainly.
 
+- **A key is checked once, when it is made,** and every store is handed keys that are sound:
+  parts with `/` between them, none of them empty, `.` or `..`, and with no `\` and no NUL. No
+  store checks a key again, and a directory, memory, a web server and a bucket take the same
+  keys. What is not a key is `io`.
+- **What a listing is asked for is a prefix, and not a key:** every key, the keys of a
+  directory, or the keys that begin as a name does. No object is read or written by one. A
+  store lists what it has under names that are keys, and passes over anything else that is
+  there.
+- **What a repository calls its objects is said in one place:** the marker, a platform's
+  metadata, a package's archive for a platform, and the prefix of a platform's keys.
+
 What a store answers is said outright, and not left to be read out of a number or a missing
 value:
 
