@@ -968,8 +968,15 @@ lists, which harm no reader, and which collecting garbage deletes.
   every header in it verified. It takes the publisher's trust and a policy, as verifying does.
   - **Nothing is fetched** when the repository's metadata is still the version of the copy, and
     the trust is the one the copy was verified against. The reader keeps both beside the copy.
-    Which trust it is, is a digest of the trust without the times it was fetched and runs out:
-    the same keys and certificates fetched again are the same trust.
+    Which trust it is, is a digest of the trust without the times it was fetched and runs out,
+    and with its certificates in the order of their keys: the same keys and certificates
+    fetched again, in whatever order, are the same trust.
+  - **The trust may be made to cover what is fetched.** A publisher's certificates are found a
+    key at a time, so a trust may not have those of the keys that signed what a repository
+    lists. Whoever refreshes may be told the keys that signed the packages that are to be
+    verified, before any is, and give a trust that has more of them. What is fetched is
+    verified against that one, and the copy is noted as verified against it. It is not asked
+    when nothing is fetched, or when every package was verified before.
   - **Trust that is not fresh,** by the policy, is opki's `trust-expired` or `trust-too-old`, and
     trust of another publisher is `not-of-repository`. Nothing is fetched and the copy stays.
   - **What is fetched is checked** before it takes the place of the copy: it unpacks to no more
@@ -1252,6 +1259,20 @@ looked up, and how the store of a repository is reached.
     old it is, and a publisher the tree has none of is `no-trust`.
   - A publisher is looked up once in a refresh, for all of its repositories, unless the lookup
     failed, when it is tried again for the next.
+- **A publisher's trust is found in two parts,** as it is published. Its roots are found by its
+  name. The certificate of a key that signs, and of the key that issued it, are found by the
+  key, which a signature names: nothing lists a publisher's keys.
+  - **Looking a publisher up** gives its roots, and everything the snapshot the tree has of it
+    holds, looked up again. What is no longer published is gone from what is kept, which is how
+    a key that was withdrawn stops verifying.
+  - **Before what a repository lists is verified,** the keys that signed it are known from its
+    metadata. The certificates of those the snapshot does not have, from the key up to its
+    root, are looked up and kept with the snapshot, and what was fetched is then verified once.
+    So a key is looked up the first time something it signed is seen, and not again.
+  - A key the publisher has no certificate for is not an error: what it signed does not
+    verify, and is left out as below. A lookup that fails is `trust-lookup`.
+  - Where the security is `offline` no key is looked up, and what the snapshot does not cover
+    does not verify.
 - **The metadata** is refreshed for each platform the tree takes packages of, its own first,
   into the tree's cache, as a repository is read.
 - **A repository that cannot be refreshed does not stop the others.** What is said for each,
@@ -1449,7 +1470,9 @@ This is of a tree that was opened to be changed: on one that was opened to read 
   describes, each of the size and the digest it gives. Nothing is installed from an archive
   that is not.
 - **The trust** is the tree's snapshot of the publisher, looked up again where it has run out,
-  as a refresh does it, and used as it is where the tree's security is `offline`.
+  as a refresh does it, and used as it is where the tree's security is `offline`. The
+  certificates of the keys that signed a package, which the snapshot does not have, are looked
+  up and kept before the package is verified, as a refresh does it.
 - **The cache is looked in first,** for an archive of the package for any platform the tree
   takes packages of, its own first. One that is there and is ready is used, whether or not a
   repository still has the package: that is how a transaction is reversed after a repository

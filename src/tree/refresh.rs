@@ -6,18 +6,45 @@ use crate::{
     Error, Platform, Result,
     repository::{self, Repository, Source},
 };
-use opki::{Domain, DomainTrust, VerifyPolicy};
+use opki::{Domain, DomainTrust, KeyId, VerifyPolicy};
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use time::{Duration, OffsetDateTime};
 
 /// What is outside a tree, which a refresh reaches: the publishers' trust,
 /// and the repositories. Whoever refreshes a tree says how each is reached.
+///
+/// A publisher's trust is in two parts, as it is published. Its roots are
+/// found by its name. The certificate of a key that signs, and of the key
+/// that issued that one, are found by the key, which a signature names.
 pub trait Remote {
-    /// The trust of a publisher, looked up now.
-    fn trust(&mut self, publisher: &Domain) -> Result<DomainTrust>;
+    /// The trust of a publisher, looked up now: its roots, and everything
+    /// `held`, the snapshot there is of it, has, looked up again. What is
+    /// no longer published is not in what is given.
+    fn trust(&self, publisher: &Domain, held: Option<&DomainTrust>) -> Result<DomainTrust>;
+
+    /// The certificates from the key `signer` of a publisher up to its
+    /// root, looked up now.
+    ///
+    /// # Errors
+    ///
+    /// opki's `certificate-not-found` where the publisher has no
+    /// certificate for the key: that is not a failure to look it up.
+    fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust>;
 
     /// The store that the repository of a trust list entry is in, to read.
-    fn source(&mut self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>>;
+    fn source(&self, entry: &TrustEntry) -> Result<Box<dyn Source + '_>>;
+}
+
+/// Whether a trust has the certificates from a key that signs up to a root.
+fn has_chain(trust: &DomainTrust, signer: &KeyId) -> bool {
+    let Some(signer) = trust.cert(signer) else {
+        return false;
+    };
+    let Some(issuer) = trust.cert(&signer.issuer_key_id()) else {
+        return false;
+    };
+    trust.cert(&issuer.issuer_key_id()).is_some()
 }
 
 /// What refreshing one repository of the trust list gave.
@@ -64,7 +91,7 @@ impl Tree {
     pub(crate) fn trust_of(
         &self,
         state: &mut State,
-        remote: &mut dyn Remote,
+        remote: &dyn Remote,
         publisher: &Domain,
         now: OffsetDateTime,
     ) -> Result<DomainTrust> {
@@ -72,13 +99,13 @@ impl Tree {
         if self.config().security == Security::Offline {
             return held.ok_or_else(|| Error::NoTrust(publisher.to_string()));
         }
-        if let Some(held) = held
+        if let Some(held) = &held
             && now <= held.expires_at
         {
-            return Ok(held);
+            return Ok(held.clone());
         }
         let fetched = remote
-            .trust(publisher)
+            .trust(publisher, held.as_ref())
             .map_err(|error| Error::TrustLookup(publisher.to_string(), error.to_string()))?;
         if fetched.domain != *publisher {
             return Err(Error::TrustLookup(
@@ -90,11 +117,54 @@ impl Tree {
         Ok(fetched)
     }
 
+    /// A trust that has the certificates of more of `signers` than `trust`
+    /// has, looked up and kept, or `None` where there is nothing to add:
+    /// `trust` has them all, the publisher has none for those it lacks, or
+    /// the tree's security is `offline`, which looks nothing up.
+    pub(crate) fn cover(
+        &self,
+        state: &mut State,
+        remote: &dyn Remote,
+        trust: &DomainTrust,
+        signers: &BTreeSet<KeyId>,
+    ) -> Result<Option<DomainTrust>> {
+        if self.config().security == Security::Offline {
+            return Ok(None);
+        }
+        let publisher = &trust.domain;
+        let failed = |why: String| Error::TrustLookup(publisher.to_string(), why);
+        let mut more = trust.clone();
+        let mut added = false;
+        for signer in signers {
+            if has_chain(&more, signer) {
+                continue;
+            }
+            match remote.chain(publisher, signer) {
+                Ok(chain) => {
+                    more.merge(chain)
+                        .map_err(|error| failed(error.to_string()))?;
+                    added = true;
+                }
+                // the publisher has no such key: what it signed does not verify
+                Err(Error::Opki(opki::Error::CertificateNotFound { .. })) => {}
+                Err(error) => return Err(failed(error.to_string())),
+            }
+        }
+        if !added {
+            return Ok(None);
+        }
+        state.set_trust(&more)?;
+        Ok(Some(more))
+    }
+
+    /// Refresh the copies of one repository's metadata. `trust` is left as
+    /// what they were verified against.
     fn refresh_one(
         &self,
-        remote: &mut dyn Remote,
+        state: &mut State,
+        remote: &dyn Remote,
         entry: &TrustEntry,
-        trust: &DomainTrust,
+        trust: &mut DomainTrust,
         policy: &VerifyPolicy,
     ) -> Result<Vec<(Platform, repository::Refreshed)>> {
         let (publisher, name) = (entry.address.publisher(), entry.address.name());
@@ -103,10 +173,16 @@ impl Tree {
         let mut platforms = Vec::new();
         for platform in self.config().platform.accepts() {
             let kept = self.metadata_path(publisher, name, platform);
-            platforms.push((
-                platform,
-                repository.refresh(platform, &kept, trust, policy)?,
-            ));
+            let mut covered = None;
+            let refreshed =
+                repository.refresh_covering(platform, &kept, trust, policy, &mut |signers| {
+                    covered = self.cover(state, remote, trust, signers)?;
+                    Ok(covered.clone())
+                })?;
+            if let Some(more) = covered {
+                *trust = more;
+            }
+            platforms.push((platform, refreshed));
         }
         Ok(platforms)
     }
@@ -119,6 +195,9 @@ impl Tree {
     ///   run out at `now`, or that the tree does not have, is looked up
     ///   again and kept. Where it is `offline`, nothing is looked up, and
     ///   the snapshot the tree has is used however old it is.
+    /// - **The signers.** Before what a repository lists is verified, the
+    ///   certificates of the keys that signed it, which the snapshot does
+    ///   not have, are looked up and kept with it.
     /// - **The metadata,** for each platform the tree takes packages of, as
     ///   [`Repository::refresh`] does it, into the tree's cache.
     ///
@@ -138,11 +217,7 @@ impl Tree {
     ///   no snapshot of the publisher.
     /// - [`Error::TrustLookup`] where the trust could not be looked up.
     /// - What [`Remote::source`] and [`Repository::refresh`] give.
-    pub fn refresh(
-        &mut self,
-        remote: &mut dyn Remote,
-        now: OffsetDateTime,
-    ) -> Result<Vec<Refreshed>> {
+    pub fn refresh(&mut self, remote: &dyn Remote, now: OffsetDateTime) -> Result<Vec<Refreshed>> {
         self.writable()?;
         let mut state = self.state()?;
         let policy = self.verify_policy(now);
@@ -153,13 +228,14 @@ impl Tree {
                 continue;
             }
             let publisher = entry.address.publisher();
-            let trust = match trusts.get(publisher) {
-                Some(trust) => Ok(trust.clone()),
+            let trust = match trusts.remove(publisher) {
+                Some(trust) => Ok(trust),
                 None => self.trust_of(&mut state, remote, publisher, now),
             };
-            let platforms = trust.and_then(|trust| {
-                trusts.insert(publisher.clone(), trust.clone());
-                self.refresh_one(remote, &entry, &trust, &policy)
+            let platforms = trust.and_then(|mut trust| {
+                let refreshed = self.refresh_one(&mut state, remote, &entry, &mut trust, &policy);
+                trusts.insert(publisher.clone(), trust);
+                refreshed
             });
             all.push(Refreshed {
                 repository: entry.repository(),

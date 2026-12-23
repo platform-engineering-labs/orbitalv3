@@ -7,12 +7,13 @@ use orbital::{
     Header, Id, Metadata as Extra, Platform,
     archive::Archive,
     build::{Builder, Contents},
-    opki::{Algorithm, Domain, DomainTrust, PrivateKey, SigningKey, ca},
+    opki::{Algorithm, Domain, DomainTrust, KeyId, PrivateKey, SigningKey, ca},
     repository::{Channel, MemoryStore, Metadata, Refresh, Repository, Source},
     tree::{Access, Refreshed, Remote, Security, Tree, TreeConfig, TrustEntry},
 };
 use pelz::Code;
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     fs::File,
     path::{Path, PathBuf},
@@ -131,9 +132,11 @@ struct Outside {
     trusts: BTreeMap<String, DomainTrust>,
     keys: BTreeMap<String, PrivateKey>,
     /// The publishers that were looked up, in order.
-    lookups: Vec<String>,
+    lookups: RefCell<Vec<String>>,
+    /// The publishers a signer's certificates were looked up of, in order.
+    chains: RefCell<Vec<String>>,
     /// The repositories whose stores were asked for, in order.
-    reached: Vec<String>,
+    reached: RefCell<Vec<String>>,
     dir: Option<tempfile::TempDir>,
 }
 
@@ -165,17 +168,41 @@ impl Outside {
     }
 }
 
+/// What a publisher has is found as it is in DNS: its roots by its name,
+/// and the certificates of a key that signs by the key.
 impl Remote for Outside {
-    fn trust(&mut self, publisher: &Domain) -> orbital::Result<DomainTrust> {
-        self.lookups.push(publisher.to_string());
-        self.trusts
-            .get(publisher.as_str())
-            .cloned()
-            .ok_or_else(|| std::io::Error::other("the name servers cannot be reached").into())
+    fn trust(
+        &self,
+        publisher: &Domain,
+        held: Option<&DomainTrust>,
+    ) -> orbital::Result<DomainTrust> {
+        self.lookups.borrow_mut().push(publisher.to_string());
+        let Some(all) = self.trusts.get(publisher.as_str()) else {
+            return Err(std::io::Error::other("the name servers cannot be reached").into());
+        };
+        let mut found = all.clone();
+        found.certs.retain(|certificate| {
+            let key = certificate.key_id();
+            all.roots.contains(&key) || held.is_some_and(|held| held.cert(&key).is_some())
+        });
+        Ok(found)
     }
 
-    fn source(&mut self, entry: &TrustEntry) -> orbital::Result<Box<dyn Source + '_>> {
-        self.reached.push(entry.repository());
+    fn chain(&self, publisher: &Domain, signer: &KeyId) -> orbital::Result<DomainTrust> {
+        self.chains.borrow_mut().push(publisher.to_string());
+        match self.trusts.get(publisher.as_str()) {
+            Some(all) if all.cert(signer).is_some() => Ok(all.clone()),
+            Some(_) => Err(orbital::opki::Error::CertificateNotFound {
+                role: "signer",
+                key_id: *signer,
+            }
+            .into()),
+            None => Err(std::io::Error::other("the name servers cannot be reached").into()),
+        }
+    }
+
+    fn source(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Source + '_>> {
+        self.reached.borrow_mut().push(entry.repository());
         match self.stores.get(&entry.repository()) {
             Some(store) => Ok(Box::new(store)),
             None => Err(orbital::Error::NoSuchRepository(entry.repository())),
@@ -258,25 +285,29 @@ fn a_refresh_brings_the_trust_and_the_metadata() {
     let publisher: Domain = "a.example".parse().unwrap();
     assert!(tree.snapshot(&publisher, NOW).unwrap().is_none());
 
-    let refreshed = tree.refresh(&mut outside, NOW).unwrap();
+    let refreshed = tree.refresh(&outside, NOW).unwrap();
     assert_eq!(
         said(&refreshed),
         ["a.example/main: linux-arm64 changed, linux-all absent, all-all changed"]
     );
-    assert_eq!(outside.lookups, ["a.example"]);
+    assert_eq!(*outside.lookups.borrow(), ["a.example"]);
+    // the certificates of the key that signed them were looked up, once:
+    // what was found by the publisher's name had its roots and no more
+    assert_eq!(*outside.chains.borrow(), ["a.example"]);
     assert_eq!(kept(&tree, "a.example", "linux-arm64"), ["lib@1.0.0"]);
     assert_eq!(kept(&tree, "a.example", "all-all"), ["tool@1.0.0"]);
     let snapshot = tree.snapshot(&publisher, NOW).unwrap().unwrap();
-    assert_eq!(snapshot.trust, outside.trusts["a.example"]);
+    assert_eq!(snapshot.trust.certs.len(), 3);
+    assert_eq!(snapshot.trust.roots, outside.trusts["a.example"].roots);
     assert!(!snapshot.stale);
 
     // nothing changed, and the snapshot has not run out: nothing is looked up
-    let refreshed = tree.refresh(&mut outside, NOW + Span::minutes(30)).unwrap();
+    let refreshed = tree.refresh(&outside, NOW + Span::minutes(30)).unwrap();
     assert_eq!(
         said(&refreshed),
         ["a.example/main: linux-arm64 unchanged, linux-all absent, all-all unchanged"]
     );
-    assert_eq!(outside.lookups, ["a.example"]);
+    assert_eq!(*outside.lookups.borrow(), ["a.example"]);
 
     // once it has run out it is looked up again, and what is found is kept
     let later = NOW + Span::hours(2);
@@ -287,18 +318,21 @@ fn a_refresh_brings_the_trust_and_the_metadata() {
         .trusts
         .insert("a.example".to_string(), found.clone());
     outside.publish("a.example", "lib@2.0.0", "linux-arm64");
-    let refreshed = tree.refresh(&mut outside, later).unwrap();
+    let refreshed = tree.refresh(&outside, later).unwrap();
     assert_eq!(
         said(&refreshed),
         ["a.example/main: linux-arm64 changed, linux-all absent, all-all unchanged"]
     );
-    assert_eq!(outside.lookups, ["a.example", "a.example"]);
+    assert_eq!(*outside.lookups.borrow(), ["a.example", "a.example"]);
+    // what the snapshot had was looked up again with it, and no key anew
+    assert_eq!(outside.chains.borrow().len(), 1);
     assert_eq!(
         kept(&tree, "a.example", "linux-arm64"),
         ["lib@1.0.0", "lib@2.0.0"]
     );
     let snapshot = tree.snapshot(&publisher, later).unwrap().unwrap();
-    assert_eq!(snapshot.trust, found);
+    assert_eq!(snapshot.trust.expires_at, found.expires_at);
+    assert_eq!(snapshot.trust.certs.len(), 3);
     assert!(!snapshot.stale);
 }
 
@@ -328,7 +362,7 @@ fn a_repository_that_cannot_be_refreshed_does_not_stop_the_others() {
     state.update_repository(&unused).unwrap();
     drop(state);
 
-    let refreshed = tree.refresh(&mut outside, NOW).unwrap();
+    let refreshed = tree.refresh(&outside, NOW).unwrap();
     assert_eq!(
         said(&refreshed),
         [
@@ -337,7 +371,10 @@ fn a_repository_that_cannot_be_refreshed_does_not_stop_the_others() {
             "c.example/main: no-such-repository",
         ]
     );
-    assert_eq!(outside.lookups, ["a.example", "b.example", "c.example"]);
+    assert_eq!(
+        *outside.lookups.borrow(),
+        ["a.example", "b.example", "c.example"]
+    );
     let Err(error) = &refreshed[1].platforms else {
         panic!()
     };
@@ -352,6 +389,38 @@ fn a_repository_that_cannot_be_refreshed_does_not_stop_the_others() {
 }
 
 #[test]
+fn what_a_key_the_publisher_does_not_have_signed_is_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut outside = Outside::default();
+    outside.publisher("a.example");
+    outside.publish("a.example", "lib@1.0.0", "linux-arm64");
+    // a package signed with a key that is not the publisher's
+    let (other, _) = signer("a.example", NOW);
+    let forged = build(dir.path(), "a.example", "tool@1.0.0", "linux-arm64", &other);
+    let store = &outside.stores["a.example/main"];
+    Repository::new(store, "a.example".parse().unwrap(), "main".parse().unwrap())
+        .publish(&[forged], &[stable()], 0)
+        .unwrap();
+    let mut tree = tree(dir.path(), Security::Default, &["a.example"]);
+
+    let refreshed = tree.refresh(&outside, NOW).unwrap();
+    let platforms = refreshed[0].platforms.as_ref().unwrap();
+    let left_out: Vec<String> = platforms[0]
+        .1
+        .unverified
+        .iter()
+        .map(|one| one.id.name.to_string())
+        .collect();
+    assert_eq!(left_out, ["a.example/tool"]);
+    assert_eq!(kept(&tree, "a.example", "linux-arm64"), ["lib@1.0.0"]);
+    // both keys were asked for, and the one there is was found
+    assert_eq!(outside.chains.borrow().len(), 2);
+    let publisher: Domain = "a.example".parse().unwrap();
+    let snapshot = tree.snapshot(&publisher, NOW).unwrap().unwrap();
+    assert_eq!(snapshot.trust.certs.len(), 3);
+}
+
+#[test]
 fn offline_nothing_is_looked_up() {
     let dir = tempfile::tempdir().unwrap();
     let mut outside = Outside::default();
@@ -360,7 +429,7 @@ fn offline_nothing_is_looked_up() {
     let mut tree = tree(dir.path(), Security::Offline, &["a.example"]);
 
     // without a snapshot there is nothing to verify against
-    let refreshed = tree.refresh(&mut outside, NOW).unwrap();
+    let refreshed = tree.refresh(&outside, NOW).unwrap();
     assert_eq!(said(&refreshed), ["a.example/main: no-trust"]);
 
     // with one, it is used however old it is
@@ -369,13 +438,13 @@ fn offline_nothing_is_looked_up() {
     tree.state().unwrap().set_trust(&old).unwrap();
     let publisher: Domain = "a.example".parse().unwrap();
     assert!(tree.snapshot(&publisher, NOW).unwrap().unwrap().stale);
-    let refreshed = tree.refresh(&mut outside, NOW).unwrap();
+    let refreshed = tree.refresh(&outside, NOW).unwrap();
     assert_eq!(
         said(&refreshed),
         ["a.example/main: linux-arm64 changed, linux-all absent, all-all absent"]
     );
     assert_eq!(kept(&tree, "a.example", "linux-arm64"), ["lib@1.0.0"]);
-    assert!(outside.lookups.is_empty());
+    assert!(outside.lookups.borrow().is_empty());
     assert_eq!(tree.snapshot(&publisher, NOW).unwrap().unwrap().trust, old);
 }
 
@@ -386,9 +455,9 @@ fn a_tree_that_was_opened_to_read_is_not_refreshed() {
     outside.publisher("a.example");
     drop(tree(dir.path(), Security::Default, &["a.example"]));
     let mut tree = Tree::open(&dir.path().join("tree"), Access::ReadOnly).unwrap();
-    let error = tree.refresh(&mut outside, NOW).unwrap_err();
+    let error = tree.refresh(&outside, NOW).unwrap_err();
     assert_eq!(error.code(), "read-only");
-    assert!(outside.lookups.is_empty());
+    assert!(outside.lookups.borrow().is_empty());
 }
 
 /// Getting the packages a change installs, and installing them.
@@ -420,8 +489,8 @@ mod obtaining {
         outside.publish("a.example", "tool@1.0.0", "all-all");
         outside.publish_needing("a.example", "app@1.0.0", "linux-arm64", &["lib"]);
         let mut tree = tree(dir, Security::Default, &["a.example"]);
-        tree.refresh(&mut outside, NOW).unwrap();
-        outside.reached.clear();
+        tree.refresh(&outside, NOW).unwrap();
+        outside.reached.borrow_mut().clear();
         if security == Security::Offline {
             // the tree is one that looks nothing up from here on
             let root = tree.root().to_path_buf();
@@ -440,7 +509,7 @@ mod obtaining {
         let (mut outside, tree) = world(dir.path(), Security::Default);
         let ids = [id("tool@1.0.0"), id("lib@1.0.0")];
 
-        let got = obtain(&tree, &mut outside, &ids, NOW).unwrap();
+        let got = obtain(&tree, &outside, &ids, NOW).unwrap();
         let cache = tree.cache_dir().join("packages/a.example");
         assert_eq!(
             got.iter()
@@ -459,24 +528,27 @@ mod obtaining {
                 ),
             ]
         );
-        assert_eq!(outside.reached, ["a.example/main", "a.example/main"]);
+        assert_eq!(
+            *outside.reached.borrow(),
+            ["a.example/main", "a.example/main"]
+        );
 
         // what is in the cache is not fetched again
-        let again = obtain(&tree, &mut outside, &ids, NOW).unwrap();
+        let again = obtain(&tree, &outside, &ids, NOW).unwrap();
         assert!(again.iter().all(|one| !one.fetched));
-        assert_eq!(outside.reached.len(), 2);
+        assert_eq!(outside.reached.borrow().len(), 2);
 
         // nor is what the repository no longer has, if the cache has it
         outside.stores.remove("a.example/main");
-        assert!(obtain(&tree, &mut outside, &ids, NOW).is_ok());
+        assert!(obtain(&tree, &outside, &ids, NOW).is_ok());
     }
 
     #[test]
     fn what_is_got_is_installed() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut outside, mut tree) = world(dir.path(), Security::Default);
+        let (outside, mut tree) = world(dir.path(), Security::Default);
         let ids = [id("lib@1.0.0"), id("tool@1.0.0")];
-        let got = obtain(&tree, &mut outside, &ids, NOW).unwrap();
+        let got = obtain(&tree, &outside, &ids, NOW).unwrap();
         let mut archives = Archives::new(&got);
         let transaction = "3NnzQ7g1lKPBDW6SDpUWZGSOIGd".parse().unwrap();
         let operations: Vec<Operation> = ids
@@ -504,7 +576,7 @@ mod obtaining {
         let dir = tempfile::tempdir().unwrap();
         let (mut outside, tree) = world(dir.path(), Security::Default);
         let lib = [id("lib@1.0.0")];
-        let got = obtain(&tree, &mut outside, &lib, NOW).unwrap();
+        let got = obtain(&tree, &outside, &lib, NOW).unwrap();
         let path = got[0].path.clone();
 
         // an archive in the cache that was changed is fetched again
@@ -512,7 +584,7 @@ mod obtaining {
         let last = bytes.len() - 1;
         bytes[last] ^= 0xff;
         std::fs::write(&path, &bytes).unwrap();
-        let got = obtain(&tree, &mut outside, &lib, NOW).unwrap();
+        let got = obtain(&tree, &outside, &lib, NOW).unwrap();
         assert!(got[0].fetched);
 
         // one that another key signed, under the same name, is not used:
@@ -521,19 +593,19 @@ mod obtaining {
         let forged = build(dir.path(), "a.example", "lib@1.0.0", "linux-arm64", &other);
         std::fs::copy(&forged, &path).unwrap();
         outside.stores.remove("a.example/main");
-        let error = obtain(&tree, &mut outside, &lib, NOW).unwrap_err();
+        let error = obtain(&tree, &outside, &lib, NOW).unwrap_err();
         assert_eq!(error.code(), "no-such-repository");
         assert!(!path.exists());
 
         // and what no repository lists is not to be had
-        let error = obtain(&tree, &mut outside, &[id("lib@9.0.0")], NOW).unwrap_err();
+        let error = obtain(&tree, &outside, &[id("lib@9.0.0")], NOW).unwrap_err();
         assert_eq!(error.code(), "no-such-package");
     }
 
     #[test]
     fn what_a_repository_swapped_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut outside, tree) = world(dir.path(), Security::Default);
+        let (outside, tree) = world(dir.path(), Security::Default);
         // the archive is put in the repository again, built anew: it is not
         // the one the metadata listed when the tree was refreshed
         let store = &outside.stores["a.example/main"];
@@ -543,7 +615,7 @@ mod obtaining {
         orbital::repository::Store::write(store, &key, &forged).unwrap();
         // It has the header that was listed, so it is told apart by its
         // size, or where that happens to be the same, by its signature.
-        let error = obtain(&tree, &mut outside, &[id("lib@1.0.0")], NOW).unwrap_err();
+        let error = obtain(&tree, &outside, &[id("lib@1.0.0")], NOW).unwrap_err();
         assert!(
             ["invalid-archive", "no-valid-signature"].contains(&error.code()),
             "{error}"
@@ -561,26 +633,26 @@ mod obtaining {
         let mut found = outside.trusts["a.example"].clone();
         (found.fetched_at, found.expires_at) = (later, later + Span::hours(1));
         outside.trusts.insert("a.example".to_string(), found);
-        obtain(&tree, &mut outside, &[id("lib@1.0.0")], later).unwrap();
-        assert_eq!(outside.lookups, ["a.example", "a.example"]);
+        obtain(&tree, &outside, &[id("lib@1.0.0")], later).unwrap();
+        assert_eq!(*outside.lookups.borrow(), ["a.example", "a.example"]);
 
         // and where nothing is looked up, the snapshot the tree has is used
         let dir = tempfile::tempdir().unwrap();
-        let (mut outside, tree) = world(dir.path(), Security::Offline);
-        obtain(&tree, &mut outside, &[id("lib@1.0.0")], later).unwrap();
-        assert_eq!(outside.lookups, ["a.example"]);
+        let (outside, tree) = world(dir.path(), Security::Offline);
+        obtain(&tree, &outside, &[id("lib@1.0.0")], later).unwrap();
+        assert_eq!(*outside.lookups.borrow(), ["a.example"]);
     }
 
     #[test]
     fn a_tree_that_was_opened_to_read_gets_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut outside, tree) = world(dir.path(), Security::Default);
+        let (outside, tree) = world(dir.path(), Security::Default);
         let root = tree.root().to_path_buf();
         drop(tree);
         let tree = Tree::open(&root, Access::ReadOnly).unwrap();
-        let error = obtain(&tree, &mut outside, &[id("lib@1.0.0")], NOW).unwrap_err();
+        let error = obtain(&tree, &outside, &[id("lib@1.0.0")], NOW).unwrap_err();
         assert_eq!(error.code(), "read-only");
-        assert!(outside.reached.is_empty());
+        assert!(outside.reached.borrow().is_empty());
     }
 
     fn name(short: &str) -> orbital::PackageName {
@@ -654,7 +726,7 @@ mod obtaining {
     #[test]
     fn a_change_is_proposed_and_then_applied() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut outside, mut tree) = world(dir.path(), Security::Default);
+        let (outside, mut tree) = world(dir.path(), Security::Default);
 
         // what a package needs comes before it, and is not asked for
         let jobs = [install("app")];
@@ -678,9 +750,7 @@ mod obtaining {
         assert!(installed(&tree).is_empty());
         assert!(tree.state().unwrap().transactions().unwrap().is_empty());
 
-        let applied = apply(&mut tree, &mut outside, &proposal, NOW)
-            .unwrap()
-            .unwrap();
+        let applied = apply(&mut tree, &outside, &proposal, NOW).unwrap().unwrap();
         assert_eq!(installed(&tree), ["app@1.0.0!", "lib@1.0.0"]);
         assert_eq!(read(&tree, "bin/app").as_deref(), Some("app 1.0.0"));
         assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 1.0.0"));
@@ -696,7 +766,7 @@ mod obtaining {
         // asked for again, there is nothing to do, and nothing is recorded
         let nothing = propose(&tree, &jobs).unwrap();
         assert!(nothing.is_empty() && nothing.fetch.is_empty());
-        assert_eq!(apply(&mut tree, &mut outside, &nothing, NOW).unwrap(), None);
+        assert_eq!(apply(&mut tree, &outside, &nothing, NOW).unwrap(), None);
         assert_eq!(tree.state().unwrap().transactions().unwrap().len(), 1);
 
         // what another needs is not removed alone, and with it goes first
@@ -706,7 +776,7 @@ mod obtaining {
         // whether what is removed was asked for is filled in when it begins
         assert_eq!(written(&both.operations), ["-app@1.0.0", "-lib@1.0.0"]);
         assert!(both.fetch.is_empty());
-        apply(&mut tree, &mut outside, &both, NOW).unwrap().unwrap();
+        apply(&mut tree, &outside, &both, NOW).unwrap().unwrap();
         assert!(installed(&tree).is_empty());
         assert_eq!(read(&tree, "bin/app"), None);
     }
@@ -716,9 +786,7 @@ mod obtaining {
         let dir = tempfile::tempdir().unwrap();
         let (mut outside, mut tree) = world(dir.path(), Security::Default);
         let first = propose(&tree, &[install("app")]).unwrap();
-        apply(&mut tree, &mut outside, &first, NOW)
-            .unwrap()
-            .unwrap();
+        apply(&mut tree, &outside, &first, NOW).unwrap().unwrap();
 
         // nothing is newer: updating everything does nothing
         assert!(propose(&tree, &[Job::Upgrade]).unwrap().is_empty());
@@ -726,7 +794,7 @@ mod obtaining {
         outside.publish("a.example", "lib@2.0.0", "linux-arm64");
         // what the tree has not been told of by a refresh is not there
         assert!(propose(&tree, &[Job::Upgrade]).unwrap().is_empty());
-        tree.refresh(&mut outside, NOW).unwrap();
+        tree.refresh(&outside, NOW).unwrap();
 
         // installing something else leaves what is installed as it is
         let other = propose(&tree, &[install("tool")]).unwrap();
@@ -738,9 +806,7 @@ mod obtaining {
             assert_eq!(written(&proposal.operations), ["+lib@2.0.0", "-lib@1.0.0"]);
         }
         let update = propose(&tree, &[Job::Upgrade]).unwrap();
-        let updated = apply(&mut tree, &mut outside, &update, NOW)
-            .unwrap()
-            .unwrap();
+        let updated = apply(&mut tree, &outside, &update, NOW).unwrap().unwrap();
         assert_eq!(installed(&tree), ["app@1.0.0!", "lib@2.0.0"]);
         assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 2.0.0"));
 
@@ -752,13 +818,13 @@ mod obtaining {
         // reversing it puts back the build there was, from the cache: the
         // repository is not asked, and need not have it any more
         outside.stores.remove("a.example/main");
-        outside.reached.clear();
+        outside.reached.borrow_mut().clear();
         let back = propose_reversal(&tree, &updated).unwrap();
         assert_eq!(written(&back.operations), ["+lib@1.0.0", "-lib@2.0.0"]);
         assert_eq!(back.reverses, Some(updated));
         assert!(back.fetch.is_empty());
-        let reversed = apply(&mut tree, &mut outside, &back, NOW).unwrap().unwrap();
-        assert!(outside.reached.is_empty());
+        let reversed = apply(&mut tree, &outside, &back, NOW).unwrap().unwrap();
+        assert!(outside.reached.borrow().is_empty());
         assert_eq!(installed(&tree), ["app@1.0.0!", "lib@1.0.0"]);
         assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 1.0.0"));
         let transaction = tree
@@ -785,7 +851,7 @@ mod obtaining {
         let (mut outside, mut tree) = world(dir.path(), Security::Default);
         let proposal = propose(&tree, &[install("app")]).unwrap();
         outside.stores.remove("a.example/main");
-        let error = apply(&mut tree, &mut outside, &proposal, NOW).unwrap_err();
+        let error = apply(&mut tree, &outside, &proposal, NOW).unwrap_err();
         assert_eq!(error.code(), "no-such-repository");
         assert!(tree.state().unwrap().transactions().unwrap().is_empty());
         assert_eq!(read(&tree, "bin/lib"), None);
@@ -794,11 +860,11 @@ mod obtaining {
     #[test]
     fn a_transaction_that_did_not_finish_is_taken_up_again() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut outside, mut tree) = world(dir.path(), Security::Default);
+        let (outside, mut tree) = world(dir.path(), Security::Default);
         let proposal = propose(&tree, &[install("app")]).unwrap();
         // begun, and not done
         let ids = [id("lib@1.0.0"), id("app@1.0.0")];
-        let got = obtain(&tree, &mut outside, &ids, NOW).unwrap();
+        let got = obtain(&tree, &outside, &ids, NOW).unwrap();
         let transaction = "3NnzQ7g1lKPBDW6SDpUWZGSOIGd".parse().unwrap();
         tree.begin(
             &transaction,
@@ -811,22 +877,22 @@ mod obtaining {
         .unwrap();
 
         // nothing else is applied meanwhile
-        let error = apply(&mut tree, &mut outside, &proposal, NOW).unwrap_err();
+        let error = apply(&mut tree, &outside, &proposal, NOW).unwrap_err();
         assert_eq!(error.code(), "unfinished-transaction");
 
         // an archive that is gone from the cache is fetched again
         std::fs::remove_file(&got[0].path).unwrap();
-        outside.reached.clear();
-        retry(&mut tree, &mut outside, &transaction, NOW).unwrap();
-        assert_eq!(outside.reached, ["a.example/main"]);
+        outside.reached.borrow_mut().clear();
+        retry(&mut tree, &outside, &transaction, NOW).unwrap();
+        assert_eq!(*outside.reached.borrow(), ["a.example/main"]);
         assert_eq!(installed(&tree), ["app@1.0.0!", "lib@1.0.0"]);
         assert_eq!(read(&tree, "bin/app").as_deref(), Some("app 1.0.0"));
 
         // and one that is done is not taken up
-        let error = retry(&mut tree, &mut outside, &transaction, NOW).unwrap_err();
+        let error = retry(&mut tree, &outside, &transaction, NOW).unwrap_err();
         assert_eq!(error.code(), "invalid-transaction");
         let unknown = "3NnzQ7hukquUC5KuGBoKjcxB2D9".parse().unwrap();
-        let error = retry(&mut tree, &mut outside, &unknown, NOW).unwrap_err();
+        let error = retry(&mut tree, &outside, &unknown, NOW).unwrap_err();
         assert_eq!(error.code(), "no-such-transaction");
     }
 
@@ -871,11 +937,9 @@ mod obtaining {
         );
 
         let proposal = propose(&tree, &[install("app")]).unwrap();
-        apply(&mut tree, &mut outside, &proposal, NOW)
-            .unwrap()
-            .unwrap();
+        apply(&mut tree, &outside, &proposal, NOW).unwrap().unwrap();
         outside.publish("a.example", "lib@2.0.0", "linux-arm64");
-        tree.refresh(&mut outside, NOW).unwrap();
+        tree.refresh(&outside, NOW).unwrap();
 
         // what is installed, the candidates from the newest, and the update
         let lib = status(&tree, &name("lib")).unwrap();
@@ -959,7 +1023,7 @@ mod obtaining {
         let address = "https://r.example/b.example/main".parse().unwrap();
         let entry = TrustEntry::new(address, [stable()].into());
         tree.state().unwrap().add_repository(&entry).unwrap();
-        tree.refresh(&mut outside, NOW).unwrap();
+        tree.refresh(&outside, NOW).unwrap();
         let code = |error: orbital::Error| error.code().to_string();
 
         // one package has the name: nobody is asked
@@ -1009,9 +1073,7 @@ mod obtaining {
             ]
         );
         let proposal = propose(&tree, &jobs).unwrap();
-        apply(&mut tree, &mut outside, &proposal, NOW)
-            .unwrap()
-            .unwrap();
+        apply(&mut tree, &outside, &proposal, NOW).unwrap().unwrap();
         assert_eq!(read(&tree, "bin/lib").as_deref(), Some("lib 1.0.0"));
 
         // what is installed of a name is what is removed or updated, and

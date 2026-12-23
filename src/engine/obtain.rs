@@ -8,9 +8,9 @@ use crate::{
     repository::{Metadata, Repository},
     tree::{Remote, Tree},
 };
-use opki::{Domain, DomainTrust, VerifyPolicy};
+use opki::{Domain, DomainTrust, KeyId, VerifyPolicy};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     path::{Path, PathBuf},
 };
@@ -26,16 +26,35 @@ pub struct Obtained {
     pub fetched: bool,
 }
 
+/// What gives a trust that has the certificates of more of some keys than the
+/// one it is given, or `None`.
+type Cover<'a> = dyn FnMut(&DomainTrust, &BTreeSet<KeyId>) -> Result<Option<DomainTrust>> + 'a;
+
 /// Whether the archive at `path` is the package `id`, made by its publisher
-/// and whole: its manifest verifies against `trust`, and its payload holds
-/// every file the manifest describes.
-fn check(path: &Path, id: &Id, trust: &DomainTrust, policy: &VerifyPolicy) -> Result<()> {
+/// and whole: its manifest verifies against the trust, and its payload holds
+/// every file the manifest describes. The trust is first made to cover the
+/// keys that signed it, with `cover`.
+fn check(
+    path: &Path,
+    id: &Id,
+    trust: &mut DomainTrust,
+    policy: &VerifyPolicy,
+    cover: &mut Cover<'_>,
+) -> Result<()> {
     let mut archive = Archive::open(File::open(path).map_err(io_at(path))?)?;
     if archive.manifest().header().id()? != *id {
         return Err(Error::InvalidArchive(format!(
             "{} is not the package {id}",
             path.display()
         )));
+    }
+    let signers: BTreeSet<KeyId> = archive
+        .manifest()
+        .signatures()
+        .map(crate::Signature::key_id)
+        .collect();
+    if let Some(more) = cover(trust, &signers)? {
+        *trust = more;
     }
     archive.manifest().verify(trust, policy)?;
     archive.check_contents()
@@ -60,8 +79,10 @@ fn discard(path: &Path) -> Result<()> {
 /// fetched and does not verify is deleted, and is an error.
 ///
 /// The publisher's trust is the tree's snapshot, looked up again where it
-/// has run out, as [`Tree::refresh`] does it. Nothing else is refreshed: a
-/// package is found in the copies of metadata the tree has.
+/// has run out, and with the certificates of the keys that signed a package
+/// looked up where it does not have them, as [`Tree::refresh`] does it.
+/// Nothing else is refreshed: a package is found in the copies of metadata
+/// the tree has.
 ///
 /// # Errors
 ///
@@ -75,7 +96,7 @@ fn discard(path: &Path) -> Result<()> {
 /// - What [`Remote::source`] and reading a repository give.
 pub fn obtain(
     tree: &Tree,
-    remote: &mut dyn Remote,
+    remote: &dyn Remote,
     ids: &[Id],
     now: OffsetDateTime,
 ) -> Result<Vec<Obtained>> {
@@ -92,15 +113,20 @@ pub fn obtain(
             let trust = tree.trust_of(&mut state, remote, publisher, now)?;
             trusts.insert(publisher.clone(), trust);
         }
-        let trust = &trusts[publisher];
+        let Some(trust) = trusts.get_mut(publisher) else {
+            continue;
+        };
         let dir = tree.archive_dir(publisher);
+        let mut cover = |trust: &DomainTrust, signers: &BTreeSet<KeyId>| {
+            tree.cover(&mut state, remote, trust, signers)
+        };
 
         for platform in accepts {
             let path = dir.join(format!("{}@{}-{platform}.opkg", id.name.name, id.version));
             if !path.is_file() {
                 continue;
             }
-            if check(&path, id, trust, &policy).is_ok() {
+            if check(&path, id, trust, &policy, &mut cover).is_ok() {
                 all.push(Obtained {
                     id: id.clone(),
                     path,
@@ -134,7 +160,7 @@ pub fn obtain(
                 let repository =
                     Repository::new(&*source, publisher.clone(), entry.address.name().clone());
                 let path = repository.fetch(&listed, &dir)?;
-                if let Err(error) = check(&path, id, trust, &policy) {
+                if let Err(error) = check(&path, id, trust, &policy, &mut cover) {
                     discard(&path)?;
                     return Err(error);
                 }

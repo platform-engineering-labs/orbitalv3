@@ -1117,7 +1117,14 @@ Work in opki and opki-go, not in orbital (change 4).
   again; the third, what reads; and the fourth, short names. **Short names** (decided
   2026-12-22): where one package has the name nobody is asked, where several have it
   somebody chooses, and without anybody to choose it is an error that lists them. A name to
-  remove or update is looked for among what is installed alone. What is chosen is not kept. `install`, `remove` and `update` by name wait for the object they are calls of.
+  remove or update is looked for among what is installed alone. What is chosen is not kept.
+  **A publisher's trust is found in two parts** (decided 2026-12-22): the roots by its name,
+  and the certificates of a key that signs by the key, which a signature names. Layer 6 was
+  built as if one lookup gave all of it, and its tests stood in for DNS with something that
+  did. Now a refresh is told the keys that signed what a repository lists before it verifies
+  any of it, looks up the ones the snapshot lacks, and verifies once; getting a package does
+  the same for the keys that signed it. What stands in for DNS in the tests gives roots by
+  name and a key's certificates by key, as DNS does. `install`, `remove` and `update` by name wait for the object they are calls of.
 
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.
@@ -1213,6 +1220,11 @@ through it, and each says only what its file may read.
   of an action by what the system has, which zps did and the Go orbital only notes. It is worth
   nothing until there is such an action.
 - **A `replaces` method,** version ranges, and the `ops://` client: each is under its layer.
+- **A list of a publisher's issuers in DNS, in opki** (noted 2026-12-22, to look at again).
+  opki publishes a publisher's roots under its name, and each other certificate under its
+  key, so an issuer is found only from a signer's certificate, and a signer only from a
+  signature. With the issuers listed beside the roots, everything but the signers would be
+  had from the publisher's name. It is a change to opki and to its records.
 - **Becoming root by something other than `sudo`** (put off 2026-12-22): a setting for the
   program that is run, for a system that has `doas` or `run0` and no `sudo`. To change a tree
   that root owns with no terminal to ask in, from a desktop program or an agent, would take a

@@ -15,7 +15,7 @@ use crate::{
     archive::{self, Archive},
     error::io_at,
 };
-use opki::{Digest, Domain, DomainTrust, VerifyPolicy};
+use opki::{Digest, Domain, DomainTrust, KeyId, VerifyPolicy};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
@@ -110,6 +110,10 @@ pub struct Check {
 /// which change each time it is fetched and decide nothing that lasts.
 fn trust_id(trust: &DomainTrust) -> String {
     let mut lasting = trust.clone();
+    // nor does the order the certificates were found in
+    lasting
+        .certs
+        .sort_by_key(|certificate| certificate.key_id());
     lasting.fetched_at = time::OffsetDateTime::UNIX_EPOCH;
     lasting.expires_at = time::OffsetDateTime::UNIX_EPOCH;
     Digest::of(lasting.to_json().as_bytes()).to_string()
@@ -276,6 +280,36 @@ impl<S: Source> Repository<S> {
         trust: &DomainTrust,
         policy: &VerifyPolicy,
     ) -> Result<Refreshed> {
+        self.refresh_covering(platform, kept, trust, policy, &mut |_| Ok(None))
+    }
+
+    /// As [`Repository::refresh`], with the trust made to cover the signers
+    /// of what is fetched before any of it is verified.
+    ///
+    /// A publisher's certificates are found a signer at a time, by the key a
+    /// signature names, so a trust may not yet have the certificates of the
+    /// keys that signed what a repository lists. `cover` is given the keys
+    /// that signed the packages that are to be verified, in order. It gives
+    /// a trust that has more of them, or `None` to keep the one it was
+    /// given. What is fetched is verified against that trust, and the copy
+    /// is noted as verified against it.
+    ///
+    /// `cover` is not called when nothing is fetched, or when every package
+    /// that was fetched was verified before.
+    ///
+    /// # Errors
+    ///
+    /// As [`Repository::refresh`], and what `cover` gives.
+    /// [`Error::NotOfRepository`] if the trust it gives is of another
+    /// publisher.
+    pub fn refresh_covering(
+        &self,
+        platform: Platform,
+        kept: &Path,
+        trust: &DomainTrust,
+        policy: &VerifyPolicy,
+        cover: &mut dyn FnMut(&BTreeSet<KeyId>) -> Result<Option<DomainTrust>>,
+    ) -> Result<Refreshed> {
         if trust.domain != self.publisher {
             return Err(Error::NotOfRepository(format!(
                 "the trust is of {}, and the repository is of {}",
@@ -355,10 +389,15 @@ impl<S: Source> Repository<S> {
             }
         }
         let mut unverified = Vec::new();
+        let covered;
+        let mut trust = trust;
+        let mut trusted = trusted;
         {
             let mut metadata = Metadata::open(fetched.path())?;
             self.own(&metadata, platform)?;
             metadata.check()?;
+            let mut to_verify = Vec::new();
+            let mut signers = BTreeSet::new();
             for entry in metadata.all()? {
                 let id = entry.header.id()?;
                 let verified = before.get(&id.to_string()).is_some_and(|held| {
@@ -367,6 +406,23 @@ impl<S: Source> Repository<S> {
                 if verified {
                     continue;
                 }
+                signers.extend(entry.signatures.iter().map(Signature::key_id));
+                to_verify.push((id, entry));
+            }
+            if !signers.is_empty()
+                && let Some(more) = cover(&signers)?
+            {
+                if more.domain != self.publisher {
+                    return Err(Error::NotOfRepository(format!(
+                        "the trust is of {}, and the repository is of {}",
+                        more.domain, self.publisher
+                    )));
+                }
+                covered = more;
+                trust = &covered;
+                trusted = trust_id(trust);
+            }
+            for (id, entry) in to_verify {
                 if let Err(why) = entry.header.verify(&entry.signatures, trust, policy) {
                     metadata.forget(&id)?;
                     unverified.push(Unverified { id, why });

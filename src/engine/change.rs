@@ -322,7 +322,7 @@ fn installs(operations: &[Operation]) -> Vec<Id> {
 /// [`State::unfinished`](crate::tree::State::unfinished) gives.
 pub fn apply(
     tree: &mut Tree,
-    remote: &mut dyn Remote,
+    remote: &dyn Remote,
     proposal: &Proposal,
     now: OffsetDateTime,
 ) -> Result<Option<TransactionId>> {
@@ -357,7 +357,7 @@ pub fn apply(
 /// open, and what [`obtain`] and [`Tree::resume`] give.
 pub fn retry(
     tree: &mut Tree,
-    remote: &mut dyn Remote,
+    remote: &dyn Remote,
     id: &TransactionId,
     now: OffsetDateTime,
 ) -> Result<()> {
