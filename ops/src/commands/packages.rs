@@ -8,7 +8,7 @@ use crate::{
 };
 use orbital::{
     Action, Platform, Reference, Request,
-    engine::{Dependents, InstallTarget, Orbital, Proposal, Treefile},
+    engine::{Dependents, InstallTarget, Orbital, Proposal, Treefile, foundation::on_behalf},
 };
 use serde_json::{Value, json};
 
@@ -40,6 +40,42 @@ fn refreshed(out: &Out, orbital: &mut Orbital) -> Result<()> {
     Ok(())
 }
 
+/// Register a tree that was just created, under the name that was given or
+/// the first of `default`, `default-2`, … that is free, and make it current
+/// where no tree is. Failing to is said, and stops nothing: the tree is there.
+fn register(out: &Out, root: &std::path::Path, name: Option<&str>) -> Result<()> {
+    let mut registry = super::trees::registry()?;
+    if registry.find(root)?.is_some() {
+        return Ok(());
+    }
+    let wanted = name.unwrap_or("default");
+    let candidates = std::iter::once(wanted.to_string())
+        .chain((2..=9).map(|n| format!("{wanted}-{n}")))
+        // a name that was asked for is the only one tried
+        .take(if name.is_some() { 1 } else { 9 });
+    for candidate in candidates {
+        let candidate: orbital::Name = parse(&candidate)?;
+        match registry.add(&candidate, root) {
+            Ok(()) => {
+                if registry.current()?.is_none() {
+                    registry.switch(&candidate)?;
+                }
+                super::trees::say_path(out);
+                return Ok(());
+            }
+            Err(orbital::Error::TreeExists(_)) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if !out.is_json() {
+        eprintln!(
+            "{} the tree was created but not registered: register it with `ops tree add`",
+            out.note("warning:")
+        );
+    }
+    Ok(())
+}
+
 pub fn run(cli: &Cli, out: &Out) -> Result<()> {
     match &cli.command {
         Command::Install(install) => {
@@ -60,12 +96,30 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             let proposal = orbital.propose_update(&names(&update.packages)?)?;
             carry_out(cli, out, &mut orbital, &proposal)
         }
-        Command::Apply { file } => {
-            let file = Treefile::load(file)?;
-            let mut orbital = super::tree(cli, out)
-                .writable()
-                .switch_user()
-                .with_treefile(&file)?;
+        Command::Apply { file, name } => {
+            // from standard input, it is kept as a file for as long as it is read
+            let kept;
+            let file = match file.as_os_str() == "-" {
+                true => {
+                    let mut text = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+                    kept = tempfile::tempdir()?;
+                    let path = kept.path().join("Treefile");
+                    std::fs::write(&path, text)?;
+                    Treefile::load(&path)?
+                }
+                false => Treefile::load(file)?,
+            };
+            let open = super::tree(cli, out);
+            let created = !open.ready();
+            let mut orbital = open.writable().switch_user().with_treefile(&file)?;
+            // A tree that was just created is registered, as `tree init` does.
+            // The registry is the user's: what sudo runs registers nothing.
+            if created && !on_behalf() {
+                register(out, orbital.path(), name.as_deref())?;
+            }
+            // what the repositories have is fetched before anything is planned
+            refreshed(out, &mut orbital)?;
             let proposal = orbital.propose_treefile(&file)?;
             carry_out(cli, out, &mut orbital, &proposal)
         }

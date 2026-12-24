@@ -212,9 +212,8 @@ Features choose what is compiled. All are on by default but `s3` and `dns`.
 
 Without any, the crate is the model alone and does no I/O.
 
-Pkl is evaluated by [our fork](https://github.com/platform-engineering-labs/pklr) of
-[pklr](https://github.com/jdx/pklr), which has `pkl:semver` and keeps methods apart from
-properties and types, as Pkl does.
+Pkl is evaluated by [pklr](https://github.com/jdx/pklr), from version 8.0.0, which has
+`pkl:semver` and keeps methods apart from properties and types, as Pkl does.
 
 ## Use
 

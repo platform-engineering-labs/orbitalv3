@@ -18,7 +18,7 @@ use std::path::PathBuf;
 /// The user's registry. The first time it is asked for, it adopts the tree
 /// ops is in, where it is in one: that tree is in it, as `default`, and is
 /// the current tree.
-fn registry() -> Result<Registry> {
+pub(super) fn registry() -> Result<Registry> {
     let dir = user_dir()?;
     let made = Registry::open(&dir)?.is_none();
     let program = std::env::current_exe().ok();
@@ -36,7 +36,7 @@ fn bin_of_current() -> Result<PathBuf> {
 
 /// Say the line to add to a `PATH` that the current tree's programs are not
 /// on. It is said on standard error, and not to a program.
-fn say_path(out: &Out) {
+pub(super) fn say_path(out: &Out) {
     let Ok(bin) = bin_of_current() else { return };
     let on_path = std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir == bin));

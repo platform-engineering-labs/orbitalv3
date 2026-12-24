@@ -41,10 +41,17 @@ pub enum Command {
         change: Plan,
     },
     /// Install and remove packages so the tree matches a Treefile.
+    ///
+    /// The tree is created if it does not exist. Its repositories are set to the
+    /// Treefile's, and packages are installed and removed until the tree has exactly the
+    /// packages the Treefile lists, plus their dependencies.
     Apply {
-        /// Path to the Treefile.
+        /// Path to the Treefile, or - to read it from standard input.
         #[arg(default_value = "Treefile")]
         file: PathBuf,
+        /// Name to register the tree under if it is created [default: default].
+        #[arg(long)]
+        name: Option<String>,
     },
     /// Download package archives to a directory without installing them.
     Fetch(Fetch),

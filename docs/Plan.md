@@ -100,10 +100,9 @@ These are decided.
     on a database at once destroy it, and Go uses SQLite. What was found is under layer 5.
   - **In Go:** `modernc.org/sqlite`, which needs no cgo.
 - **Pkl is evaluated in-process, with no `pkl` binary shipped.**
-  - **In Rust:** `pklr`, which opki uses, from
-    [our fork](https://github.com/platform-engineering-labs/pklr), which has `pkl:semver`, which
-    orbital's Pkl files need (decided 2026-12-21). Orbital pins a commit of the fork's `main`.
-    The check and the fork are under layer 3.
+  - **In Rust:** `pklr`, which opki uses, from crates.io at 8.0.0 or later, which has
+    `pkl:semver`, which orbital's Pkl files need. Until 2026-12-24 it was a fork of ours
+    (decided 2026-12-21): what the fork was for, and the return to upstream, are under layer 3.
   - **In Go:** orbital-go reads `tree.pkl`. It uses `pkl-go` built against the new libpkl, in
     place of running the `pkl` binary as `pkl-go` does today.
 - **The Go port follows each layer,** not the whole Rust rewrite. This finds format rules that are
@@ -442,6 +441,11 @@ Work in opki and opki-go, not in orbital (change 4).
     is a `Dynamic`, and a call still names more than a method. The Opkgfile case `no-name`
     fails on it. **We stay on the fork.** If that changes, the Go side's libpkl is to be the
     version of Pkl that upstream pklr is measured against.
+  - **Back on upstream** (2026-12-24). pklr 8.0.0 has what the fork was for: methods apart
+    from properties, and an undefined inherited property refused. Orbital takes `pklr` 8.0.0
+    from crates.io, and every test passes on it, the Opkgfile case `no-name` among them. It is
+    measured against Pkl 0.33.1, which is the libpkl the Go side builds. The fork is no longer
+    used. The releases v0.1.0 to v0.4.0 pin a commit of it.
   - **Not chosen:** libpkl from Rust, whose packaging has not been looked at, and shipping the
     `pkl` binary, which the plan set out to avoid.
 - **Built in Rust** (2026-12-21), and in Go without Opkgfiles (2026-12-22): the format, reading, checking,

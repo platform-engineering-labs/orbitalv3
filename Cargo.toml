@@ -53,11 +53,11 @@ opki = { git = "https://github.com/platform-engineering-labs/opki", tag = "v0.3.
 pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.0" }
 # The solver that solving is done with: one answer, the same in every implementation.
 osat = { git = "https://github.com/platform-engineering-labs/osat", tag = "v0.2.0", optional = true }
-# Evaluates Opkgfiles. Our fork, which has `pkl:semver`, which Opkgfiles write
+# Evaluates Opkgfiles. From 8.0.0 it has `pkl:semver`, which Opkgfiles write
 # their versions with, and refuses an Opkgfile that leaves a required property
 # out. No HTTP and no packages: an Opkgfile reads its schema from this crate
 # and files beside it.
-pklr = { git = "https://github.com/platform-engineering-labs/pklr", rev = "1b8fd9eed94c2494b1cb074626bdc676d5206020", default-features = false, features = ["native-io"], optional = true }
+pklr = { version = "8.0.0", default-features = false, features = ["native-io"], optional = true }
 serde_json = { version = "1.0.157", optional = true }
 # Where a payload is put while an archive is built, and the file an archive is
 # written to before it takes its name.

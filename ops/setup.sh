@@ -3,6 +3,7 @@
 #
 #   curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
 #   sh setup.sh [--yes] [--name NAME] [--path PATH] [--repo ADDRESS] [--channel CHANNEL]
+#               [--treefile FILE]
 #
 # What it does:
 #   1. Looks up the publisher's signature records for `ops` in DNS, over HTTPS,
@@ -12,11 +13,13 @@
 #   2. Picks the newest version published for this machine's platform.
 #   3. Downloads that binary from the URL in the record.
 #   4. Checks its SHA-512 against the record and stops if they differ.
-#   5. Creates a tree (asking where), adds the publisher's repository to it,
-#      and installs the `ops` package of that version into the tree. The
-#      downloaded binary is only used to do this. A tree that already exists at
-#      the path is reused. `sudo` is used when the path is not writable, as
-#      with the default, /opt/pel.
+#   5. Creates a tree (asking where) with `ops apply` and a Treefile. Without
+#      one of your own, the Treefile is the publisher's repository and the
+#      `ops` package of that version; with --treefile or OPS_TREEFILE the tree
+#      is made to match yours, and has `ops` in it only if yours lists it. The
+#      downloaded binary is only used to do this. A tree that already exists
+#      is reused. `sudo` is used when the path is not writable, as with the
+#      default, /opt/pel.
 #   6. Makes it your current tree and prints the line to add to your PATH.
 #
 # It verifies a digest, not a signature: the digest comes from the publisher's
@@ -40,6 +43,9 @@ REPOSITORY="${OPS_REPOSITORY:-https://hub.platform.engineering/ops/platform.engi
 CHANNEL="${OPS_CHANNEL:-stable}"
 NAME="default"
 TREE=""
+# A Treefile that says what the tree holds: a path, - for standard input, or
+# in OPS_TREEFILE either a path or the Treefile's text.
+TREEFILE="${OPS_TREEFILE:-}"
 YES=""
 
 say() { printf '%s\n' "$*" >&2; }
@@ -57,11 +63,20 @@ Options:
       --path PATH    Directory to create the tree in [default: /opt/pel]
       --repo ADDRESS Repository to install ops from
       --channel NAME Channel to install from [default: stable]
+      --treefile FILE
+                     Make the tree match this Treefile instead of installing
+                     ops: its repositories and exactly its packages. Use - to
+                     read it from standard input (not with `curl | sh`)
   -h, --help         Print this help
 
-Environment: OPS_AUTHORITY, OPS_PACKAGE, OPS_REPOSITORY, OPS_CHANNEL,
-OPS_SETUP_RESOLVERS override the publisher, package, repository, channel and
-DNS-over-HTTPS resolvers.
+Without --treefile, a new tree gets the publisher's repository and the ops
+package. An existing tree keeps what it has, and ops is installed or updated.
+
+Environment:
+  OPS_TREEFILE         A Treefile: a path, or the Treefile's text
+  OPS_AUTHORITY, OPS_PACKAGE, OPS_REPOSITORY, OPS_CHANNEL, OPS_SETUP_RESOLVERS
+                       Override the publisher, package, repository, channel
+                       and DNS-over-HTTPS resolvers
 USAGE
 }
 
@@ -72,6 +87,7 @@ while [ $# -gt 0 ]; do
     --path) [ $# -ge 2 ] || die "--path requires a value"; TREE="$2"; shift ;;
     --repo) [ $# -ge 2 ] || die "--repo requires a value"; REPOSITORY="$2"; shift ;;
     --channel) [ $# -ge 2 ] || die "--channel requires a value"; CHANNEL="$2"; shift ;;
+    --treefile) [ $# -ge 2 ] || die "--treefile requires a value"; TREEFILE="$2"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
@@ -212,43 +228,68 @@ if [ ! -w "$above" ] && [ "$(id -u)" -ne 0 ]; then
   AS="sudo"
 fi
 
-# A tree that is already there is reused if this ops can read it. One it
-# cannot read is most likely from an older Orbital, and is left alone.
-if [ -e "$TREE/.ops" ]; then
-  if "$WORK/ops" --tree "$TREE" tree config >/dev/null 2>&1; then
-    say "Using the existing tree at $TREE"
+# What the tree is to hold. A Treefile that was given says all of it. Without
+# one, a new tree gets the publisher's repository and the ops package.
+SUPPLIED=""
+if [ -n "$TREEFILE" ]; then
+  SUPPLIED=1
+  if [ "$TREEFILE" = "-" ]; then
+    cat > "$WORK/Treefile"
+  elif [ -f "$TREEFILE" ]; then
+    cp "$TREEFILE" "$WORK/Treefile"
   else
-    die "$TREE holds a tree this version of ops cannot read (it may be from an older Orbital). Choose another location with --path, or move that tree away first"
+    # not a file: the Treefile itself, as OPS_TREEFILE may hold it
+    printf '%s\n' "$TREEFILE" > "$WORK/Treefile"
   fi
 else
-  # a name that is already registered to another tree cannot be used again
-  if [ -z "$AS" ] && [ "$(id -u)" -ne 0 ]; then
-    for name in "$NAME" "$NAME-2" "$NAME-3" "$NAME-4" "$NAME-5"; do
-      "$WORK/ops" --json tree list 2>/dev/null | grep -Fq "\"name\":\"$name\"" || { NAME="$name"; break; }
-    done
-  fi
-  # tree init prints the PATH line itself when it registers the tree
-  $AS "$WORK/ops" tree init "$NAME" "$TREE" 2>"$WORK/init.err" || { cat "$WORK/init.err" >&2; exit 1; }
-  grep -v 'PATH' "$WORK/init.err" >&2 || true
+  cat > "$WORK/Treefile" <<TREEFILE
+amends "orbital:/treefile.pkl"
+
+repositories {
+  new {
+    address = "$REPOSITORY"
+    channels { "$CHANNEL" }
+  }
+}
+
+packages {
+  "$PACKAGE@$VERSION"
+}
+TREEFILE
 fi
 
-# Add the repository unless the tree already has it, then install ops into
-# the tree as a package, so it is updated like any other package.
-REPO_NAME="$(printf '%s' "$REPOSITORY" | awk -F/ '{ print $(NF-1) "/" $NF }')"
-if "$WORK/ops" --tree "$TREE" --json repo list 2>/dev/null | grep -Fq "\"repository\":\"$REPO_NAME\""; then
-  say "Repository $REPO_NAME is already in the tree"
-else
-  $AS "$WORK/ops" --tree "$TREE" repo add "$REPOSITORY" --channel "$CHANNEL"
+# A tree that is already there must be one this ops can read. One it cannot
+# read is most likely from an older Orbital, and is left alone.
+EXISTS=""
+if [ -e "$TREE/.ops" ]; then
+  "$WORK/ops" --tree "$TREE" tree config >/dev/null 2>&1 ||
+    die "$TREE holds a tree this version of ops cannot read (it may be from an older Orbital). Choose another location with --path, or move that tree away first"
+  EXISTS=1
 fi
-$AS "$WORK/ops" --tree "$TREE" refresh
-$AS "$WORK/ops" --tree "$TREE" --yes install "$PACKAGE@$VERSION"
-[ -x "$TREE/bin/ops" ] || die "installing $PACKAGE@$VERSION did not create $TREE/bin/ops"
+
+if [ -n "$SUPPLIED" ] || [ -z "$EXISTS" ]; then
+  # `ops apply` creates the tree if needed, sets its repositories, and installs
+  # and removes packages until the tree matches the Treefile exactly.
+  [ -z "$EXISTS" ] || say "Applying the Treefile to the existing tree at $TREE"
+  $AS "$WORK/ops" --tree "$TREE" --yes apply "$WORK/Treefile" --name "$NAME"
+else
+  # An existing tree and no Treefile: the tree may hold other packages by now,
+  # so nothing is removed. ops is installed or brought up to this version.
+  say "Using the existing tree at $TREE"
+  $AS "$WORK/ops" --tree "$TREE" refresh
+  $AS "$WORK/ops" --tree "$TREE" --yes install "$PACKAGE@$VERSION"
+fi
+if [ -z "$SUPPLIED" ]; then
+  [ -x "$TREE/bin/ops" ] || die "installing $PACKAGE@$VERSION did not create $TREE/bin/ops"
+fi
 
 # Make the tree the user's current one, with the ops that is now in it. This
 # is a convenience: if it fails, ops is still installed, so it only warns.
 CURRENT=""
 if [ "$(id -u)" -ne 0 ]; then
+  # the ops in the tree, or the downloaded one for a tree that has none
   ops="$TREE/bin/ops"
+  [ -x "$ops" ] || ops="$WORK/ops"
   # already registered (or adopted on this first use of the registry)?
   if "$ops" tree switch "$TREE" 2>"$WORK/switch.err"; then
     CURRENT=1
@@ -266,13 +307,17 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 say ""
-say "Installed ops $VERSION in $TREE"
-if [ -n "$CURRENT" ]; then
-  say "$TREE is now your current tree. Run \`ops --help\` to get started."
-elif [ "$(id -u)" -eq 0 ]; then
-  say "Run $TREE/bin/ops, or as your own user run \`$TREE/bin/ops tree switch $TREE\` to make it your current tree."
+if [ -n "$SUPPLIED" ]; then
+  say "Applied the Treefile to $TREE"
 else
-  say "warning: could not make $TREE your current tree. Run \`$TREE/bin/ops tree add NAME $TREE\` and then \`$TREE/bin/ops tree switch NAME\`."
+  say "Installed ops $VERSION in $TREE"
+fi
+if [ -n "$CURRENT" ]; then
+  say "$TREE is now your current tree. Its programs are in $TREE/bin."
+elif [ "$(id -u)" -eq 0 ]; then
+  say "Its programs are in $TREE/bin."
+else
+  say "warning: could not make $TREE your current tree. Its programs are in $TREE/bin."
 fi
 
 exit 0
