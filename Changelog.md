@@ -3,6 +3,23 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.5.0 - 2026-12-24
+
+- `ops apply` is the way a tree is bootstrapped. It refreshes before it plans, which it did not,
+  so it now works on a tree it has just created. `ops apply -` reads the Treefile from standard
+  input. A tree that `apply` creates is registered, under `--name` or the first free of
+  `default`, `default-2` and so on, and the line to add to `PATH` is printed.
+- `setup.sh` creates the tree with `ops apply` and a Treefile. `--treefile FILE` or `OPS_TREEFILE`
+  (a path, or the Treefile's text) makes the tree match a Treefile of your own, with `ops` in it
+  only if the Treefile lists it. Without one, a new tree gets the publisher's repository and
+  `ops`, and an existing tree keeps what it has.
+- `setup.sh` reuses a tree that is already at the path, and refuses one this `ops` cannot read,
+  such as a tree from an older Orbital. A download of the script that is cut off runs nothing.
+  Its messages are rewritten, `--help` works when it is piped to `sh`, and it ends with a summary.
+- `ops tree init` refuses a name that is already registered before it creates anything.
+- `ops` calls itself the Orbital Package System.
+- Pkl is evaluated by upstream `pklr` 8.0.0 from crates.io, and no longer by a fork.
+
 ## v0.4.0 - 2026-12-24
 
 - Every error, warning and result message is rewritten in plain technical English, in the library
