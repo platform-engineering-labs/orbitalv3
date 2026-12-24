@@ -1273,6 +1273,12 @@ for S3 uses what the machine has, or nothing.
   use to a person. Each reason now has words as well as its one form: a job says what it
   asks, "a.example/app is to be installed", and where it is the only reason, that no package
   there is does that. The form the test vectors hold is as it was. In Rust and in Go.
+- **TODO: list the GitHub Action on the Marketplace** (asked for 2026-12-24).
+  [setup-orbital](https://github.com/platform-engineering-labs/setup-orbital) is released, as
+  v0.1.0, and is not listed. It waits for this repository to be renamed from `orbitalv3`. The
+  action names this repository in its README and in the workflow that takes `setup.sh` from
+  its releases (`SOURCE` in `sync.yml`), so both change with the name, and then it is listed
+  from the page of one of its releases.
 - **TODO: registering a tree that is created, in the library** (asked for 2026-12-24). A tree
   that `ops apply` or `ops tree init` creates is registered, made current where none is, and
   the line for the `PATH` is said. That is done in `ops`, so a program that embeds the library,
@@ -1383,6 +1389,11 @@ for S3 uses what the machine has, or nothing.
     publish the program's signatures, before anything can be installed from the repository.
     So the first releases build opki from source, as now, and the workflow is changed to
     install it once it is published.
+    - **Done 2026-12-24.** opki v0.4.1 is the package `platform.engineering/opki`, in
+      `platform.engineering/pel`, for the three platforms. Its release builds and signs it with
+      `ops` from the setup-orbital action, and publishes it. The circle is gone another way:
+      since v0.2.0 the release of `ops` publishes the program's signatures with
+      `ops bootstrap`, and does not use opki at all.
   - **TODO: where the program for Linux is built** (looked at 2026-12-23, and left as it is
     for now). It is built on GitHub's Ubuntu 22.04 machines, so it runs where the C library
     is 2.35 or newer. Ubuntu 22.04 gets security updates until about May 2027, but GitHub
