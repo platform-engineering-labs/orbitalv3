@@ -1273,6 +1273,12 @@ for S3 uses what the machine has, or nothing.
   use to a person. Each reason now has words as well as its one form: a job says what it
   asks, "a.example/app is to be installed", and where it is the only reason, that no package
   there is does that. The form the test vectors hold is as it was. In Rust and in Go.
+- **TODO: registering a tree that is created, in the library** (asked for 2026-12-24). A tree
+  that `ops apply` or `ops tree init` creates is registered, made current where none is, and
+  the line for the `PATH` is said. That is done in `ops`, so a program that embeds the library,
+  as formae will, gets the tree, its repositories and its packages from `apply_treefile`
+  (`ApplyTreefile` in Go) and has to register the tree itself. It could move into the library
+  in both languages. Not until an embedder needs it.
 - **TODO: a new tree's repositories** (to look at again, 2026-12-23). `ops tree init` makes a
   tree with no repository, and `setup.sh` adds the default one after. To decide: whether
   `tree init` gives a new tree the default repository itself, or takes a flag that says which

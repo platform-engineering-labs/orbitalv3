@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
 #   sh setup.sh [--yes] [--name NAME] [--path PATH] [--repo ADDRESS] [--channel CHANNEL]
-#               [--treefile FILE]
+#               [--treefile FILE] [--version VERSION] [--no-register]
 #
 # What it does:
 #   1. Looks up the publisher's signature records for `ops` in DNS, over HTTPS,
@@ -46,6 +46,10 @@ TREE=""
 # A Treefile that says what the tree holds: a path, - for standard input, or
 # in OPS_TREEFILE either a path or the Treefile's text.
 TREEFILE="${OPS_TREEFILE:-}"
+# The version of ops to download: the newest, unless one is asked for.
+WANT_VERSION="${OPS_VERSION:-}"
+# Whether the tree is registered and made the user's current tree.
+REGISTER=1
 YES=""
 
 say() { printf '%s\n' "$*" >&2; }
@@ -67,6 +71,10 @@ Options:
                      Make the tree match this Treefile instead of installing
                      ops: its repositories and exactly its packages. Use - to
                      read it from standard input (not with `curl | sh`)
+      --version VERSION
+                     Version of ops to download [default: the newest published]
+      --no-register  Do not register the tree or make it your current tree,
+                     as on a build machine
   -h, --help         Print this help
 
 Without --treefile, a new tree gets the publisher's repository and the ops
@@ -74,6 +82,7 @@ package. An existing tree keeps what it has, and ops is installed or updated.
 
 Environment:
   OPS_TREEFILE         A Treefile: a path, or the Treefile's text
+  OPS_VERSION          Version of ops to download
   OPS_AUTHORITY, OPS_PACKAGE, OPS_REPOSITORY, OPS_CHANNEL, OPS_SETUP_RESOLVERS
                        Override the publisher, package, repository, channel
                        and DNS-over-HTTPS resolvers
@@ -88,6 +97,8 @@ while [ $# -gt 0 ]; do
     --repo) [ $# -ge 2 ] || die "--repo requires a value"; REPOSITORY="$2"; shift ;;
     --channel) [ $# -ge 2 ] || die "--channel requires a value"; CHANNEL="$2"; shift ;;
     --treefile) [ $# -ge 2 ] || die "--treefile requires a value"; TREEFILE="$2"; shift ;;
+    --version) [ $# -ge 2 ] || die "--version requires a value"; WANT_VERSION="${2#v}"; shift ;;
+    --no-register) REGISTER="" ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
@@ -176,10 +187,14 @@ CHOSEN="$(
     [ "$(tag "$record" arch)" = "$ARCH" ] || continue
     version="$(tag "$record" ver)"
     printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || continue
+    [ -z "$WANT_VERSION" ] || [ "$version" = "$WANT_VERSION" ] || continue
     printf '%s %s\n' "$version" "$record"
   done | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
 )"
-[ -n "$CHOSEN" ] || die "$AUTHORITY has not published ops for $OS-$ARCH"
+if [ -z "$CHOSEN" ]; then
+  [ -z "$WANT_VERSION" ] || die "$AUTHORITY has not published ops $WANT_VERSION for $OS-$ARCH"
+  die "$AUTHORITY has not published ops for $OS-$ARCH"
+fi
 VERSION="${CHOSEN%% *}"
 RECORD="${CHOSEN#* }"
 URI="$(tag "$RECORD" u)"
@@ -271,7 +286,16 @@ if [ -n "$SUPPLIED" ] || [ -z "$EXISTS" ]; then
   # `ops apply` creates the tree if needed, sets its repositories, and installs
   # and removes packages until the tree matches the Treefile exactly.
   [ -z "$EXISTS" ] || say "Applying the Treefile to the existing tree at $TREE"
-  $AS "$WORK/ops" --tree "$TREE" --yes apply "$WORK/Treefile" --name "$NAME"
+  if [ -n "$REGISTER" ]; then
+    $AS "$WORK/ops" --tree "$TREE" --yes apply "$WORK/Treefile" --name "$NAME"
+  else
+    # `ops apply` registers a tree it creates. Given a registry of its own,
+    # which is deleted with the rest of the work directory, the user's is
+    # left untouched.
+    XDG_CONFIG_HOME="$WORK/config" $AS "$WORK/ops" --tree "$TREE" --yes apply "$WORK/Treefile" 2>"$WORK/apply.err" ||
+      { cat "$WORK/apply.err" >&2; exit 1; }
+    grep -v 'PATH' "$WORK/apply.err" >&2 || true
+  fi
 else
   # An existing tree and no Treefile: the tree may hold other packages by now,
   # so nothing is removed. ops is installed or brought up to this version.
@@ -286,7 +310,7 @@ fi
 # Make the tree the user's current one, with the ops that is now in it. This
 # is a convenience: if it fails, ops is still installed, so it only warns.
 CURRENT=""
-if [ "$(id -u)" -ne 0 ]; then
+if [ -n "$REGISTER" ] && [ "$(id -u)" -ne 0 ]; then
   # the ops in the tree, or the downloaded one for a tree that has none
   ops="$TREE/bin/ops"
   [ -x "$ops" ] || ops="$WORK/ops"
@@ -314,7 +338,7 @@ else
 fi
 if [ -n "$CURRENT" ]; then
   say "$TREE is now your current tree. Its programs are in $TREE/bin."
-elif [ "$(id -u)" -eq 0 ]; then
+elif [ -z "$REGISTER" ] || [ "$(id -u)" -eq 0 ]; then
   say "Its programs are in $TREE/bin."
 else
   say "warning: could not make $TREE your current tree. Its programs are in $TREE/bin."
