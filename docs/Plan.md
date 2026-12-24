@@ -1,6 +1,8 @@
 # Plan: Orbital in Rust, then orbital-go
 
-Written on 2026-12-20, revised on 2026-12-21. Nothing here is implemented yet.
+Written on 2026-12-20, revised on 2026-12-21, and brought into line with what is built on
+2026-12-24. On that day layers 0 to 7 and 9 are built and released, layer 8 is put off, and
+layer 10 is not started: the table under "How the work is layered" has each.
 
 The goal is to port [orbital](https://github.com/platform-engineering-labs/orbital) from Go to Rust
 and to finish it on the way: many ideas in the Go code base are started and not completed. The
@@ -39,7 +41,7 @@ These are decided. Each is placed in a layer below.
    - **Bootstrap record:** describes the signature action for a named thing in DNS. It carries a
      type, for example `type=opkg`.
 5. **Tree handling is refined** so that the metadata stored for installed packages works in more
-   situations. The design input for this is still to come.
+   situations. It was decided with layer 6, on 2026-12-22: see "What is installed" there.
 6. **Orbital bootstraps its own trees, and pel-manager is shut down.** This includes a Treefile
    that lists the packages to install, among other things.
    - **A tree's repositories become database records,** managed with CLI commands, and no longer a
@@ -47,7 +49,9 @@ These are decided. Each is placed in a layer below.
      shorthand or in full, its priority, its channels, a publish URI, a prune count and an enabled
      flag.
    - **Keys are fetched automatically through opki.** Nobody imports certificates by hand.
-   - **The default repositories are added when a tree is initialised.**
+   - **The default repositories are added when a tree is initialised.** Superseded
+     2026-12-24: `ops tree init` makes a tree with no repository, and a tree is given its
+     repositories by `ops apply` and a Treefile, which is how `setup.sh` makes one. See layer 9.
 7. **Channels are layered again.** A repository is used with a list of channels, not a single one.
    A tree following `dev` and `stable` sees the packages of both, so the dependencies of a
    development build do not have to be published to the `dev` channel as well.
@@ -67,22 +71,32 @@ and osat already followed:
 4. Port it to Go against the same vectors, with an interop job that fails when the two differ.
 5. Release both.
 
-| Layer | What it is | Rust | Go |
-|---|---|---|---|
-| 0 | Shared library | `pelz` | `pelz-go` |
-| 1 | Model: names, versions, requirements, platforms, headers, manifests, actions | `orbital` | `orbital-go` |
-| 2 | opki additions: the discovery and bootstrap records | `opki` | `opki-go` |
-| 3 | Archive: the `.opkg` format, build, read, validate, sign | `orbital` | `orbital-go` |
-| 4 | Solve: pool and the osat encoding | `orbital` | `orbital-go` |
-| 5 | Repository: metadata, layered channels, discovery, fetch and publish | `orbital` | `orbital-go` |
-| 6 | Tree: state, trust, cache, lock, transactions | `orbital` | `orbital-go` |
-| 7 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` |
-| 8 | Credentials: **put off** (2026-12-23), see the TODO at the end of this plan | `orbital` | `orbital-go` |
-| 9 | CLI and bootstrap | `ops` binary | none |
-| 10 | Cleanup: retiring pel-manager, and migration from v2 | `ops` binary | none |
+Step 5 was relaxed by the owner, by 2026-12-23, so that the thing could be tested: orbital and
+orbital-go were to be released only when every layer is done, and are released as 0.x, whose
+API may change in a minor release. Every release is cut by a workflow that is started by hand.
+
+| Layer | What it is | Rust | Go | Status on 2026-12-24 |
+|---|---|---|---|---|
+| 0 | Shared library | `pelz` | `pelz-go` | Built. pelz v0.2.0, pelz-go v0.1.0 |
+| 1 | Model: names, versions, requirements, platforms, headers, manifests, actions | `orbital` | `orbital-go` | Built in Rust and Go |
+| 2 | opki additions: the discovery and bootstrap records | `opki` | `opki-go` | Built. opki v0.4.1. opki-go lacks the newer record-planning functions: see layer 2 |
+| 3 | Archive: the `.opkg` format, build, read, validate, sign | `orbital` | `orbital-go` | Built in Rust and Go |
+| 4 | Solve: pool and the osat encoding | `orbital` | `orbital-go` | Built in Rust and Go |
+| 5 | Repository: metadata, layered channels, discovery, fetch and publish | `orbital` | `orbital-go` | Built in Rust and Go, without `ops://` |
+| 6 | Tree: state, trust, cache, lock, transactions | `orbital` | `orbital-go` | Built in Rust and Go |
+| 7 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` | Built in Rust and Go |
+| 8 | Credentials: **put off** (2026-12-23), see the TODO at the end of this plan | `orbital` | `orbital-go` | Put off |
+| 9 | CLI and bootstrap | `ops` binary | none | Built and released |
+| 10 | Cleanup: retiring pel-manager, and migration from v2 | `ops` binary | none | Not started |
 
 Layers 1 and 4 do no I/O. Layer 2 comes after layer 1 because the bootstrap record describes the
 signature action, which layer 1 defines.
+
+**Releases.** orbital: v0.1.0 and v0.2.0 on 2026-12-23, and v0.3.0, v0.4.0, v0.5.0, v0.5.1 and
+v0.5.2 on 2026-12-24. orbital-go: v0.4.0 on 2026-12-24, its first, numbered to match orbital;
+it has no v0.5.x, since no library code changed after v0.4.0. opki: v0.3.0 on 2026-12-23, and
+v0.4.0 and v0.4.1 on 2026-12-24. pelz: v0.1.0 on 2026-12-21 and v0.2.0 on 2026-12-24. What each
+release of orbital changed is in [Changelog.md](../Changelog.md).
 
 ## Decisions on approach
 
@@ -90,7 +104,8 @@ These are decided.
 
 - **A clean break in formats.** v3 does not read v2 archives, repositories or trees. Packages are
   rebuilt and republished. The last v2 release of `ops` gets an export command that writes a tree's
-  state as JSON, which v3 imports, so that no Rust code has to read bbolt.
+  state as JSON, which v3 imports, so that no Rust code has to read bbolt. Neither the export
+  nor the import is built: migration is layer 10, which is not started and not designed.
 - **SQLite replaces storm and bbolt everywhere:** tree state, the tree registry, the trust store and
   repository metadata. One schema file is shared by Rust and Go, and vectors include databases
   written by one side and read by the other.
@@ -109,7 +124,9 @@ These are decided.
   hard to implement in Go while they are still cheap to change.
 - **One crate with features,** as opki does: library `orbital`, binary `ops` behind a `cli` feature,
   and features for S3, HTTPS and DNS so that an embedder compiles only what it uses. In Go, features
-  become subpackages.
+  become subpackages. Superseded 2026-12-23 for the binary: `ops` is a crate of its own, `ops`,
+  in the same workspace, so that an embedder does not carry what a terminal needs. The library
+  is one crate with features, as said.
 - **Names.** The crate is `orbital` and the binary is `ops`. This repository is renamed from
   `orbitalv3` to `orbital` when everything is done.
 
@@ -188,7 +205,7 @@ Built and released on 2026-12-21.
   `solve.json` through it gives the same bytes.
 
 Both are public on GitHub and released as v0.1.0, with CI, the release workflows and the interop
-workflow passing.
+workflow passing. pelz v0.2.0 followed on 2026-12-24, on `pklr` 8.0.0; pelz-go is v0.1.0.
 
 ### Adoption
 
@@ -225,8 +242,9 @@ system `openssl` is LibreSSL 3.3 and cannot load an Ed25519 key.
 
 ## Later layers in outline
 
-These are scopes, not designs. Each is planned in detail when it starts. "Finishes" lists ideas the
-Go code starts and does not complete.
+These began as scopes, not designs, and each was planned in detail when it started: layers 1 to
+7 and 9 now also record what was decided and built. "Finishes" lists ideas the Go code starts
+and does not complete.
 
 ### Layer 1: model
 
@@ -296,8 +314,9 @@ What was decided while writing the rules, beyond the design changes above:
 - **Left for later layers:** the package file name, which depends on the repository layout
   (layer 5), and what `provides` means to the solver (layer 4).
 
-Both are pushed. Neither is released: orbital and orbital-go are released when every layer is
-done.
+Both are pushed. They were not to be released until every layer is done. That was relaxed, so
+that the thing could be tested: orbital is released since v0.1.0 on 2026-12-23, and orbital-go
+since v0.4.0 on 2026-12-24.
 
 ### Layer 2: opki additions
 
@@ -346,7 +365,8 @@ Work in opki and opki-go, not in orbital (change 4).
     `major.minor.patch` versions are published in this set, so that a script can compare them as
     three numbers.
   - **The publisher keeps the last few releases and prunes the rest.** A record set has a
-    ceiling: about 70 records of this size fit, which is some 17 releases on four platforms.
+    ceiling: about 70 records of this size fit, which is some 23 releases on the three
+    platforms that are built. The release of `ops` keeps the newest five.
   - **A build with no record is no longer published.** It is not invalid. An old `ops` that
     finds no record for itself says there is a newer one; it does not fail.
   - **Digests are in hex,** in opki's `sha512:…` form, so that `setup.sh` compares against
@@ -365,6 +385,12 @@ Work in opki and opki-go, not in orbital (change 4).
   - **Rules:** in opki's `Design.md`, under "DNS records".
   - **Not run:** the lookups against real DNS. They go through the same resolver as the
     certificate lookups, which has a live test; nothing is published under these names yet.
+    Since 2026-12-23 the signature records of `ops` are published, at
+    `ops._sig._opki.platform.engineering`, and are read from DNS by `setup.sh` and by
+    `ops bootstrap list`.
+  - **Since then:** opki v0.3.0 (2026-12-23), and v0.4.0 and v0.4.1 (2026-12-24), which are on
+    `pklr` 8.0.0. opki-go has not been given the newer functions that plan records:
+    `plan_signed`, `plan_withdrawn`, `plan_repos` and `only_certificates`.
 - **Left to orbital:**
   - **Layer 5:** that a repository URI ends in `/<publisher>/<reponame>`, matching the publisher
     looked up and the record's `n`.
@@ -422,7 +448,8 @@ Work in opki and opki-go, not in orbital (change 4).
   upstream does not move on what we need, and what upstream changes is taken into the fork
   when we want it.
   - **The fork** is [platform-engineering-labs/pklr](https://github.com/platform-engineering-labs/pklr).
-    Orbital pins a commit of its `main`.
+    Orbital pinned a commit of its `main` until 2026-12-24. It is no longer used: see "Back on
+    upstream" below. It was archived that day, and not deleted.
   - **What it changes.** Methods have a namespace of their own, as in Pkl, so a method may have
     the name of a property, a class or a type alias. `pkl:semver` is added, which needed that.
     A call names a method and nothing else. Five bugs are fixed, of which two matter here: a
@@ -439,13 +466,16 @@ Work in opki and opki-go, not in orbital (change 4).
     module that amends another is not refused for leaving a required property unset, a module
     that mirrors itself from two properties never returns, a `new` typed by an imported alias
     is a `Dynamic`, and a call still names more than a method. The Opkgfile case `no-name`
-    fails on it. **We stay on the fork.** If that changes, the Go side's libpkl is to be the
-    version of Pkl that upstream pklr is measured against.
+    fails on it. **We stay on the fork** (superseded 2026-12-24: see the next point). If that
+    changes, the Go side's libpkl is to be the version of Pkl that upstream pklr is measured
+    against.
   - **Back on upstream** (2026-12-24). pklr 8.0.0 has what the fork was for: methods apart
     from properties, and an undefined inherited property refused. Orbital takes `pklr` 8.0.0
     from crates.io, and every test passes on it, the Opkgfile case `no-name` among them. It is
     measured against Pkl 0.33.1, which is the libpkl the Go side builds. The fork is no longer
-    used. The releases v0.1.0 to v0.4.0 pin a commit of it.
+    used, and was archived the same day, not deleted: the releases v0.1.0 to v0.4.0 pin a
+    commit of it. Upstream is taken from v0.5.0. pelz v0.2.0 and opki v0.4.0 are on `pklr`
+    8.0.0 too, and orbital takes those from v0.5.2.
   - **Not chosen:** libpkl from Rust, whose packaging has not been looked at, and shipping the
     `pkl` binary, which the plan set out to avoid.
 - **Built in Rust** (2026-12-21), and in Go without Opkgfiles (2026-12-22): the format, reading, checking,
@@ -502,6 +532,7 @@ Work in opki and opki-go, not in orbital (change 4).
   - **Opkgfiles in Go** (2026-12-22) are the package `opkgfile`, on `pkl-go`, with the schema of
     this repository and the same limits: what may be imported and what may be read. It passes
     the Opkgfile vectors. How Pkl is linked is below, under "How orbital-go evaluates Pkl".
+    Since the same day it reaches `pkl-go` through the package `schema`: see "Pkl in one place".
 - **Whichever evaluates the files, for the Opkgfile schema:**
   - **Every rule is checked in Rust.** The Pkl schema gives defaults and early errors, and is
     not what validity rests on.
@@ -631,7 +662,7 @@ Work in opki and opki-go, not in orbital (change 4).
   - **Refresh** reports every failure as "no metadata" and returns success.
 - **Vectors:** metadata files written by each side and read by the other; publish, prune and yank
   sequences; what a given list of channels makes visible.
-- **Built in Rust so far** (2026-12-22): the metadata, with 37 cases in `metadata.json`; the
+- **Built in Rust** (2026-12-22), all of it but `ops://`: the metadata, with 37 cases in `metadata.json`; the
   store, in a directory and in memory; and a repository in a store: initialising, publishing,
   channels, yanking, pruning, `repair`, `gc`, `check`, refreshing and fetching, with tests of two
   publishers at once. Reading over HTTPS, with `ureq` and rustls. A server
@@ -645,7 +676,7 @@ Work in opki and opki-go, not in orbital (change 4).
   no credentials at all, a bucket is read as anybody may read it and is not written. A repository's address, and finding one from its shorthand with the
   records opki looks up, with 45 cases in `addresses.json`. The lookup itself is opki's and
   is not done here: this layer is given the records, as it is given trust and credentials.
-  For the record type, orbital now uses opki v0.2.0.
+  For the record type, orbital then used opki v0.2.0. It uses v0.4.0 since orbital v0.5.2.
 - **Built in Go** (2026-12-22): all of it, in `repository` and, for S3, `repository/s3store`,
   with `modernc.org/sqlite` and AWS's client for Go. It passes the 37 metadata cases and the 45
   address cases, and its own S3 tests against the bucket. Checked between the two:
@@ -767,7 +798,7 @@ Work in opki and opki-go, not in orbital (change 4).
 
 - **Scope:** tree state and the tree registry in SQLite, the trust store as opki snapshots, the
   cache, the lock, the providers and the transaction.
-- **Built so far, in Rust and in Go** (2026-12-22): the id of a transaction, with 24 cases; the
+- **Built, in Rust and in Go** (2026-12-22): the id of a transaction, with 24 cases; the
   registry of trees, with 18; the user's signing keys, with 8; and a tree's `tree.pkl`, with 25. A registry
   and a key store that each wrote are read and added to by the other, which orbital-go's
   Interop workflow runs. The setting for how many transactions can be reversed is called
@@ -777,7 +808,9 @@ Work in opki and opki-go, not in orbital (change 4).
   cannot change afterwards. Refusing was weighed, and so was setting the owner of each file
   that is written, which every place that writes one would have to remember. `ops` becomes
   the user and group of the tree's root before it opens the tree, and the library, which
-  only lets a tree's owner change it, has the function for that and does not call it. **Built since:** what is installed, in `state.db`, the paths that two packages
+  only lets a tree's owner change it, has the function for that and does not call it
+  (superseded the same day: the engine does it, for `ops` and for a program that embeds the
+  library alike, where switching user is asked for. See layer 7). **Built since:** what is installed, in `state.db`, the paths that two packages
   cannot both have, and the record of transactions. Putting a package's files in a tree and taking
   them out. The trust list and the trust
   snapshots, in `state.db`. Beginning a
@@ -792,7 +825,8 @@ Work in opki and opki-go, not in orbital (change 4).
   not use the network, and the resolver that reads DNS is added in layer 7. One repository
   that fails does not stop the others. With that, layer 6 is built.
 - **Design changes:** how a tree stores the metadata of installed packages (change 5). Design input
-  needed before this layer is planned.
+  was needed before this layer was planned. It was decided on 2026-12-22: see "What is
+  installed" below.
 - **Finishes, and does not** (decided 2026-12-22):
   - **Transactions.** The Go orbital has a log and a set of phases, and nothing that reverses a
     transaction or takes one up again. That is built: see below.
@@ -832,7 +866,8 @@ Work in opki and opki-go, not in orbital (change 4).
   priority, channels, publish URI, prune count, enabled flag. Trust snapshots fetched through opki are stored beside it, filled in
   automatically when a repository is added or refreshed. The Go orbital's `trust.db` and its
   manual import commands have no successor.
-  - **Provider switching.** Marked as needed in the provider factory.
+  - **Provider switching.** Marked as needed in the provider factory. It is not built: see
+    "Finishes, and does not" above.
 - **Installing and removing files, in full** (decided 2026-12-22, built in Rust and in Go). The
   Go orbital writes over whatever is at a path, takes an owner it cannot find to be root, and
   does not look at whether setting an owner or a mode worked. Now:
@@ -862,20 +897,28 @@ Work in opki and opki-go, not in orbital (change 4).
   - **The first run adopts the tree `ops` is in.** When `ops` is run from a tree, which is when
     its own binary is at `<root>/bin/ops` and `<root>` is a tree, and there is no `trees.db`,
     one is made with one entry, named `default`, for `<root>`, and `current` is made to point
-    at it. Where the binary is, is looked at for this and for nothing else.
+    at it. Where the binary is, is looked at for this and for nothing else (superseded
+    2026-12-24: see the next point).
   - **A command acts on the current tree,** unless `--tree` names another, by its name or its
     path. Run from a tree the registry does not have, `ops` says so and names `tree add`: it
-    does not act on that tree.
+    does not act on that tree. **Superseded 2026-12-24** (v0.3.0): a command acts on the tree
+    that is named, with `--tree` or `OPS_TREE`; or the tree the program's own file is in; or,
+    for a program in no tree, the current tree; or that is `no-tree`. The symlink says which
+    `ops` is run, since `current/bin` is on the `PATH`, and not which tree it acts on. See
+    layer 9, and `Design.md` under "The registry of trees".
   - **The symlink is the one record of which tree is current.** The registry holds names and
     paths, and the current tree is the entry the symlink points at. It is put in place whole.
   - **No tree is made without being asked.** With no registry and not run from a tree, `ops`
     says there is no tree and names `tree init`.
   - **An entry whose tree is gone stays,** is shown as missing, and is not acted on. There are
     no entries that are in no registry.
-  - **The commands:** `tree init <path>`, which makes a tree, registers it and makes it
-    current if none is; `tree add <path>`, which registers a tree that is there and does not
-    switch to it; `tree switch <name>`; `tree list`; `tree forget <name>`, which leaves the
-    files; and `tree destroy <name>`, which deletes them.
+  - **The commands:** `tree init <name> <path>`, which makes a tree, registers it and makes it
+    current if none is, and refuses a name that is registered already before it makes
+    anything; `tree add <name> <path>`, which registers a tree that is there and does not
+    switch to it; `tree switch <name or path>`, which warns where the tree has no `ops` and
+    says the line for the `PATH`; `tree list`; `tree forget <name>`, which leaves the files;
+    `tree destroy`, which deletes them; and `tree config`. `ops apply` makes a tree too, and
+    registers it: see layer 9.
 - **Read-only, or writable** (decided 2026-12-22), as the Go orbital has it, which is kept:
   - Every operation is one or the other. One that only reads opens the tree's databases to
     read, takes no lock, and works for any user on a tree that root owns: what is in a tree
@@ -888,7 +931,9 @@ Work in opki and opki-go, not in orbital (change 4).
     reads no registry. Root does not write in the user's directory.
   - The second run is given the user's environment, as now, since root does the fetching and
     a private repository needs the user's credentials. Once layer 8 is there, the first run
-    can find the credential and give only that.
+    can find the credential and give only that. Superseded the same day, under layer 7:
+    nothing of the environment is carried to the second run, and what a user has for
+    credentials once the program is root waits for the design that layer 8 was put off to.
   - **What a publisher does is not writable,** now that the keys are the user's: `opkg build`
     is the one that asked for it in the Go orbital, to sign, and takes nothing else from the
     tree.
@@ -921,6 +966,9 @@ Work in opki and opki-go, not in orbital (change 4).
       install what it removed, through the solver, which refuses with its reasons if
       something installed since needs what would go. It is a transaction of its own, which
       says what it reverses, and any transaction can be reversed, not only the last.
+      Superseded the same day, as built: a transaction is reversed only while every package
+      it changed is as it left it, and the solver says whether the rest allow it and does
+      not choose. See "Reversing a transaction" at the head of this layer.
     - **While a transaction is not finished, nothing else writes to the tree.** A writable
       operation refuses and names `transaction retry <id>`, which takes up at the first
       operation that is not done. `transaction abandon <id>` closes one that cannot be
@@ -984,7 +1032,8 @@ Work in opki and opki-go, not in orbital (change 4).
     store that others can read is refused.
   - **Root does not write in the user's directory,** whatever else is decided about `sudo`.
   - In CI, a key and its certificate are imported from the environment into the user's
-    directory, as `ops setup` imports them into the tree today, so that signing needs no tree.
+    directory, as the Go orbital's `ops setup` imports them into the tree, so that signing
+    needs no tree. Built as `ops keypair import --env`, which the release workflow uses.
   - **What is kept for a key** (decided 2026-12-22) is the private key and its certificate. opki
     signs with the key alone, and the certificate is in DNS, so it is not needed to sign: it
     is kept to look at, since it says whose the key is and until when. The publisher is read
@@ -1054,18 +1103,26 @@ Work in opki and opki-go, not in orbital (change 4).
     and what is no longer said is removed. A tree opened to read is left as it is, and so is
     one with a transaction open, until the next time.
   - **`ops` says none.** It adds the default repositories once, when it makes a tree, and
-    after that the list is changed only by what the user asks.
-  - **The library has no repository of its own.** The defaults are `ops`'s, and are handed in
-    when a tree is made.
+    after that the list is changed only by what the user asks. As built: `ops tree init`
+    makes a tree with no repository, and `ops` has no default of its own. A tree's
+    repositories are added with `ops repo add`, or are a Treefile's, which `ops apply` makes
+    the trust list be each time it is applied.
+  - **The library has no repository of its own.** The defaults were to be `ops`'s, handed in
+    when a tree is made. As built, the default is `setup.sh`'s, in the Treefile it gives a
+    new tree.
   - **Which repository is the default is not decided,** and waits for layer 9. The Go
     orbital's cannot be read by this one, so until its packages are published again it is a
-    test repository, which does not exist yet.
+    test repository, which does not exist yet. Decided 2026-12-23, in layer 9: the first
+    default repository is `platform.engineering/pel`, read at
+    `https://hub.platform.engineering/ops/platform.engineering/pel`. It is there, and is
+    temporary.
 - **Switching user is asked for when a tree is opened** (decided 2026-12-22), and is off unless
   it is. It takes the place of the Go orbital's `WithSudo`, whose name is not kept: pel-manager
   goes, and formae is changed to suit. It acts only on a tree that is opened to be changed:
   - a user on a tree that root owns: the program is run again as `sudo <the program> <the same
     arguments>`, in the place of the one that asked, so what follows the opening runs once, as
-    root. Without the option that is `privileged`;
+    root. Since 2026-12-24 it is run by its own file and told the tree, as `ops` says
+    `--tree` and the path. Without the option that is `privileged`;
   - root on a tree that a user owns: it becomes the tree's owner and then opens the tree.
     Without the option that is `not-owner`.
 
@@ -1093,7 +1150,9 @@ Work in opki and opki-go, not in orbital (change 4).
     by a user it is not of, so root does not use or write a user's keys.
   - **To look at in layer 9:** the registry of trees is in the user's directory too, and
     where `sudo` keeps the user's home, root making or switching a tree would leave files
-    there that are root's.
+    there that are root's. Answered 2026-12-24: what `sudo` runs for somebody reads no
+    registry and writes none, and the registry stays the user's. See layer 9. It has not
+    been tried as root.
   - **To answer in layer 8:** a user who installs from a private repository into a tree that
     root owns is root by the time the repository is read, and what the user has for
     credentials, in their home or their environment, is not there.
@@ -1104,8 +1163,8 @@ Work in opki and opki-go, not in orbital (change 4).
   and the os and arch. Applying one creates or updates a tree, and applying one to an empty
   path is enough to build the tree. It is in the library so that programs embedding orbital-go
   can use it too.
-- **`tree.pkl` stays** as the tree's configuration file, holding the platform and the security
-  mode. This is configuration and does not go in the database. Its list of repositories is what
+- **`tree.pkl` stays** as the tree's configuration file, holding the platform, the security
+  mode and `reversible`. This is configuration and does not go in the database. Its list of repositories is what
   moved out.
 - **The resolver that reads DNS** for a publisher's trust is here, behind a feature, so that
   the library can be built without it.
@@ -1128,7 +1187,8 @@ Work in opki and opki-go, not in orbital (change 4).
      switching user, and making a tree.
   7. Treefile.
 
-  **Built so far, in Rust and in Go** (2026-12-22): the first, getting the packages a change
+  All seven are built, in Rust and in Go, by 2026-12-23. What follows is the record as each
+  was built. **Built first, in Rust and in Go** (2026-12-22): the first, getting the packages a change
   installs; of the second, proposing a change, applying it, and taking a transaction up
   again; the third, what reads; and the fourth, short names. **Short names** (decided
   2026-12-22): where one package has the name nobody is asked, where several have it
@@ -1152,8 +1212,9 @@ Work in opki and opki-go, not in orbital (change 4).
   **The sixth, Orbital on a tree** (2026-12-22): which tree, how it is opened, making one,
   the trust list made to be what a program says, switching user, and everything above as
   calls of one thing, `install`, `remove` and `update` among them. **Not done:** saying what
-  is happening while a change is applied, which is not designed; and running a program again
-  under `sudo` is built and its command is tested, and it has not been run.
+  is happening while a change is applied, which is not designed (done 2026-12-23: see "Saying
+  what is being done" below); and running a program again under `sudo` is built and its
+  command is tested, and it has not been run, which still holds on 2026-12-24.
 
   **The seventh, Treefiles** (2026-12-23). Decided the same day:
   - what a file leaves out of the platform is the machine's when a tree is made, so that one
@@ -1228,7 +1289,8 @@ Work in opki and opki-go, not in orbital (change 4).
 the tree's own directory and in the user's, read by the engine. It was not liked, and nothing
 of it is built. Credentials, authentication and where keys are kept are to be designed
 together and afresh: see the TODO at the end of this plan. What follows is what was written
-before that, and is kept as what was thought, not as what is decided. Layer 9 is next.
+before that, and is kept as what was thought, not as what is decided. Layer 9 was next, and
+is built.
 
 Added 2026-12-22, and put after the engine the same day. Until it is built, a repository is
 used with what the machine has and no more: the engine gives layer 5 no credential. zps took a repository's credentials from its URI: `https://user:password@host`
@@ -1260,6 +1322,31 @@ for S3 uses what the machine has, or nothing.
   counterpart. Retiring pel-manager and moving what exists from v2 were here, and were moved to
   a layer of their own, the last, on 2026-12-23: they are serious work, and are done once
   `ops` is.
+- **Status on 2026-12-24: built and released,** as v0.1.0 to v0.5.2. The notes below are in
+  the order they were written, and where a later one changed an earlier one, the earlier one
+  says so. What the command line is now:
+  - **The commands:** `install`, `remove`, `update`, `freeze`, `thaw`, `plan`, `apply`,
+    `transaction`, `refresh`, `cache`, `list`, `status`, `info`, `contents`, `tree`, `repo`,
+    `publish`, `yank`, `channel`, `fetch`, `opkg`, `keypair`, `bootstrap` and `version`. On
+    every command: `--tree`, or `OPS_TREE` in the environment, `--json`, `-y` or `--yes`,
+    and `-v`. `version` is a command and not a flag (v0.2.0).
+  - **Help and messages** (v0.4.0). The help lists the commands in groups. The help, and every
+    error, warning and result message of the library and of `ops`, were rewritten in plain
+    technical English, in Rust and in Go. Error codes, JSON and exit codes are as they were.
+    The text form of a file conflict changed, and the `state.json` vectors with it.
+    `ops status <package>` lists every version of a package and marks the one that is
+    installed or frozen, and needs a package. `ops` calls itself the Orbital Package System
+    (v0.5.0).
+  - **`ops apply` is how a tree is bootstrapped** (v0.5.0). It creates the tree if there is
+    none, sets its repositories to the Treefile's, refreshes, and installs and removes until
+    the tree matches exactly. `ops apply -` reads the Treefile from standard input. A tree it
+    creates is registered under `--name`, or the first free of `default`, `default-2` and so
+    on, and the line for the `PATH` is said. A separate command for whoever sets a tree up,
+    a `setup` or a `bootstrap` of that kind, was considered and dropped for this.
+    `ops bootstrap` is the publisher's side: see below.
+  - **Decided and left as it is** (2026-12-24): the layout of the cache,
+    `.ops/cache/metadata/<publisher>/<repository>/<platform>.db` and
+    `.ops/cache/packages/<publisher>/<archive>`.
 - **Commands for the trust list** replace editing `tree.pkl` and replace the `pki trust`
   commands.
 - **What the library says of a command is what `ops` calls it** (issue 3, 2026-12-23). The
@@ -1279,6 +1366,11 @@ for S3 uses what the machine has, or nothing.
   action names this repository in its README and in the workflow that takes `setup.sh` from
   its releases (`SOURCE` in `sync.yml`), so both change with the name, and then it is listed
   from the page of one of its releases.
+  - **What the action is** (v0.1.0, 2026-12-24, used as `@v0`). It carries a copy of
+    `setup.sh`, creates a tree from a Treefile that is written in the workflow, from a
+    Treefile at a path, or from a list of `packages`, adds `<tree>/bin` to the `PATH`, sets
+    `OPS_TREE`, and registers nothing. A daily workflow there takes `setup.sh` from orbital's
+    newest release, by pull request. The release workflows of opki and of opkg-pkl use it.
 - **TODO: registering a tree that is created, in the library** (asked for 2026-12-24). A tree
   that `ops apply` or `ops tree init` creates is registered, made current where none is, and
   the line for the `PATH` is said. That is done in `ops`, so a program that embeds the library,
@@ -1290,6 +1382,10 @@ for S3 uses what the machine has, or nothing.
   `tree init` gives a new tree the default repository itself, or takes a flag that says which
   repositories it is given, or says that it is given none. The library takes them already:
   what a tree is made with can be given the repositories it begins with.
+  - **Changed 2026-12-24** (v0.5.0), and still open for `tree init`. `setup.sh` no longer adds
+    a repository after: it makes the tree with `ops apply` and a Treefile, which has the
+    repositories. `ops tree init` still makes a tree with none, and what it should do is not
+    decided.
 - **`setup.sh`** (decided 2026-12-21) is one of the release artifacts of `ops`. It:
   1. Fetches the signature records at `ops._sig._opki.<authority>`, with `curl` over
      DNS-over-HTTPS to a resolver that validates DNSSEC, and accepts the answer only when the
@@ -1297,12 +1393,19 @@ for S3 uses what the machine has, or nothing.
      the highest version.
   2. Downloads the binary from the record's `u`.
   3. Compares the binary's SHA-512 with the digest in the record, and stops if they differ.
-  4. Runs `ops tree init`, asking the user for the path and offering a default.
+  4. Runs `ops tree init`, asking the user for the path and offering a default. Superseded
+     2026-12-24 (v0.5.0): it runs `ops apply` with a Treefile, which makes the tree. See
+     "`setup.sh` as it is now" below.
 
   What follows from that:
   - **The script checks a digest, not a signature.** A digest in the publisher's DNSSEC-signed
     zone has the same root of trust as a certificate published there. The signature in the
     record is for `ops`, which on its first run checks itself again with full local validation.
+    That check is not built: `ops` does not verify its own file. Looked at again on
+    2026-12-24, it is not needed. A program cannot vouch for itself: one that had been
+    changed would say that it had not. What stands between the publisher and the machine is
+    the script's check of the digest, and after it every package, `ops` among them as it is
+    put in the tree, has its signature checked against the publisher's keys.
   - **This is weaker than what `ops` does:** it trusts the resolver's operator and TLS to it,
     where opki validates the chain itself. `dig` against a public resolver also works but its
     answer can be forged on the network path, and `delv` is not usable everywhere.
@@ -1311,31 +1414,64 @@ for S3 uses what the machine has, or nothing.
     (decided 2026-12-23): they are not made to agree.
   - **The script is the root of trust,** so it should not be served only from the host the
     binaries come from. Being a release artifact puts it on GitHub, apart from the bucket.
-  - **Run as `curl … | bash`,** the script has no terminal on its input, so it asks on
-    `/dev/tty`, and takes the path and a "yes" as arguments for unattended use.
+    Where a person is told to run it from is the bucket all the same, since 2026-12-23:
+    `https://hub.platform.engineering/get/orbital.sh`. The copy on GitHub is to compare it with.
+  - **Run as `curl … | sh`,** the script has no terminal on its input, so it asks on
+    `/dev/tty`, and takes the path and a "yes" as arguments for unattended use. It is a
+    script for `sh`, and not for `bash` as was first written here.
 - **Built on 2026-12-23:** `ops`, in the crate `ops` beside the library, with every command
   and `--json`, `--yes` and `--tree`; `ops/setup.sh`; and `ops/Opkgfile`, which packages `ops`
   with itself. Their rules are in `Design.md`, under "The command line".
   - **`setup.sh` installs `ops` into the tree it made, as a package** (decided 2026-12-23).
     The program it fetched and checked makes the tree, gives it the publisher's repository,
     refreshes it and installs the package of that same version, each with `--tree`. Nothing
-    is put in the tree by hand, so what is there is updated as any package is.
+    is put in the tree by hand, so what is there is updated as any package is. Superseded
+    2026-12-24 (v0.5.0) in how: the steps are one `ops apply` with a Treefile. That `ops` is
+    in the tree as a package still holds.
     - **The repository it gives the tree** (said 2026-12-23) is the first default one, which
       is temporary: read at `https://hub.platform.engineering/ops/platform.engineering/pel`,
       and published to at `s3://hub.platform.engineering/ops/platform.engineering/pel`.
       `--repo` or `OPS_REPOSITORY` says another. Its channel is `stable`.
     - **Where it makes the tree,** without being told, is `/opt/pel` (said 2026-12-23), which
       is root's: it is made with `sudo`, and then made the user's current tree by the user.
+      Built in v0.3.0, 2026-12-24. Making `/opt/pel` with `sudo` has not been tried.
   - **`setup.sh` does not follow delegation:** it reads the records under the publisher's own
     name, which is said to it and is `platform.engineering` otherwise.
   - **Not run:** `setup.sh` against real DNS and a real download, and its installing of the
     package, since nothing is published; and installing, updating and refreshing through `ops`, which need a publisher in DNS.
-- **The release workflow** (written 2026-12-23, not run) builds `ops` on a machine of each
+    `setup.sh`, refreshing and installing were run with v0.1.0, the same day: see below.
+- **`setup.sh` as it is now** (v0.5.1, 2026-12-24). It is run as
+  `curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh`.
+  - It finds the newest `ops` for the machine in the publisher's DNS, at
+    `ops._sig._opki.<authority>`, over DNS-over-HTTPS with DNSSEC validated and a second
+    resolver where the first gives no validated answer, downloads it over https, and checks
+    its SHA-512.
+  - The tree is at `/opt/pel` unless it is told where, with `sudo` where that cannot be
+    written, and is named `default`.
+  - It makes the tree with `ops apply` and a Treefile. For a new tree that is its own: the
+    publisher's repository and the package `orbital` at that version. A tree that is there,
+    with no Treefile given, keeps what it has, and `ops` is installed or updated in it.
+    `--treefile FILE`, `--treefile -` or `OPS_TREEFILE`, which is a path or the Treefile's
+    text, is always applied exactly.
+  - It reuses a tree that is at the path, and refuses one this `ops` cannot read, such as a
+    tree of the old orbital.
+  - The whole script is one brace group, so a download that is cut off runs nothing.
+  - **Options:** `--yes`, `--name`, `--path`, `--repo`, `--channel`, `--treefile`, `--version`,
+    `--no-register` and `-h`. `--version` and `--no-register` came in v0.5.1.
+  - **Environment:** `OPS_AUTHORITY`, `OPS_PACKAGE`, `OPS_REPOSITORY`, `OPS_CHANNEL`,
+    `OPS_TREEFILE`, `OPS_VERSION` and `OPS_SETUP_RESOLVERS`, and `OPS_SETUP_ALLOW_FILE` for
+    tests.
+- **The release workflow** (written 2026-12-23, and run for every release since v0.1.0 that
+  day) is `.github/workflows/release.yml`. It is started by hand, with the version, the channel
+  and whether it is a dry run. It builds `ops` on a machine of each
   platform, `linux-x8664`, `linux-arm64` and `darwin-arm64`, packages and signs it with what it
-  built, publishes the packages to the repository, creates the tag and the GitHub release, and
+  built, publishes the packages to the repository, publishes the programs alone and their
+  signatures with `ops bootstrap publish`, creates the tag and the GitHub release, with
+  `setup.sh` and the `.opkg` files, and
   publishes `setup.sh`. There is no `darwin-x8664`. With "dry run", which is what it does
   unless told otherwise, it builds, packages and signs, keeps the result as the run's
-  artifacts, and publishes nothing.
+  artifacts, and publishes nothing. Its jobs, in order: `verify`, `build`, `publish`,
+  `bootstrap`, `release` and `setup-script`.
   - **The signing key** is the signer's, in the secrets `OPS_PKG_CRT` and `OPS_PKG_KEY`.
   - **The repository is made once, by hand,** before the first release.
 - **v0.1.0 was released on 2026-12-23,** the first, by the workflow, and what it published
@@ -1344,7 +1480,12 @@ for S3 uses what the machine has, or nothing.
   they are looked for; and `setup.sh`, fetched from where it is published, found the
   program in DNS, checked it, made a tree and installed the package into it, on
   `darwin-arm64`. **Not tried:** any of it on Linux, withdrawing old versions, and a tree
-  that root owns.
+  that root owns. On 2026-12-24 that still holds for the programs for Linux outside CI, and
+  for anything as root or under `sudo`. Withdrawing has been done: see `ops bootstrap` below.
+- **The releases since:** v0.2.0 on 2026-12-23, and v0.3.0, v0.4.0, v0.5.0, v0.5.1 and v0.5.2
+  on 2026-12-24, each by the workflow. v0.5.2 takes opki v0.4.0 and pelz v0.2.0. The
+  repository holds three packages: `orbital`; `opki`, v0.4.1; and `pkl`, 0.33.2, from the
+  opkg-pkl repository, both since 2026-12-24.
 - **`ops bootstrap`** (asked for and built 2026-12-23) publishes a program that is fetched
   before there is an `ops`: `bootstrap publish`, `list` and `remove`. It took the place, in
   the release, of building opki, copying to the bucket by hand and a script that withdrew old
@@ -1354,24 +1495,37 @@ for S3 uses what the machine has, or nothing.
   about 5 MB to the program, for a DNS provider's client.
   - **Tried:** listing what is published, from DNS, and a dry run over the three programs of
     v0.1.0, which lands where they are. **Not tried:** publishing and withdrawing through it,
-    which the next release does.
+    which the next release does. Every release since v0.2.0 has published through it, with
+    `--keep 5`. Withdrawing was first done by the releases of v0.5.1 and v0.5.2, the sixth
+    and seventh: looked at on 2026-12-24, DNS has the records of v0.3.0 to v0.5.2, fifteen
+    of them, and the programs of v0.1.0 and v0.2.0 are gone from where they were fetched.
   - opki is now v0.3.0 in the library too. opki-go is as it was: nothing the library uses
-    changed.
+    changed. Since v0.5.2 (2026-12-24) the library and `ops` have opki v0.4.0.
 - **Which tree a program acts on, and `sudo`** (decided and built 2026-12-24). The tree that
   is named; or the tree the program is in; or, for a program in no tree, the current one. The
   symlink to the current tree is what puts a tree's programs on the user's `PATH`, and so says
   which `ops` is run: `ops` acts on the tree it is in. What is run again under `sudo` is the
   program's own file, told the tree, and asks no registry and writes none. The rules are in
-  `Design.md`, under "The registry of trees". In Rust and in Go.
+  `Design.md`, under "The registry of trees". In Rust and in Go. Released in v0.3.0.
+  - The tree is named with `--tree` or `OPS_TREE`. A program is in a tree when its own file
+    is `<root>/bin/<name>` and `<root>` has a tree's configuration. Where none of the three
+    gives a tree, that is `no-tree`.
+  - The registry, `trees.db` and `current`, stays each user's. The first use of it by an
+    `ops` that is in a tree takes that tree in as `default`.
+  - `ops tree switch` takes a name or a path, warns where the tree has no `ops`, and says
+    the line for the `PATH`.
   - **Not tried:** any of it as root, or under `sudo`: a tree that root owns, what is run
     again, and `setup.sh` making `/opt/pel`. What `sudo` is run with is not looked at by a
     test.
 - **What a release that `setup.sh` can install took:**
-  - **The program alone and its signature records** (written 2026-12-23, not run). The
+  - **The program alone and its signature records** (written 2026-12-23, and run for v0.1.0
+    that day). The
     workflow puts each platform's program at
     `s3://hub.platform.engineering/get/binaries/<platform>/ops@<version>`, and
     publishes its signature at `ops._sig._opki.platform.engineering` with `opki sig publish`,
     which needs the signer's key and nothing else of the PKI, and changes that one record set.
+    Superseded in v0.2.0, 2026-12-23: `ops bootstrap publish` does both, and the release
+    does not use opki. Where the programs and the records are is as said.
     - **The version is in where it is put** (decided 2026-12-23). With one place to a
       platform, a release would change what a record points at before the record says so, or
       after, and `setup.sh` would refuse the program for as long as the two disagreed. With
@@ -1380,9 +1534,11 @@ for S3 uses what the machine has, or nothing.
     - **The old ones are withdrawn** (written 2026-12-23, not run). Each release leaves a
       program in the bucket and a record in DNS, and a record set holds about 70. After it
       publishes, the release withdraws every version older than the newest five: its records
-      first, with `opki sig remove`, and then its programs.
+      first, with `opki sig remove`, and then its programs. Since v0.2.0 that is
+      `ops bootstrap publish --keep 5`, which has withdrawn v0.1.0 and v0.2.0.
     Not for a pre-release. It needs an opki that has `sig publish`: v0.3.0, released
-    2026-12-23, which the workflow builds from source.
+    2026-12-23, which the workflow builds from source. Superseded in v0.2.0: the workflow
+    builds no opki.
   - **TODO: opki as a package** (asked for 2026-12-23). Once there is a repository that works,
     opki is packaged and published to it as `ops` is, and whatever needs it installs it with
     `ops` and does not build it. There is a circle in it: the release of `ops` needs opki, to
@@ -1409,7 +1565,8 @@ for S3 uses what the machine has, or nothing.
   - **The first default repository is there** (2026-12-23). It was made with `ops repo init`
     and its `s3://` address, in a bucket whose name has dots, which works. A tree that was
     given its `https://` address refreshed from it, with the publisher's trust looked up in
-    DNS: it has no packages yet. Publishing a package to it is still to be tried.
+    DNS: it has no packages yet. Publishing a package to it is still to be tried. Done the
+    same day, by the release of v0.1.0. On 2026-12-24 it holds `orbital`, `opki` and `pkl`.
 - **The release publishes `setup.sh`** (asked for and written 2026-12-23) to
   `s3://hub.platform.engineering/get/orbital.sh`, which is where it is fetched from to be run:
   `https://hub.platform.engineering/get/orbital.sh`. It is the last job of the release
@@ -1417,14 +1574,16 @@ for S3 uses what the machine has, or nothing.
   - **Not run.** It assumes the role that the repository's variable `AWS_RELEASE_ROLE_ARN`
     names, in the region `AWS_RELEASE_REGION` names: both were set on 2026-12-23. Whether the
     role can be assumed from the repository, and may write that object, is known when a
-    release is made.
+    release is made. Run with v0.1.0, the same day, and with each release since: the script
+    is published there.
 - **Finishes:** `tree init --os` and `--arch`, which are declared and never take effect; a `--json`
-  output mode.
+  output mode. Both are in `ops`.
 
 ### Layer 10: cleanup
 
 Made a layer of its own on 2026-12-23. It is the last, and is not begun until `ops` is built
-and released. No Go counterpart.
+and released. No Go counterpart. `ops` is built and released, and on 2026-12-24 this layer is
+not started.
 
 - **Scope:** retiring pel-manager, and moving the trees and the repositories that exist from v2.
 - **Retiring pel-manager.** `ops` takes its place (change 6). What pel-manager does today, and
@@ -1435,8 +1594,16 @@ and released. No Go counterpart.
   - It installs, updates, removes and lists, with an interactive picker limited to `formae`,
     `orbital` and `pkl`.
   - `formae.sh` runs `pelmgr install formae standard`. A Treefile replaces this.
+  - Where that stands on 2026-12-24: `setup.sh` is the script and `ops` the single binary,
+    the tree is at `/opt/pel` unless told, and `setup.sh` takes `--channel`, `--path` and
+    `--yes`. There is no picker. pel-manager's own script downloads a binary that it does
+    not verify.
 - **Migration from v2:** the trees that are installed, and the repositories and what is
   published in them, neither of which this orbital reads as they are. It is not designed.
+  - **Known, and not done** (2026-12-24). A tree at `/opt/pel` on a machine with the old
+    orbital, which is every machine with formae, is in the old format: the new `ops` cannot
+    read it, and `setup.sh` refuses it. formae and its plugins are published only to the
+    repositories of the old format.
 - **Last step:** archive pelx and pel-manager once the migration is complete.
 
 ## Pkl in one place
@@ -1539,8 +1706,9 @@ through it, and each says only what its file may read.
 
 ## Still to decide
 
-- **How orbital-go evaluates Pkl.** Checked on 2026-12-22 against `pkl-go` 0.15.0 and Pkl's
-  documentation:
+- **How orbital-go evaluates Pkl.** This is decided, on 2026-12-22, and is kept here as it
+  was written: what holds now is under "Pkl in one place". Checked on 2026-12-22 against
+  `pkl-go` 0.15.0 and Pkl's documentation:
   - `pkl-go` binds libpkl when it is built with the tag `libpkl` (or `libpkl_static`). That needs
     cgo, which the choice of `modernc.org/sqlite` otherwise avoids, and finds the library with
     `pkg-config`. Without the tag it runs the `pkl` binary, as before.
@@ -1554,7 +1722,8 @@ through it, and each says only what its file may read.
     - Pkl is in a package of its own, `orbital-go/opkgfile` (and the same for `tree.pkl` in
       layer 6), so the rest of orbital-go is Go alone. Without the tags `libpkl` and
       `libpkl_static` the package runs the `pkl` command; `opkgfile.InProcess` says which a
-      program was built with.
+      program was built with. Superseded the same day, under "Pkl in one place": the package
+      is `schema`, it is built with libpkl and no other way, and there is no `InProcess`.
     - **libpkl is built by us,** from Pkl's source, for `darwin-arm64`, `linux-arm64` and
       `linux-x8664`, which are the three targets Pkl's build has that we support. It took 4
       minutes on a Mac. orbital-go's CI builds it on a runner of each kind and keeps it in the
@@ -1575,8 +1744,12 @@ through it, and each says only what its file may read.
   has to say which pelz-go it follows.
 - **opki is on the critical path twice:** once to adopt pelz and once for the two new records.
 - **Consumers of the Go orbital.** formae and others import it today, and nineteen formae plugins
-  carry it as an indirect dependency. They stay on v2 until layer 7 is done in Go.
+  carry it as an indirect dependency. They stay on v2 until layer 7 is done in Go. It is
+  done, and orbital-go is released as v0.4.0. They have not moved: what they install is
+  published only in the old format, and moving it is layer 10.
 - **Two SQLite implementations.** Turso in Rust and a SQLite driver in Go must agree on every file.
   Cross-read vectors are the check. Turso is the younger of the two and is not SQLite's own code.
+  Superseded 2026-12-22: Rust uses `rusqlite` with SQLite built in, and not Turso, so the two
+  are SQLite's own code in Rust and `modernc.org/sqlite` in Go. The cross-read vectors stay.
 - **The existing behaviour is untested.** The Go orbital has four unit tests and runs none in CI.
   The vectors for every layer are written from scratch.

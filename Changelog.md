@@ -79,12 +79,9 @@ The first release: the library, in every layer but credentials, and `ops`, the c
 `setup.sh`, which gets it. `ops` is packaged with itself and published to
 `platform.engineering/pel`.
 
-What follows is what was written of the first layers as they were built.
-
-Orbital is released when every layer is done. So far there are the model and the archive, as a Rust
-library. They are the first layers of the rewrite of
-[Orbital](https://github.com/platform-engineering-labs/orbital) and read nothing written by the Go
-version before it. There is no command line yet.
+It is a rewrite of [Orbital](https://github.com/platform-engineering-labs/orbital), and reads
+nothing written by the Go version before it. What follows is what was written of the first layers,
+the model and the archive, as they were built.
 
 - The `.opkg` archive, format version 1: a preamble, the manifest in its one form, and the contents
   of each file compressed with Zstandard. An archive has no byte its manifest does not account
