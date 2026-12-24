@@ -3,6 +3,21 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.3.0 - 2026-12-24
+
+- `ops` acts on the tree it is in, where no tree is named: the one its own file is under. An
+  `ops` that is in no tree acts on the current tree. Before, it was always the current tree.
+- The current tree's `bin` is what goes on a `PATH`, and `ops` says the line to add where it is
+  not there. `ops tree switch` takes a name or a path, and says so where the tree it makes
+  current has no `ops` in it.
+- What runs again under `sudo` is told the tree, and neither reads the registry of trees nor
+  writes one: the registry is of who asked. Why `sudo` asks is said before it does.
+- The first time the registry is asked for by an `ops` that is in a tree, that tree is taken in
+  as `default` and made current.
+- `setup.sh` makes the tree at `/opt/pel` unless it is told where, with `sudo` where that is
+  root's, and makes it the user's current tree. It needs the `ops` of this version.
+- `Orbital::for_program`, `Open::name_tree_with` and `on_behalf` in the library.
+
 ## v0.2.0 - 2026-12-23
 
 - `ops bootstrap publish`, `list` and `remove` publish a program that is fetched before there is

@@ -2128,7 +2128,7 @@ dependencies = [
 
 [[package]]
 name = "ops"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "charmed-lipgloss",
  "clap",
@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "orbital"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aws-config",
  "aws-credential-types",
