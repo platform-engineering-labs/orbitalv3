@@ -3,6 +3,11 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.5.2 - 2026-12-24
+
+- opki is v0.4.0 and pelz is v0.2.0, which are on `pklr` 8.0.0 as orbital is. A program that
+  uses orbital with opki or pelz moves to these with it.
+
 ## v0.5.1 - 2026-12-24
 
 - `setup.sh --version VERSION`, or `OPS_VERSION`, downloads that version of `ops` and not the

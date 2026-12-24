@@ -1,6 +1,6 @@
 [package]
 name = "orbital"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 license = "Apache-2.0"
 description = "A developer-friendly packaging system: signed archives and metadata, bucket repositories, and public keys distributed through DNS"
@@ -48,9 +48,9 @@ members = ["ops"]
 # Signing and verification, and the types they are written in: the publisher
 # is an opki domain, a file's digest an opki digest, a signature an opki
 # envelope. Without its features opki does no I/O.
-opki = { git = "https://github.com/platform-engineering-labs/opki", tag = "v0.3.0", default-features = false }
+opki = { git = "https://github.com/platform-engineering-labs/opki", tag = "v0.4.0", default-features = false }
 # The error-code convention.
-pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.0" }
+pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.2.0" }
 # The solver that solving is done with: one answer, the same in every implementation.
 osat = { git = "https://github.com/platform-engineering-labs/osat", tag = "v0.2.0", optional = true }
 # Evaluates Opkgfiles. From 8.0.0 it has `pkl:semver`, which Opkgfiles write
@@ -91,7 +91,7 @@ log = { version = "0.4", optional = true }
 libc = { version = "0.2.192", optional = true }
 
 [dev-dependencies]
-pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.1.0", features = ["testing"] }
+pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.2.0", features = ["testing"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"

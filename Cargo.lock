@@ -2105,8 +2105,8 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "opki"
-version = "0.3.0"
-source = "git+https://github.com/platform-engineering-labs/opki?tag=v0.3.0#59d62d5b05618042a22a1e8438dc28e3e08c5cee"
+version = "0.4.0"
+source = "git+https://github.com/platform-engineering-labs/opki?tag=v0.4.0#baf6013ae98775edc4a29075bc16b4127099e3cb"
 dependencies = [
  "aws-config",
  "aws-lc-rs",
@@ -2128,7 +2128,7 @@ dependencies = [
 
 [[package]]
 name = "ops"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "charmed-lipgloss",
  "clap",
@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "orbital"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -2220,8 +2220,8 @@ dependencies = [
 
 [[package]]
 name = "pelz"
-version = "0.1.0"
-source = "git+https://github.com/platform-engineering-labs/pelz?tag=v0.1.0#77fdedb52694f4dab92f5273133699f3c2d64bbc"
+version = "0.2.0"
+source = "git+https://github.com/platform-engineering-labs/pelz?tag=v0.2.0#d027ac8b61873a93365612fd979a44a325912561"
 dependencies = [
  "serde",
  "serde_json",
