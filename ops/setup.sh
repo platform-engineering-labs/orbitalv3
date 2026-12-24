@@ -1,30 +1,33 @@
 #!/bin/sh
-# setup.sh: get `ops`, and make a tree with it.
+# setup.sh: install `ops`, the Orbital Package System, into a tree.
 #
 #   curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
 #   sh setup.sh [--yes] [--name NAME] [--path PATH] [--repo ADDRESS] [--channel CHANNEL]
 #
 # What it does:
-#   1. Reads the publisher's signature records for `ops` from DNS, over HTTPS,
-#      from a resolver that validates DNSSEC, and takes the answer only where
-#      the resolver says it validated. Another resolver is asked where the
-#      first does not answer.
-#   2. Takes the record for this machine with the highest version.
-#   3. Downloads the program from where the record says.
-#   4. Compares the program's SHA-512 with the record's, and stops where they
-#      differ.
-#   5. Makes a tree with it, asking where, gives the tree the publisher's
-#      repository, and installs the `ops` package of that version into the
-#      tree: the program that was fetched is only what does that. A tree
-#      where only root may make one, as /opt/pel is, is made with sudo.
-#   6. Makes it the user's current tree, and says what to add to PATH.
+#   1. Looks up the publisher's signature records for `ops` in DNS, over HTTPS,
+#      from a resolver that validates DNSSEC, and accepts an answer only if the
+#      resolver reports that it validated. A second resolver is tried if the
+#      first gives no validated answer.
+#   2. Picks the newest version published for this machine's platform.
+#   3. Downloads that binary from the URL in the record.
+#   4. Checks its SHA-512 against the record and stops if they differ.
+#   5. Creates a tree (asking where), adds the publisher's repository to it,
+#      and installs the `ops` package of that version into the tree. The
+#      downloaded binary is only used to do this. A tree that already exists at
+#      the path is reused. `sudo` is used when the path is not writable, as
+#      with the default, /opt/pel.
+#   6. Makes it your current tree and prints the line to add to your PATH.
 #
-# It checks a digest, and not a signature: the digest is in the publisher's
-# zone, which DNSSEC signs. `ops` checks itself again, with the signature.
-# This trusts the resolver that is asked, and TLS to it.
+# It verifies a digest, not a signature: the digest comes from the publisher's
+# DNS zone, which DNSSEC signs. `ops` verifies package signatures itself.
+# This trusts the resolver that is queried and the TLS connection to it.
 #
-# It needs: sh, curl, awk, sed, sort, uname, mktemp, and shasum or sha512sum.
+# Requires: sh, curl, awk, sed, sort, uname, mktemp, and shasum or sha512sum.
 
+# Everything is inside one brace group, so the shell reads the whole script
+# before running any of it: a download that is cut off runs nothing.
+{
 set -eu
 
 AUTHORITY="${OPS_AUTHORITY:-platform.engineering}"
@@ -40,41 +43,61 @@ TREE=""
 YES=""
 
 say() { printf '%s\n' "$*" >&2; }
-die() { say "setup: $*"; exit 1; }
+die() { say "error: $*"; exit 1; }
+usage() {
+  cat <<'USAGE'
+Install ops, the Orbital Package System, into a tree.
+
+Usage: sh setup.sh [OPTIONS]
+       curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- [OPTIONS]
+
+Options:
+  -y, --yes          Do not prompt; use the default tree path
+      --name NAME    Name to register the tree under [default: default]
+      --path PATH    Directory to create the tree in [default: /opt/pel]
+      --repo ADDRESS Repository to install ops from
+      --channel NAME Channel to install from [default: stable]
+  -h, --help         Print this help
+
+Environment: OPS_AUTHORITY, OPS_PACKAGE, OPS_REPOSITORY, OPS_CHANNEL,
+OPS_SETUP_RESOLVERS override the publisher, package, repository, channel and
+DNS-over-HTTPS resolvers.
+USAGE
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) YES=1 ;;
-    --name) [ $# -ge 2 ] || die "--name takes a name"; NAME="$2"; shift ;;
-    --path) [ $# -ge 2 ] || die "--path takes a path"; TREE="$2"; shift ;;
-    --repo) [ $# -ge 2 ] || die "--repo takes an address"; REPOSITORY="$2"; shift ;;
-    --channel) [ $# -ge 2 ] || die "--channel takes a channel"; CHANNEL="$2"; shift ;;
-    -h|--help) sed -n '2,/^$/p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) die "$1 is not something this takes: --yes, --name NAME, --path PATH, --repo ADDRESS, --channel CHANNEL" ;;
+    --name) [ $# -ge 2 ] || die "--name requires a value"; NAME="$2"; shift ;;
+    --path) [ $# -ge 2 ] || die "--path requires a value"; TREE="$2"; shift ;;
+    --repo) [ $# -ge 2 ] || die "--repo requires a value"; REPOSITORY="$2"; shift ;;
+    --channel) [ $# -ge 2 ] || die "--channel requires a value"; CHANNEL="$2"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown option $1 (see --help)" ;;
   esac
   shift
 done
 
 for tool in curl awk sed sort uname mktemp; do
-  command -v "$tool" >/dev/null 2>&1 || die "$tool is needed, and is not here"
+  command -v "$tool" >/dev/null 2>&1 || die "$tool is required but was not found"
 done
 if command -v sha512sum >/dev/null 2>&1; then
   digest_of() { sha512sum "$1" | awk '{print $1}'; }
 elif command -v shasum >/dev/null 2>&1; then
   digest_of() { shasum -a 512 "$1" | awk '{print $1}'; }
 else
-  die "shasum or sha512sum is needed, and neither is here"
+  die "shasum or sha512sum is required but neither was found"
 fi
 
 case "$(uname -s)" in
   Linux) OS=linux ;;
   Darwin) OS=darwin ;;
-  *) die "there is no ops for $(uname -s)" ;;
+  *) die "unsupported operating system: $(uname -s)" ;;
 esac
 case "$(uname -m)" in
   x86_64|amd64) ARCH=x8664 ;;
   arm64|aarch64) ARCH=arm64 ;;
-  *) die "there is no ops for $(uname -m)" ;;
+  *) die "unsupported architecture: $(uname -m)" ;;
 esac
 
 WORK="$(mktemp -d)"
@@ -116,13 +139,13 @@ records_from() {
 RECORDS=""
 for resolver in $RESOLVERS; do
   if RECORDS="$(records_from "$resolver")" && [ -n "$RECORDS" ]; then
-    say "asked $resolver, which validated its answer"
+    say "Looked up ops releases via $resolver (DNSSEC validated)"
     break
   fi
-  say "$resolver did not give an answer it validated"
+  say "warning: $resolver did not return a DNSSEC-validated answer"
   RECORDS=""
 done
-[ -n "$RECORDS" ] || die "no resolver gave the records of ops._sig._opki.$AUTHORITY, validated"
+[ -n "$RECORDS" ] || die "could not get a DNSSEC-validated answer for ops._sig._opki.$AUTHORITY from any resolver"
 
 # The value of a tag of a record.
 tag() { printf '%s' "$1" | tr ';' '\n' | sed -n "s/^[[:space:]]*$2=//p" | head -n 1; }
@@ -140,7 +163,7 @@ CHOSEN="$(
     printf '%s %s\n' "$version" "$record"
   done | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
 )"
-[ -n "$CHOSEN" ] || die "there is no ops for $OS-$ARCH among the records of $AUTHORITY"
+[ -n "$CHOSEN" ] || die "$AUTHORITY has not published ops for $OS-$ARCH"
 VERSION="${CHOSEN%% *}"
 RECORD="${CHOSEN#* }"
 URI="$(tag "$RECORD" u)"
@@ -148,20 +171,20 @@ WANTED="$(tag "$RECORD" d)"
 
 case "$WANTED" in
   sha512:*) WANTED="${WANTED#sha512:}" ;;
-  *) die "the record of ops $VERSION has no SHA-512 digest" ;;
+  *) die "the record for ops $VERSION has no SHA-512 digest" ;;
 esac
 case "$URI" in
   https://*) ;;
-  file://*) [ -n "${OPS_SETUP_ALLOW_FILE:-}" ] || die "ops $VERSION is at $URI, which is not https" ;;
-  *) die "ops $VERSION is at $URI, which is not https" ;;
+  file://*) [ -n "${OPS_SETUP_ALLOW_FILE:-}" ] || die "refusing to download ops $VERSION from $URI: only https is allowed" ;;
+  *) die "refusing to download ops $VERSION from $URI: only https is allowed" ;;
 esac
 
-say "fetching ops $VERSION for $OS-$ARCH from $URI"
-curl -fsSL --max-time 600 "$URI" -o "$WORK/ops" || die "ops could not be fetched from $URI"
+say "Downloading ops $VERSION for $OS-$ARCH from $URI"
+curl -fsSL --max-time 600 "$URI" -o "$WORK/ops" || die "failed to download $URI"
 HAVE="$(digest_of "$WORK/ops")"
-[ "$HAVE" = "$WANTED" ] || die "what was fetched is not ops $VERSION: its SHA-512 is $HAVE, and the record says $WANTED"
+[ "$HAVE" = "$WANTED" ] || die "checksum mismatch for ops $VERSION: expected SHA-512 $WANTED, got $HAVE"
 chmod 755 "$WORK/ops"
-say "it is ops $VERSION: its SHA-512 is the record's"
+say "Verified ops $VERSION (SHA-512 matches the published record)"
 
 # Where the tree is made: what was said, or what is answered. Run as
 # `curl … | sh`, there is no terminal on the input, so the terminal is asked.
@@ -170,40 +193,87 @@ if [ -z "$TREE" ]; then
   if [ -n "$YES" ]; then
     TREE="$DEFAULT"
   elif (: > /dev/tty) 2>/dev/null && (: < /dev/tty) 2>/dev/null; then
-    printf 'Where is the tree made? [%s] ' "$DEFAULT" > /dev/tty
+    printf 'Where should the tree be created? [%s] ' "$DEFAULT" > /dev/tty
     IFS= read -r TREE < /dev/tty || TREE=""
     [ -n "$TREE" ] || TREE="$DEFAULT"
   else
-    die "there is nobody to ask where the tree is made: say --path, or --yes for $DEFAULT"
+    die "cannot prompt for the tree path without a terminal: pass --path PATH, or --yes to use $DEFAULT"
   fi
 fi
 
-# Where the tree is to be is somebody's to make it in: the user's, or root's.
-# What is root's is made with sudo, which asks for a password. What sudo runs
-# makes the tree and registers nothing: the registry is the user's.
+# Use sudo for the tree if its location is not writable by this user. Only
+# the tree is created as root: the registry of trees stays the user's.
 AS=""
 above="$TREE"
 while [ ! -e "$above" ]; do above="$(dirname "$above")"; done
 if [ ! -w "$above" ] && [ "$(id -u)" -ne 0 ]; then
-  command -v sudo >/dev/null 2>&1 || die "$above is not yours to make a tree in, and there is no sudo: say --path"
-  say "$above is root's: the tree is made with sudo"
+  command -v sudo >/dev/null 2>&1 || die "$above is not writable and sudo was not found: choose another location with --path"
+  say "$above is not writable by $(id -un): using sudo to set up the tree"
   AS="sudo"
 fi
 
-$AS "$WORK/ops" tree init "$NAME" "$TREE"
-# The tree is given the repository, and `ops` is installed into it as the
-# package it is, of the version that was fetched: what is in the tree is the
-# tree's own, and is updated as any package is.
-$AS "$WORK/ops" --tree "$TREE" repo add "$REPOSITORY" --channel "$CHANNEL"
+# A tree that is already there is reused if this ops can read it. One it
+# cannot read is most likely from an older Orbital, and is left alone.
+if [ -e "$TREE/.ops" ]; then
+  if "$WORK/ops" --tree "$TREE" tree config >/dev/null 2>&1; then
+    say "Using the existing tree at $TREE"
+  else
+    die "$TREE holds a tree this version of ops cannot read (it may be from an older Orbital). Choose another location with --path, or move that tree away first"
+  fi
+else
+  # a name that is already registered to another tree cannot be used again
+  if [ -z "$AS" ] && [ "$(id -u)" -ne 0 ]; then
+    for name in "$NAME" "$NAME-2" "$NAME-3" "$NAME-4" "$NAME-5"; do
+      "$WORK/ops" --json tree list 2>/dev/null | grep -Fq "\"name\":\"$name\"" || { NAME="$name"; break; }
+    done
+  fi
+  # tree init prints the PATH line itself when it registers the tree
+  $AS "$WORK/ops" tree init "$NAME" "$TREE" 2>"$WORK/init.err" || { cat "$WORK/init.err" >&2; exit 1; }
+  grep -v 'PATH' "$WORK/init.err" >&2 || true
+fi
+
+# Add the repository unless the tree already has it, then install ops into
+# the tree as a package, so it is updated like any other package.
+REPO_NAME="$(printf '%s' "$REPOSITORY" | awk -F/ '{ print $(NF-1) "/" $NF }')"
+if "$WORK/ops" --tree "$TREE" --json repo list 2>/dev/null | grep -Fq "\"repository\":\"$REPO_NAME\""; then
+  say "Repository $REPO_NAME is already in the tree"
+else
+  $AS "$WORK/ops" --tree "$TREE" repo add "$REPOSITORY" --channel "$CHANNEL"
+fi
 $AS "$WORK/ops" --tree "$TREE" refresh
 $AS "$WORK/ops" --tree "$TREE" --yes install "$PACKAGE@$VERSION"
-[ -x "$TREE/bin/ops" ] || die "the package $PACKAGE@$VERSION did not put ops at $TREE/bin/ops"
-say "ops $VERSION is at $TREE/bin/ops"
+[ -x "$TREE/bin/ops" ] || die "installing $PACKAGE@$VERSION did not create $TREE/bin/ops"
 
-# The tree is made the user's current one, by the ops that is now in it, as
-# the user: the first time the registry is asked for it takes the tree in.
-# That says the line for the PATH, where it is not on it.
+# Make the tree the user's current one, with the ops that is now in it. This
+# is a convenience: if it fails, ops is still installed, so it only warns.
+CURRENT=""
 if [ "$(id -u)" -ne 0 ]; then
-  "$TREE/bin/ops" tree add "$NAME" "$TREE" >/dev/null 2>&1 || true
-  "$TREE/bin/ops" tree switch "$TREE"
+  ops="$TREE/bin/ops"
+  # already registered (or adopted on this first use of the registry)?
+  if "$ops" tree switch "$TREE" 2>"$WORK/switch.err"; then
+    CURRENT=1
+  else
+    # register it, under the first name that is free
+    for name in "$NAME" "$NAME-2" "$NAME-3" "$NAME-4" "$NAME-5"; do
+      if "$ops" tree add "$name" "$TREE" >/dev/null 2>&1; then
+        "$ops" tree switch "$name" 2>"$WORK/switch.err" && CURRENT=1
+        break
+      fi
+    done
+  fi
+  # ops prints the PATH line here when it is needed
+  [ -z "$CURRENT" ] || grep -v '^Switched' "$WORK/switch.err" >&2 || true
 fi
+
+say ""
+say "Installed ops $VERSION in $TREE"
+if [ -n "$CURRENT" ]; then
+  say "$TREE is now your current tree. Run \`ops --help\` to get started."
+elif [ "$(id -u)" -eq 0 ]; then
+  say "Run $TREE/bin/ops, or as your own user run \`$TREE/bin/ops tree switch $TREE\` to make it your current tree."
+else
+  say "warning: could not make $TREE your current tree. Run \`$TREE/bin/ops tree add NAME $TREE\` and then \`$TREE/bin/ops tree switch NAME\`."
+fi
+
+exit 0
+}

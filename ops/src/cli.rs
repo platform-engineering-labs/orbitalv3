@@ -3,7 +3,7 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
-/// Orbital package manager.
+/// The Orbital Package System.
 #[derive(Debug, Parser)]
 #[command(name = "ops")]
 pub struct Cli {

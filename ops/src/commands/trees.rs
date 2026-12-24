@@ -85,6 +85,19 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 }
             };
             let config = TreeConfig::new(platform)?;
+            // a name that is taken by another tree is refused before anything
+            // is created, not after
+            if !on_behalf() {
+                let registry = registry()?;
+                if let Ok(taken) = registry.get(&name)
+                    && registry.find(path)?.map(|found| found.name) != Some(taken.name)
+                {
+                    return Err(orbital::Error::TreeExists(format!(
+                        "a tree named {name} is already registered: choose another name"
+                    ))
+                    .into());
+                }
+            }
             let mut open = Orbital::at(path).switch_user();
             if *force {
                 confirm(

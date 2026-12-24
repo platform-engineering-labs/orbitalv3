@@ -117,12 +117,8 @@ fn the_program_is_found_checked_and_a_tree_is_made_with_it() {
         &resolvers,
         &["--yes", "--name", "first", "--path", tree.to_str().unwrap()],
     );
-    assert!(ran.err.contains("fetching ops 1.10.0"), "{}", ran.err);
-    assert!(
-        ran.err.contains("its SHA-512 is the record's"),
-        "{}",
-        ran.err
-    );
+    assert!(ran.err.contains("Downloading ops 1.10.0"), "{}", ran.err);
+    assert!(ran.err.contains("Verified ops 1.10.0"), "{}", ran.err);
     // the tree is made and given the repository, with the program that was
     // fetched
     assert!(tree.join(".ops").is_dir());
@@ -164,7 +160,11 @@ fn the_program_is_found_checked_and_a_tree_is_made_with_it() {
         &["--yes", "--path", at("no").to_str().unwrap()],
     );
     assert_eq!(ran.code, 1);
-    assert!(ran.err.contains("is not ops 3.0.0"), "{}", ran.err);
+    assert!(
+        ran.err.contains("checksum mismatch for ops 3.0.0"),
+        "{}",
+        ran.err
+    );
     assert!(!at("no").exists());
 
     // with nobody to ask, and nothing said, nothing is made
