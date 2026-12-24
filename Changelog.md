@@ -3,6 +3,14 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.5.1 - 2026-12-24
+
+- `setup.sh --version VERSION`, or `OPS_VERSION`, downloads that version of `ops` and not the
+  newest.
+- `setup.sh --no-register` leaves the user's registry of trees and current tree as they are, as on
+  a build machine. The [setup-orbital](https://github.com/platform-engineering-labs/setup-orbital)
+  GitHub Action runs it so.
+
 ## v0.5.0 - 2026-12-24
 
 - `ops apply` is the way a tree is bootstrapped. It refreshes before it plans, which it did not,
