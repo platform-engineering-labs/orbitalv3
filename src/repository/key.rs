@@ -17,7 +17,7 @@ pub const METADATA_FILE: &str = "metadata.db.zst";
 fn unsound(what: &str, text: &str) -> Error {
     Error::Io(io::Error::new(
         io::ErrorKind::InvalidInput,
-        format!("{text:?} is not {what} of a store"),
+        format!("{text:?} is not a valid {what}"),
     ))
 }
 
@@ -40,7 +40,7 @@ impl ObjectKey {
         let text = text.into();
         match !text.contains(['\\', '\0']) && text.split('/').all(part) {
             true => Ok(ObjectKey(text)),
-            false => Err(unsound("a key", &text)),
+            false => Err(unsound("object key", &text)),
         }
     }
 
@@ -144,7 +144,7 @@ impl Prefix {
         let sound = !text.contains(['\\', '\0']) && parts.into_iter().all(part) && last != "..";
         match sound {
             true => Ok(Prefix(text)),
-            false => Err(unsound("a prefix of the keys", &text)),
+            false => Err(unsound("key prefix", &text)),
         }
     }
 

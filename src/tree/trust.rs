@@ -70,7 +70,7 @@ impl TrustEntry {
         let bad = |why: &str| Error::InvalidRepository(format!("{}: {why}", self.repository()));
         if self.channels.is_empty() {
             return Err(Error::InvalidChannel(format!(
-                "{} has no channel: an entry names at least one",
+                "{} has no channels: at least one is required",
                 self.repository()
             )));
         }
@@ -78,11 +78,11 @@ impl TrustEntry {
             && (publish.publisher() != self.address.publisher()
                 || publish.name() != self.address.name())
         {
-            return Err(bad("where it publishes to is another repository"));
+            return Err(bad("its publish address is for a different repository"));
         }
         for credential in [&self.fetch_credential, &self.publish_credential] {
             if credential.as_deref() == Some("") {
-                return Err(bad("a credential's name is empty"));
+                return Err(bad("a credential name must not be empty"));
             }
         }
         Ok(())
@@ -184,7 +184,10 @@ impl State {
         self.settled()?;
         let tx = self.conn.transaction().map_err(db)?;
         if exists(&tx, entry.address.publisher(), entry.address.name())? {
-            return Err(Error::RepositoryExists(entry.repository().to_string()));
+            return Err(Error::RepositoryExists(format!(
+                "repository {} is already in the tree",
+                entry.repository()
+            )));
         }
         write(&tx, entry)?;
         tx.commit().map_err(db)
@@ -348,14 +351,16 @@ impl State {
         while let Some(row) = rows.next().map_err(db)? {
             let publisher: String = row.get(0).map_err(db)?;
             let name: String = row.get(1).map_err(db)?;
-            let bad = |why: String| invalid(format!("the repository {publisher}/{name}: {why}"));
+            let bad = |why: String| invalid(format!("repository {publisher}/{name}: {why}"));
             let address: Address = row
                 .get::<_, String>(2)
                 .map_err(db)?
                 .parse()
                 .map_err(|e: Error| bad(e.to_string()))?;
             if address.publisher().as_str() != publisher || address.name().as_str() != name {
-                return Err(bad("its address is of another repository".to_string()));
+                return Err(bad(
+                    "its address belongs to a different repository".to_string()
+                ));
             }
             let publish = row
                 .get::<_, Option<String>>(4)
@@ -425,10 +430,10 @@ impl State {
             .map_err(db)?;
         let Some(text) = text else { return Ok(None) };
         let trust = DomainTrust::from_json(&text)
-            .map_err(|error| invalid(format!("the trust snapshot of {publisher}: {error}")))?;
+            .map_err(|error| invalid(format!("trust data for {publisher}: {error}")))?;
         if trust.domain != *publisher {
             return Err(invalid(format!(
-                "the trust snapshot of {publisher} is of another publisher"
+                "trust data for {publisher} belongs to a different publisher"
             )));
         }
         Ok(Some(trust))

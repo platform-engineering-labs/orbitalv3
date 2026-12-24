@@ -200,7 +200,7 @@ impl Catalog {
             if !self.pool.prefer(given.header.clone())? {
                 return Err(Error::InvalidPlatform(
                     given.header.platform().to_string(),
-                    "the package that was given does not run on what the tree is for",
+                    "the provided package does not run on the tree's platform",
                 ));
             }
         }
@@ -783,7 +783,10 @@ pub fn retry(
     if transaction.status != Status::Open {
         return Err(Error::InvalidTransaction(
             id.to_string(),
-            format!("it is {}, and not open", transaction.status.as_str()),
+            format!(
+                "it is already {} and cannot be retried",
+                transaction.status.as_str()
+            ),
         ));
     }
     let got = obtain(tree, remote, &installs(&transaction.operations), now)?;

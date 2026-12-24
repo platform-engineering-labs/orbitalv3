@@ -15,7 +15,7 @@ fn unfinished(orbital: &orbital::engine::Orbital, id: &Option<String>) -> Result
         Some(id) => parse(id),
         None => orbital
             .unfinished()?
-            .ok_or_else(|| Failure::Usage("no transaction is unfinished".to_string())),
+            .ok_or_else(|| Failure::Usage("the tree has no unfinished transaction".to_string())),
     }
 }
 
@@ -31,7 +31,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Transaction) -> Result<()> {
                         .map(|(id, status)| vec![id.to_string(), status.to_string()])
                         .collect();
                     match listed.is_empty() {
-                        true => "the tree has no transactions".to_string(),
+                        true => "No transactions".to_string(),
                         false => out.table(&["transaction", "status"], rows),
                     }
                 },
@@ -72,7 +72,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Transaction) -> Result<()> {
                                 operation.package.to_string(),
                                 match operation.done {
                                     true => "done".to_string(),
-                                    false => out.note("not done"),
+                                    false => out.note("pending"),
                                 },
                             ]
                         })
@@ -88,7 +88,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Transaction) -> Result<()> {
             let id = unfinished(&orbital, id)?;
             orbital.retry(&id)?;
             out.say(json!({"finished": id.to_string()}), |out| {
-                format!("{} transaction {id}", out.good("finished:"))
+                format!("{} transaction {id}", out.good("Finished:"))
             });
             Ok(())
         }
@@ -97,7 +97,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Transaction) -> Result<()> {
             let id = unfinished(&orbital, id)?;
             orbital.abandon(&id)?;
             out.say(json!({"abandoned": id.to_string()}), |_| {
-                format!("abandoned the transaction {id}, as it stood")
+                format!("Abandoned transaction {id}; the tree was left as it is")
             });
             Ok(())
         }

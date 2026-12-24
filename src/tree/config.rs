@@ -49,7 +49,7 @@ pub struct TreeConfig {
 }
 
 fn invalid(why: impl std::fmt::Display) -> Error {
-    Error::InvalidTree(format!("tree.pkl {why}"))
+    Error::InvalidTree(format!("tree.pkl: {why}"))
 }
 
 impl TreeConfig {
@@ -63,7 +63,7 @@ impl TreeConfig {
         if !platform.is_host() {
             return Err(Error::InvalidPlatform(
                 platform.to_string(),
-                "a tree is for an operating system and an architecture of its own",
+                "a tree requires a specific operating system and architecture, not `all`",
             ));
         }
         Ok(TreeConfig {
@@ -121,13 +121,13 @@ impl TreeConfig {
             },
         )?;
         let Value::Object(mut fields) = evaluated else {
-            return Err(invalid("is not an object"));
+            return Err(invalid("expected an object"));
         };
         let mut text = |name: &str| -> Result<String> {
             match fields.remove(name) {
                 Some(Value::String(text)) => Ok(text),
-                Some(_) => Err(invalid(format!("has a {name} that is not text"))),
-                None => Err(invalid(format!("has no {name}"))),
+                Some(_) => Err(invalid(format!("`{name}` must be a string"))),
+                None => Err(invalid(format!("missing `{name}`"))),
             }
         };
         let os = text("os")?.parse()?;
@@ -137,7 +137,7 @@ impl TreeConfig {
             "offline" => Security::Offline,
             other => {
                 return Err(invalid(format!(
-                    "has the security {other:?}: it is default or offline"
+                    "`security` must be \"default\" or \"offline\", found {other:?}"
                 )));
             }
         };
@@ -145,11 +145,11 @@ impl TreeConfig {
             Some(Value::Number(count)) => count
                 .as_u64()
                 .and_then(|count| u16::try_from(count).ok())
-                .ok_or_else(|| invalid("has a reversible that is not 0 to 65535"))?,
-            _ => return Err(invalid("has no reversible that is a number")),
+                .ok_or_else(|| invalid("`reversible` must be an integer from 0 to 65535"))?,
+            _ => return Err(invalid("`reversible` is missing or not a number")),
         };
         if let Some(name) = fields.keys().next() {
-            return Err(invalid(format!("has {name}, which is not known")));
+            return Err(invalid(format!("unknown field `{name}`")));
         }
         Ok(TreeConfig {
             security,

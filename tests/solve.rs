@@ -1462,7 +1462,7 @@ fn what_cannot_be_solved_is_said_in_words() {
     .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "there is no solution: a.example/ghost is to be installed, and no package there is does that"
+        "cannot resolve dependencies: a.example/ghost was requested for install, but no available package satisfies that"
     );
     // the form a program reads is as it was
     let Error::Unsolvable { reasons, .. } = &error else {
@@ -1477,7 +1477,10 @@ fn what_cannot_be_solved_is_said_in_words() {
     let said = solve::solve(&pool, &[], &[install("a.example/app")], &Options::default())
         .unwrap_err()
         .to_string();
-    assert!(said.contains("a.example/app is to be installed"), "{said}");
-    assert!(said.contains("needs a.example/lib GTE 2.0.0"), "{said}");
+    assert!(
+        said.contains("a.example/app was requested for install"),
+        "{said}"
+    );
+    assert!(said.contains("requires a.example/lib GTE 2.0.0"), "{said}");
     assert!(!said.contains("job 0"), "{said}");
 }

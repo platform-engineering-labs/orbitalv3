@@ -114,7 +114,7 @@ fn proposal_json(proposal: &Proposal) -> Value {
 /// A proposal, as a person reads it.
 fn proposal_text(out: &Out, proposal: &Proposal) -> String {
     if proposal.is_noop() {
-        return "there is nothing to do".to_string();
+        return "Nothing to do".to_string();
     }
     let rows = proposal
         .operations()
@@ -125,8 +125,8 @@ fn proposal_text(out: &Out, proposal: &Proposal) -> String {
                 Change::Remove => out.bad("remove"),
             };
             let why = match (operation.change, operation.requested) {
-                (Change::Install, true) => "asked for",
-                (Change::Install, false) => "needed",
+                (Change::Install, true) => "requested",
+                (Change::Install, false) => "dependency",
                 (Change::Remove, _) => "",
             };
             vec![
@@ -141,17 +141,17 @@ fn proposal_text(out: &Out, proposal: &Proposal) -> String {
     let size: u64 = proposal.fetch().iter().map(|fetch| fetch.size).sum();
     if !proposal.fetch().is_empty() {
         text.push_str(&format!(
-            "\n{} to fetch, {}",
+            "\nArchives to fetch: {} ({})",
             proposal.fetch().len(),
             bytes(size)
         ));
     }
     for mark in proposal.marks() {
         let how = match mark.requested {
-            true => "asked for",
-            false => "no longer asked for",
+            true => "requested",
+            false => "no longer requested",
         };
-        text.push_str(&format!("\n{} is recorded as {how}", mark.name));
+        text.push_str(&format!("\n{} will be marked as {how}", mark.name));
     }
     text.trim_start_matches('\n').to_string()
 }
@@ -166,14 +166,14 @@ fn carry_out(cli: &Cli, out: &Out, orbital: &mut Orbital, proposal: &Proposal) -
     if proposal.is_noop() {
         out.say(
             json!({"transaction": null, "operations": [], "marked": []}),
-            |_| "there is nothing to do".to_string(),
+            |_| "Nothing to do".to_string(),
         );
         return Ok(());
     }
     if !out.is_json() {
         println!("{}", proposal_text(out, proposal));
     }
-    confirm(out, cli.yes, "Go on?")?;
+    confirm(out, cli.yes, "Proceed?")?;
     let applied = orbital.apply(proposal)?;
     done(out, proposal, &applied);
     Ok(())
@@ -192,8 +192,8 @@ fn done(out: &Out, proposal: &Proposal, applied: &Applied) {
         .map(|mark| json!({"package": mark.name.to_string(), "requested": mark.requested}))
         .collect();
     out.say(value, |out| match &applied.transaction {
-        Some(id) => format!("{} transaction {id}", out.good("done:")),
-        None => out.good("done"),
+        Some(id) => format!("{} transaction {id}", out.good("Done:")),
+        None => out.good("Done"),
     });
 }
 

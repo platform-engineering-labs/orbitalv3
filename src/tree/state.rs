@@ -90,12 +90,12 @@ pub struct Clash {
 impl fmt::Display for Clash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let has = |(name, kind): &(PackageName, Option<Kind>)| match kind {
-            Some(kind) => format!("{name} has a {kind}"),
-            None => format!("{name} has what is beneath it"),
+            Some(kind) => format!("{name} installs a {kind}"),
+            None => format!("{name} installs files inside it"),
         };
         write!(
             f,
-            "{}: {}, and {}",
+            "{}: {}, {}",
             self.path,
             has(&self.first),
             has(&self.second)
@@ -115,14 +115,16 @@ pub(super) fn db(error: rusqlite::Error) -> Error {
         rusqlite::Error::SqliteFailure(failure, _)
             if matches!(failure.code, DatabaseCorrupt | NotADatabase) =>
         {
-            Error::InvalidTree(format!("the tree's database is not one: {error}"))
+            Error::InvalidTree(format!(
+                "the tree database is corrupt or not a database: {error}"
+            ))
         }
         _ => Error::Database(error.to_string()),
     }
 }
 
 pub(super) fn invalid(why: impl fmt::Display) -> Error {
-    Error::InvalidTree(format!("the tree's database: {why}"))
+    Error::InvalidTree(format!("tree database: {why}"))
 }
 
 /// The paths a package has, each with what it has there, and the paths it
@@ -203,7 +205,7 @@ impl State {
                 .map_err(db)
         };
         if pragma("application_id")? != STATE_APPLICATION_ID {
-            return Err(invalid("the file is not a tree's database"));
+            return Err(invalid("the file is not a tree database"));
         }
         let version = pragma("user_version")?;
         if version != STATE_VERSION {
@@ -224,8 +226,11 @@ impl State {
             "SELECT tx, seq, kind, target, dependents FROM tx_job LIMIT 0",
             "SELECT tx, seq, change, package, requested, frozen, done FROM tx_operation LIMIT 0",
         ] {
-            conn.prepare(probe)
-                .map_err(|error| invalid(format!("the tables are not a tree's: {error}")))?;
+            conn.prepare(probe).map_err(|error| {
+                invalid(format!(
+                    "the tables do not match the expected schema: {error}"
+                ))
+            })?;
         }
         Ok(State { conn })
     }
@@ -256,7 +261,7 @@ impl State {
             let header =
                 crate::Header::from_json(header.as_bytes()).map_err(|e| bad(e.to_string()))?;
             if header.publisher.as_str() != publisher || header.name.as_str() != name {
-                return Err(bad("the header is of another package".to_string()));
+                return Err(bad("the header belongs to a different package".to_string()));
             }
             installed
                 .push(Installed::new(header, frozen, requested).map_err(|e| bad(e.to_string()))?);
@@ -283,7 +288,9 @@ impl State {
         let bad = |why: String| invalid(format!("{name}: {why}"));
         let manifest = Manifest::from_json(manifest.as_bytes()).map_err(|e| bad(e.to_string()))?;
         if manifest.header().package_name() != *name {
-            return Err(bad("the manifest is of another package".to_string()));
+            return Err(bad(
+                "the manifest belongs to a different package".to_string()
+            ));
         }
         Ok(Some(Record {
             manifest,
@@ -720,7 +727,7 @@ impl State {
         if exists(&text)? {
             return Err(Error::InvalidTransaction(
                 text,
-                "there is one of this id already".to_string(),
+                "a transaction with this id already exists".to_string(),
             ));
         }
         // What is installed in place of another version says that it takes
@@ -748,7 +755,7 @@ impl State {
                 return Err(Error::InvalidTransaction(
                     text,
                     format!(
-                        "it installs {} and does not remove {name}@{held}, which is installed",
+                        "it installs {} without removing {name}@{held}, which is installed",
                         operation.package
                     ),
                 ));
@@ -841,7 +848,7 @@ impl State {
     /// A transaction, if there is one of the id.
     pub fn transaction(&self, id: &TransactionId) -> Result<Option<Transaction>> {
         let text = id.to_string();
-        let bad = |why: String| invalid(format!("the transaction {text}: {why}"));
+        let bad = |why: String| invalid(format!("transaction {text}: {why}"));
         let row: Option<(String, Option<String>, String)> = self
             .conn
             .query_row(
@@ -857,7 +864,7 @@ impl State {
         let policy = match policy.as_str() {
             "updated" => Policy::Updated,
             "installed" => Policy::Installed,
-            other => return Err(bad(format!("{other:?} is not a policy"))),
+            other => return Err(bad(format!("unknown policy {other:?}"))),
         };
         let reverses = reverses
             .map(|id| id.parse().map_err(|e: Error| bad(e.to_string())))
@@ -895,7 +902,7 @@ impl State {
                 },
                 "update" => Job::Update(name()?),
                 "upgrade" => Job::Upgrade,
-                other => return Err(bad(format!("{other:?} is not a job"))),
+                other => return Err(bad(format!("unknown job kind {other:?}"))),
             });
         }
 
@@ -924,7 +931,7 @@ impl State {
                 change: match change.as_str() {
                     "install" => Change::Install,
                     "remove" => Change::Remove,
-                    other => return Err(bad(format!("{other:?} is not an operation"))),
+                    other => return Err(bad(format!("unknown operation {other:?}"))),
                 },
                 package: package.parse().map_err(|e: Error| bad(e.to_string()))?,
                 requested,
@@ -951,7 +958,7 @@ impl State {
             Status::Open => Ok(transaction),
             closed => Err(Error::InvalidTransaction(
                 id.to_string(),
-                format!("it is {}, and not open", closed.as_str()),
+                format!("it is {}, not open", closed.as_str()),
             )),
         }
     }
@@ -981,8 +988,12 @@ impl State {
         let next = transaction.operations.iter().position(|op| !op.done);
         if next != Some(index) {
             return Err(wrong(match next {
-                Some(next) => format!("the operation {index} is not the next one, which is {next}"),
-                None => format!("every operation is done, and {index} is not one to do"),
+                Some(next) => format!(
+                    "operation {index} is not the next one to complete: operation {next} is"
+                ),
+                None => format!(
+                    "every operation is already done, so operation {index} cannot be completed"
+                ),
             }));
         }
         let operation = &transaction.operations[index];
@@ -995,7 +1006,7 @@ impl State {
                     })
                     .ok_or_else(|| {
                         wrong(format!(
-                            "the operation {index} installs {}, and takes its manifest",
+                            "operation {index} installs {} and requires that package's manifest",
                             operation.package
                         ))
                     })?;
@@ -1043,7 +1054,7 @@ impl State {
         if let Some(index) = transaction.operations.iter().position(|op| !op.done) {
             return Err(Error::InvalidTransaction(
                 id.to_string(),
-                format!("the operation {index} is not done"),
+                format!("operation {index} is not done"),
             ));
         }
         self.close(id, Status::Done)
@@ -1067,9 +1078,7 @@ fn status_of(text: &str) -> Result<Status> {
         "open" => Ok(Status::Open),
         "done" => Ok(Status::Done),
         "abandoned" => Ok(Status::Abandoned),
-        other => Err(invalid(format!(
-            "{other:?} is not how a transaction stands"
-        ))),
+        other => Err(invalid(format!("unknown transaction status {other:?}"))),
     }
 }
 
@@ -1084,9 +1093,7 @@ fn kind_of(text: &str) -> Result<Kind> {
         "dir" => Ok(Kind::Dir),
         "file" => Ok(Kind::File),
         "symlink" => Ok(Kind::SymLink),
-        other => Err(invalid(format!(
-            "{other:?} is not what a package has at a path"
-        ))),
+        other => Err(invalid(format!("unknown path kind {other:?}"))),
     }
 }
 

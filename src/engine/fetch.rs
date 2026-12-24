@@ -141,7 +141,7 @@ pub fn fetch(
         {
             return Err(Error::InvalidRequest(
                 format!("{id} and {other}"),
-                "their archives have one name, and would be one file: fetch them to two directories",
+                "their archives have the same file name and would overwrite each other: fetch them to separate directories",
             ));
         }
         if path.is_file() {
@@ -152,7 +152,7 @@ pub fn fetch(
             if there.as_ref() != Some(&id) {
                 return Err(Error::InvalidRequest(
                     path.display().to_string(),
-                    "it is there already, and is not the package that would be fetched to it",
+                    "a file already exists there and is not the package that would be fetched",
                 ));
             }
         }

@@ -110,7 +110,7 @@ fn parted(url: &str) -> Result<(&str, &str)> {
         Some((base, key)) if !key.is_empty() && base.contains("://") => Ok((base, key)),
         _ => Err(Error::InvalidRequest(
             url.to_string(),
-            "a URL to a package names a file",
+            "a package URL must include the path to a file",
         )),
     }
 }
@@ -161,8 +161,12 @@ impl<L> Online<L> {
                 crate::repository::S3Credentials::Ambient,
             )?)),
             #[cfg(not(feature = "s3"))]
-            Some("s3") => return Err(bad("is in a bucket, and this was built without `s3`")),
-            _ => return Err(bad("is in no kind of store that is known")),
+            Some("s3") => {
+                return Err(bad(
+                    "is an S3 address, but this build lacks the `s3` feature",
+                ));
+            }
+            _ => return Err(bad("has an unsupported URL scheme")),
         };
         self.clients.borrow_mut().insert(key, client.clone());
         Ok(client)
@@ -182,8 +186,8 @@ impl<L: Lookup> Backends for Online<L> {
         match self.client(address.uri())? {
             Client::Write(store) => Ok(Box::new(store)),
             Client::Read(_) => Err(Error::InvalidRepository(format!(
-                "{address} is read over HTTPS, which nothing is published over: the entry says \
-                 where it is published to"
+                "{address} is an HTTP(S) address, which is read-only: set a separate publish \
+                 address for the repository"
             ))),
         }
     }
@@ -201,7 +205,7 @@ impl<L: Lookup> Fetcher for Online<L> {
             _ => {
                 return Err(Error::InvalidRequest(
                     url.to_string(),
-                    "it is not a URL a package can be fetched from",
+                    "unsupported URL scheme: packages can be fetched from https, http and s3 URLs",
                 ));
             }
         };

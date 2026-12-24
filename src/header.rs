@@ -80,18 +80,18 @@ impl Header {
                     return bad(format!("{field} must be 1 to 255 characters"));
                 }
                 if has_control(value) {
-                    return bad(format!("{field} has a control character"));
+                    return bad(format!("{field} must not contain a control character"));
                 }
             }
         }
         if self.summary.chars().count() > MAX_LINE {
-            return bad("the summary is longer than 255 characters".to_string());
+            return bad("the summary must not be longer than 255 characters".to_string());
         }
         if has_control(&self.summary) {
-            return bad("the summary has a control character".to_string());
+            return bad("the summary must not contain a control character".to_string());
         }
         if self.description.chars().count() > MAX_DESCRIPTION {
-            return bad("the description is longer than 65535 characters".to_string());
+            return bad("the description must not be longer than 65535 characters".to_string());
         }
         // a description has lines, so it may have newlines and tabs, and nothing else
         if self
@@ -100,39 +100,40 @@ impl Header {
             .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
         {
             return bad(
-                "the description has a control character other than a newline or a tab".to_string(),
+                "the description must not contain control characters other than newline and tab"
+                    .to_string(),
             );
         }
 
         if self.requirements.len() > MAX_REQUIREMENTS {
-            return bad("there are more than 256 requirements".to_string());
+            return bad("a package cannot have more than 256 requirements".to_string());
         }
         if self.metadata.len() > MAX_METADATA {
-            return bad("the metadata has more than 64 namespaces".to_string());
+            return bad("the metadata cannot have more than 64 namespaces".to_string());
         }
         let label =
             |text: &str| (1..=MAX_LINE).contains(&text.chars().count()) && !has_control(text);
         for (namespace, values) in &self.metadata {
             if !label(namespace) {
                 return bad(
-                    "a metadata namespace must be 1 to 255 characters, none of them control characters"
+                    "a metadata namespace must be 1 to 255 characters with no control characters"
                         .to_string(),
                 );
             }
             if values.len() > MAX_METADATA {
                 return bad(format!(
-                    "the metadata namespace {namespace:?} has more than 64 keys"
+                    "the metadata namespace {namespace:?} cannot have more than 64 keys"
                 ));
             }
             for (key, value) in values {
                 if !label(key) {
                     return bad(format!(
-                        "a metadata key in {namespace:?} must be 1 to 255 characters, none of them control characters"
+                        "a metadata key in {namespace:?} must be 1 to 255 characters with no control characters"
                     ));
                 }
                 if value.chars().count() > MAX_VALUE || has_control(value) {
                     return bad(format!(
-                        "the metadata value {namespace:?}.{key:?} must be at most 1024 characters, none of them control characters"
+                        "the metadata value {namespace:?}.{key:?} must be at most 1024 characters with no control characters"
                     ));
                 }
             }
@@ -145,7 +146,7 @@ impl Header {
                 && requirement.name.publisher != self.publisher
             {
                 return bad(format!(
-                    "{own} provides {}, which is another publisher's name",
+                    "{own} cannot provide {}, which belongs to another publisher",
                     requirement.name
                 ));
             }
@@ -162,7 +163,7 @@ impl Header {
         let sorted = self.sorted_requirements();
         if let Some(pair) = sorted.windows(2).find(|pair| pair[0] == pair[1]) {
             return bad(format!(
-                "the requirement on {} is given twice",
+                "the requirement on {} is listed more than once",
                 pair[0].name
             ));
         }

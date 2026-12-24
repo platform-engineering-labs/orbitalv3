@@ -42,7 +42,7 @@ fn say_path(out: &Out) {
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir == bin));
     if !on_path && !out.is_json() {
         eprintln!(
-            "{} the programs of the current tree are not on your PATH. Add this to your shell's profile:\n  export PATH=\"{}:$PATH\"",
+            "{} the current tree's bin directory is not on your PATH. Add this line to your shell profile:\n  export PATH=\"{}:$PATH\"",
             out.note("note:"),
             bin.display()
         );
@@ -62,7 +62,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             let machine = Platform::current().ok_or_else(|| {
                 orbital::Error::InvalidPlatform(
                     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
-                    "there are no packages for this machine: say --os and --arch",
+                    "this machine's platform is not supported: specify `--os` and `--arch`",
                 )
             });
             let platform = match (os, arch) {
@@ -90,7 +90,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 confirm(
                     out,
                     cli.yes,
-                    &format!("The tree at {} is destroyed first.", path.display()),
+                    &format!("Destroy any existing tree at {} first?", path.display()),
                 )?;
                 open = open.force();
             }
@@ -112,7 +112,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             }
             out.say(
                 json!({"name": name.to_string(), "path": root.display().to_string(), "platform": platform.to_string()}),
-                |out| format!("made the tree {} at {}, for {platform}", out.name(name.as_str()), root.display()),
+                |out| format!("Created tree {} at {} ({platform})",out.name(name.as_str()), root.display()),
             );
             Ok(())
         }
@@ -124,7 +124,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 registry.switch(&name)?;
             }
             out.say(json!({"name": name.to_string()}), |out| {
-                format!("registered {}", out.name(name.as_str()))
+                format!("Registered tree {}", out.name(name.as_str()))
             });
             Ok(())
         }
@@ -156,7 +156,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                         })
                         .collect();
                     match listed.is_empty() {
-                        true => "no tree is registered: make one with tree init".to_string(),
+                        true => "No trees registered. Create one with `ops tree init`".to_string(),
                         false => out.table(&["", "name", "path", ""], rows),
                     }
                 },
@@ -176,16 +176,16 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 .unwrap_or_else(|| "ops".into());
             if !tree.path.join("bin").join(&program).is_file() && !out.is_json() {
                 eprintln!(
-                    "{} {} has no {} in it: it is no longer run by its name. Run it by its path to make another tree current, or install it there.",
+                    "{} tree {} does not contain {program}, so `{program}` can no longer be run by name. Run it by its full path to switch to another tree, or install it in this tree",
                     out.note("warning:"),
                     tree.name,
-                    program.to_string_lossy()
+                    program = program.to_string_lossy()
                 );
             }
             say_path(out);
             out.say(
                 json!({"current": tree.name.to_string(), "path": tree.path.display().to_string()}),
-                |out| format!("{} is the current tree", out.name(tree.name.as_str())),
+                |out| format!("Switched to tree {}", out.name(tree.name.as_str())),
             );
             Ok(())
         }
@@ -196,7 +196,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 json!({"forgot": name.to_string(), "path": forgotten.path.display().to_string()}),
                 |out| {
                     format!(
-                        "forgot {}: nothing at {} was deleted",
+                        "Unregistered tree {}; nothing at {} was deleted",
                         out.name(name.as_str()),
                         forgotten.path.display()
                     )
@@ -214,21 +214,21 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 confirm(
                     out,
                     cli.yes,
-                    &format!("The tree at {} is destroyed.", path.display()),
+                    &format!("Destroy the tree at {}?", path.display()),
                 )?;
                 match nuke {
                     true => orbital.nuke()?,
                     false => orbital.destroy()?,
                 }
                 out.say(json!({"destroyed": path.display().to_string()}), |_| {
-                    format!("destroyed the tree at {}", path.display())
+                    format!("Destroyed the tree at {}", path.display())
                 });
                 return Ok(());
             }
             let registered = registry()?.resolve(name.as_deref())?;
             let what = match nuke {
-                true => "and everything in its directory is deleted",
-                false => "is destroyed: what packages put in it, and what Orbital keeps of it",
+                true => "and delete everything in its directory",
+                false => "(its installed packages and Orbital's own data)",
             };
             // opened first: where the tree is root's, ops runs again here,
             // and it is what runs again that asks
@@ -241,7 +241,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 out,
                 cli.yes,
                 &format!(
-                    "The tree {} at {} {what}.",
+                    "Destroy tree {} at {} {what}?",
                     registered.name,
                     registered.path.display()
                 ),
@@ -252,7 +252,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             }
             out.say(
                 json!({"destroyed": registered.name.to_string(), "path": registered.path.display().to_string()}),
-                |out| format!("destroyed {}", out.name(registered.name.as_str())),
+                |out| format!("Destroyed tree {}", out.name(registered.name.as_str())),
             );
             Ok(())
         }

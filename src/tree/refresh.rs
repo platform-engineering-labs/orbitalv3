@@ -249,14 +249,14 @@ pub(crate) fn covering(
         }
         match remote.chain(publisher, signer) {
             Ok(chain) => {
-                log::debug!("looked up the certificates of the key {signer} of {publisher}");
+                log::debug!("fetched the certificate chain for key {signer} of {publisher}");
                 more.merge(chain)
                     .map_err(|error| failed(error.to_string()))?;
                 added = true;
             }
             // the publisher has no such key: what it signed does not verify
             Err(Error::Opki(opki::Error::CertificateNotFound { .. })) => {
-                log::debug!("{publisher} has no certificate for the key {signer}");
+                log::debug!("{publisher} has no certificate for key {signer}");
             }
             Err(error) => return Err(failed(error.to_string())),
         }
@@ -277,10 +277,10 @@ pub(crate) fn looked_up(
     if fetched.domain != *publisher {
         return Err(Error::TrustLookup(
             publisher.to_string(),
-            format!("what was found is the trust of {}", fetched.domain),
+            format!("received trust data for {} instead", fetched.domain),
         ));
     }
-    log::debug!("looked up the trust of {publisher}");
+    log::debug!("fetched trust data for {publisher}");
     Ok(fetched)
 }
 
@@ -527,14 +527,14 @@ impl Tree {
                 Ok(platforms) => {
                     for (platform, one) in platforms {
                         log::debug!(
-                            "refreshed {} for {platform}: {:?}, {} left out",
+                            "refreshed {} for {platform}: {:?}, {} unverified packages skipped",
                             refreshed.repository,
                             one.state,
                             one.unverified.len()
                         );
                         for unverified in &one.unverified {
                             log::warn!(
-                                "{} lists {}, which does not verify: {}",
+                                "{} lists {}, which failed verification: {}",
                                 refreshed.repository,
                                 unverified.id,
                                 unverified.why
@@ -542,7 +542,7 @@ impl Tree {
                         }
                     }
                 }
-                Err(error) => log::warn!("{} was not refreshed: {error}", refreshed.repository),
+                Err(error) => log::warn!("failed to refresh {}: {error}", refreshed.repository),
             }
             self.report(&Event::Refreshed(&refreshed));
             all.push(refreshed);

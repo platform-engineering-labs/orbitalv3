@@ -237,12 +237,13 @@ impl Open {
                 };
                 current
                     .map(|tree| tree.path)
-                    .ok_or_else(|| Error::NoTree("there is no current tree".to_string()))
+                    .ok_or_else(|| Error::NoTree("no current tree is set".to_string()))
             }
             Which::OfProgram => {
                 let program = std::env::current_exe()?;
-                tree_of(&program)
-                    .ok_or_else(|| Error::NoTree(format!("{} is in no tree", program.display())))
+                tree_of(&program).ok_or_else(|| {
+                    Error::NoTree(format!("{} is not installed in a tree", program.display()))
+                })
             }
             Which::ForProgram => {
                 // the tree the program is in, which is the same whoever runs
@@ -262,7 +263,7 @@ impl Open {
                 };
                 current.map(|tree| tree.path).ok_or_else(|| {
                     Error::NoTree(
-                        "the program is in no tree, and none is current: name one".to_string(),
+                        "this program is not installed in a tree and no current tree is set: specify one".to_string(),
                     )
                 })
             }
@@ -303,7 +304,11 @@ impl Open {
             Tree::open(&root, Access::Writable)?.destroy()?;
         }
         let tree = Tree::init(&root, config)?;
-        log::info!("made a tree for {} at {}", config.platform, root.display());
+        log::info!(
+            "created a tree for {} at {}",
+            config.platform,
+            root.display()
+        );
         // all of them, or none
         tree.state()?.set_repositories(&entries)?;
         Ok(self.orbital(tree))
@@ -323,7 +328,7 @@ impl Open {
         if me == 0 {
             become_owner(root)?;
         } else if owner == 0 {
-            log::info!("{} is root's: running again under sudo", root.display());
+            log::info!("{} is owned by root: re-running under sudo", root.display());
             return Err(self.run_again(root));
         }
         Ok(())
@@ -389,7 +394,7 @@ impl Open {
             let machine = Platform::current().ok_or_else(|| {
                 Error::InvalidPlatform(
                     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
-                    "this machine's is not one a tree may be for: the Treefile has to say",
+                    "a tree cannot be created for this machine's platform: set `os` and `arch` in the Treefile",
                 )
             });
             let config = match (file.os, file.arch) {
@@ -407,7 +412,7 @@ impl Open {
         if differs {
             return Err(Error::InvalidPlatform(
                 held.platform.to_string(),
-                "the tree is for this, and the Treefile for another",
+                "the tree is for this platform, but the Treefile specifies a different one",
             ));
         }
         let mut state = orbital.tree.state()?;
@@ -423,10 +428,7 @@ impl Open {
     /// is returned is why that could not be done.
     fn run_again(&self, root: &Path) -> Error {
         let Some(sudo) = find_sudo(self.sudo.as_deref()) else {
-            return Error::Privileged(format!(
-                "{}, and no sudo was found to run it with",
-                root.display()
-            ));
+            return Error::Privileged(format!("sudo was not found, and {}", root.display()));
         };
         // its own file, with symlinks followed: what is run by its name
         // through the current tree's symlink is run again as what it is
@@ -444,7 +446,7 @@ impl Open {
             .is_ok_and(|status| status.success());
         if !ready {
             log::warn!(
-                "{} is root's: changing it needs root, which sudo asks for",
+                "{} is owned by root: root privileges are required to change it, so sudo will ask for a password",
                 root.display()
             );
         }
@@ -510,7 +512,7 @@ pub fn sudo_command(sudo: &Path, program: &Path, arguments: &[OsString]) -> Comm
 /// [`State::set_repositories`].
 fn reconcile(state: &mut State, declared: &[TrustEntry]) -> Result<()> {
     for change in state.set_repositories(declared)? {
-        log::info!("the trust list: {} {}", change.done, change.repository);
+        log::info!("tree repositories: {} {}", change.done, change.repository);
     }
     Ok(())
 }
@@ -942,7 +944,7 @@ fn registered(said: &Option<PathBuf>, root: &Path) -> Result<Option<(Registry, c
 fn forget(registered: Option<(Registry, crate::Name)>) -> Result<()> {
     if let Some((mut registry, name)) = registered {
         registry.forget(&name)?;
-        log::info!("forgot the tree {name}");
+        log::info!("unregistered tree {name}");
     }
     Ok(())
 }

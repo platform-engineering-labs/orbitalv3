@@ -57,7 +57,7 @@ impl Manifest {
             .find(|pair| pair[0].path() == pair[1].path())
         {
             return Err(Error::InvalidManifest(format!(
-                "the path {} is used by a {} and a {}",
+                "duplicate path {}: used by a {} and a {}",
                 pair[0].path().expect("contents have paths"),
                 pair[0].type_name(),
                 pair[1].type_name(),
@@ -76,7 +76,7 @@ impl Manifest {
                 .find(|ancestor| not_directories.contains(ancestor))
             {
                 return Err(Error::InvalidManifest(format!(
-                    "{path} is beneath {parent}, which is not a directory"
+                    "{path} is inside {parent}, which is not a directory"
                 )));
             }
         }
@@ -91,7 +91,7 @@ impl Manifest {
             .find(|pair| key_id(&pair[0]) == key_id(&pair[1]))
         {
             return Err(Error::InvalidManifest(format!(
-                "there are two signatures by the key {}",
+                "more than one signature by the key {}",
                 key_id(&pair[0])
             )));
         }

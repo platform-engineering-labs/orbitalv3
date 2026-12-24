@@ -866,7 +866,7 @@ fn package_cases() -> Vec<Case> {
                 ],
                 &[],
             )],
-            &["bin/tool: a.example/app has a file, and a.example/lib has a file"],
+            &["bin/tool: a.example/app installs a file, a.example/lib installs a file"],
             vec![],
         ),
         case(
@@ -892,7 +892,7 @@ fn package_cases() -> Vec<Case> {
                 ],
                 &[],
             )],
-            &["share: a.example/app has a file, and a.example/lib has a dir"],
+            &["share: a.example/app installs a file, a.example/lib installs a dir"],
             vec![],
         ),
         case(
@@ -904,7 +904,7 @@ fn package_cases() -> Vec<Case> {
                 ],
                 &[],
             )],
-            &["share: a.example/app has a file, and a.example/lib has what is beneath it"],
+            &["share: a.example/app installs a file, a.example/lib installs files inside it"],
             vec![],
         ),
         case(
@@ -916,7 +916,7 @@ fn package_cases() -> Vec<Case> {
                 ],
                 &[],
             )],
-            &["lib: a.example/app has a symlink, and a.example/lib has a dir"],
+            &["lib: a.example/app installs a symlink, a.example/lib installs a dir"],
             vec![],
         ),
         case(
@@ -930,10 +930,10 @@ fn package_cases() -> Vec<Case> {
                 &[],
             )],
             &[
-                "bin/a: a.example/app has a file, and a.example/zed has a file | \
-               bin/a: a.example/app has a file, and b.example/app has a file | \
-               bin/a: a.example/zed has a file, and b.example/app has a file | \
-               etc/z: a.example/app has a symlink, and a.example/zed has a file",
+                "bin/a: a.example/app installs a file, a.example/zed installs a file | \
+               bin/a: a.example/app installs a file, b.example/app installs a file | \
+               bin/a: a.example/zed installs a file, b.example/app installs a file | \
+               etc/z: a.example/app installs a symlink, a.example/zed installs a file",
             ],
             vec![],
         ),
@@ -947,7 +947,7 @@ fn package_cases() -> Vec<Case> {
             ],
             &[
                 "ok",
-                "bin/tool: a.example/app has a file, and a.example/lib has a file",
+                "bin/tool: a.example/app installs a file, a.example/lib installs a file",
                 "none",
             ],
             vec![held("app@1.0.0")],
@@ -972,7 +972,7 @@ fn package_cases() -> Vec<Case> {
             &[
                 "ok",
                 "none",
-                "bin/tool: a.example/app has a file, and b.example/app has a file",
+                "bin/tool: a.example/app installs a file, b.example/app installs a file",
             ],
             vec![held("app@1.0.0")],
         ),
@@ -992,7 +992,7 @@ fn package_cases() -> Vec<Case> {
             &[
                 "ok",
                 "ok",
-                "share: a.example/kept has what is beneath it, and a.example/lib has a file",
+                "share: a.example/kept installs files inside it, a.example/lib installs a file",
             ],
             vec![held("big@1.0.0"), held("kept@1.0.0")],
         ),
@@ -1007,8 +1007,8 @@ fn package_cases() -> Vec<Case> {
             ],
             &[
                 "ok",
-                "share: a.example/app has what is beneath it, and a.example/lib has a file",
-                "share/doc: a.example/app has what is beneath it, and a.example/lib has a symlink",
+                "share: a.example/app installs files inside it, a.example/lib installs a file",
+                "share/doc: a.example/app installs files inside it, a.example/lib installs a symlink",
                 "none",
             ],
             vec![held("app@1.0.0")],
@@ -1021,8 +1021,8 @@ fn package_cases() -> Vec<Case> {
             ],
             &[
                 "ok",
-                "lib: a.example/app has a symlink, and a.example/lib has what is beneath it | \
-                 share: a.example/app has a file, and a.example/lib has what is beneath it",
+                "lib: a.example/app installs a symlink, a.example/lib installs files inside it | \
+                 share: a.example/app installs a file, a.example/lib installs files inside it",
             ],
             vec![held("app@1.0.0")],
         ),

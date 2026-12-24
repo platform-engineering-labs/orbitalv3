@@ -32,7 +32,7 @@ fn refreshed(out: &Out, orbital: &mut Orbital) -> Result<()> {
     for (repository, error) in report.failures() {
         if !out.is_json() {
             eprintln!(
-                "{} {repository} was not refreshed: {error}",
+                "{} failed to refresh {repository}: {error}",
                 out.note("warning:")
             );
         }
@@ -132,8 +132,8 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     .iter()
                     .zip(&changed)
                     .map(|(name, changed)| match changed {
-                        true => format!("{name} is {did}"),
-                        false => format!("{name} was {did} already"),
+                        true => format!("{name} is now {did}"),
+                        false => format!("{name} is already {did}"),
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
@@ -159,7 +159,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     .map(|package| {
                         let mut how = Vec::new();
                         if !package.requested {
-                            how.push("needed");
+                            how.push("dependency");
                         }
                         if package.frozen {
                             how.push("frozen");
@@ -172,7 +172,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     })
                     .collect();
                 match installed.is_empty() {
-                    true => "nothing is installed".to_string(),
+                    true => "No packages installed".to_string(),
                     false => out.table(&["package", "version", ""], rows),
                 }
             });
@@ -180,50 +180,61 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Command::Status { package } => {
             let orbital = reading(cli, out)?;
-            let statuses = match package {
-                Some(package) => vec![orbital.status(&parse(package)?)?],
-                None => orbital.available()?,
+            // every version there is of the package, and which is installed
+            let status = orbital.status(&parse(package)?)?;
+            let held = status.installed.as_ref();
+            let mut versions: Vec<&orbital::Header> = status.candidates.iter().collect();
+            // what is installed is listed though no repository has it now
+            if let Some(held) = held
+                && !versions
+                    .iter()
+                    .any(|header| header.version == held.header().version)
+            {
+                versions.push(held.header());
+            }
+            versions.sort_by(|one, other| other.version.cmp(&one.version));
+            let is_held = |header: &orbital::Header| {
+                held.is_some_and(|held| held.header().version == header.version)
             };
-            let value: Vec<Value> = statuses
+            let frozen = held.is_some_and(|held| held.frozen);
+            let value: Vec<Value> = versions
                 .iter()
-                .map(|status| {
+                .map(|header| {
                     json!({
-                        "package": status.name.to_string(),
-                        "installed": status.installed.as_ref().map(|held| held.header().version.to_string()),
-                        "frozen": status.installed.as_ref().is_some_and(|held| held.frozen),
-                        "candidates": status.candidates.iter().map(|header| header.version.to_string()).collect::<Vec<_>>(),
-                        "update": status.update.as_ref().map(|id| id.version().to_string()),
+                        "version": header.version.to_string(),
+                        "summary": header.summary,
+                        "installed": is_held(header),
+                        "frozen": is_held(header) && frozen,
                     })
                 })
                 .collect();
-            out.say(json!({"packages": value}), |out| {
-                let rows = statuses
-                    .iter()
-                    .map(|status| {
-                        vec![
-                            out.name(&status.name.to_string()),
-                            status
-                                .installed
-                                .as_ref()
-                                .map(|held| held.header().version.to_string())
-                                .unwrap_or_default(),
-                            status
-                                .candidates
-                                .first()
-                                .map(|header| header.version.to_string())
-                                .unwrap_or_default(),
-                            match &status.update {
-                                Some(_) => out.note("update"),
-                                None => String::new(),
-                            },
-                        ]
-                    })
-                    .collect();
-                match statuses.is_empty() {
-                    true => "there are no packages: refresh, or add a repository".to_string(),
-                    false => out.table(&["package", "installed", "available", ""], rows),
-                }
-            });
+            out.say(
+                json!({
+                    "package": status.name.to_string(),
+                    "installed": held.map(|held| held.header().version.to_string()),
+                    "frozen": frozen,
+                    "update": status.update.as_ref().map(|id| id.version().to_string()),
+                    "versions": value,
+                }),
+                |out| {
+                    let rows = versions
+                        .iter()
+                        .map(|header| {
+                            vec![
+                                out.name(&status.name.to_string()),
+                                header.version.to_string(),
+                                header.summary.clone(),
+                                match (is_held(header), frozen) {
+                                    (true, true) => out.note("frozen"),
+                                    (true, false) => out.good("installed"),
+                                    (false, _) => String::new(),
+                                },
+                            ]
+                        })
+                        .collect();
+                    out.table(&["package", "version", "summary", "status"], rows)
+                },
+            );
             Ok(())
         }
         Command::Info { package } => {
@@ -318,11 +329,11 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     let mut lines: Vec<String> = failures
                         .iter()
                         .map(|(repository, error)| {
-                            format!("{} {repository} was not refreshed: {error}", out.note("warning:"))
+                            format!("{} failed to refresh {repository}: {error}", out.note("warning:"))
                         })
                         .collect();
                     lines.push(format!(
-                        "refreshed {} of {} repositories",
+                        "Refreshed {} of {} repositories",
                         report.repositories().len() - failures.len(),
                         report.repositories().len()
                     ));
@@ -341,7 +352,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                 json!({"removed": cleaned.removed, "bytes": cleaned.bytes}),
                 |_| {
                     format!(
-                        "deleted {} files, {}",
+                        "Deleted {} files ({})",
                         cleaned.removed.len(),
                         bytes(cleaned.bytes)
                     )

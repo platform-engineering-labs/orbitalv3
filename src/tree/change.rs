@@ -40,7 +40,7 @@ fn check(manifest: &Manifest, transaction: &TransactionId, id: &Id) -> Result<()
     if manifest.header().id().ok().as_ref() != Some(id) {
         return Err(Error::InvalidTransaction(
             transaction.to_string(),
-            format!("what was given for {id} is another package"),
+            format!("the archive provided for {id} is a different package"),
         ));
     }
     Ok(())
@@ -115,7 +115,7 @@ impl Tree {
                 let top = path.as_str().split('/').next().unwrap_or_default();
                 if top == DATA_DIR {
                     return Err(Error::InTheWay(format!(
-                        "{path}: {DATA_DIR} is the tree's own, and no package's"
+                        "{path}: {DATA_DIR} is reserved for the tree's own data and cannot hold package files"
                     )));
                 }
             }
@@ -123,7 +123,7 @@ impl Tree {
         }
         state.begin(id, jobs, policy, reverses, operations)?;
         log::info!(
-            "began the transaction {id}, of {} operations",
+            "started transaction {id} with {} operations",
             operations.len()
         );
         Ok(())
@@ -157,7 +157,7 @@ impl Tree {
         if transaction.status != Status::Open {
             return Err(Error::InvalidTransaction(
                 id.to_string(),
-                format!("it is {}, and not open", transaction.status.as_str()),
+                format!("it is {}, not open", transaction.status.as_str()),
             ));
         }
         let owners = self.owners()?;
@@ -202,7 +202,7 @@ impl Tree {
                 }
             }
             log::debug!(
-                "the transaction {id}: {} of {} is done",
+                "transaction {id}: completed {} of {}",
                 operation.change.as_str(),
                 operation.package
             );
@@ -213,7 +213,7 @@ impl Tree {
             });
         }
         state.finish(id)?;
-        log::info!("finished the transaction {id}");
+        log::info!("finished transaction {id}");
         Ok(())
     }
 
@@ -251,7 +251,7 @@ impl Tree {
         {
             return Err(Error::NotReversible(
                 reversed.to_string(),
-                "the packages that are installed now do not allow it alone".to_string(),
+                "the packages installed now do not allow it without other changes".to_string(),
             ));
         }
         Ok(())

@@ -164,7 +164,7 @@ fn spec(evaluated: Value, build_time: BuildTime) -> Result<Spec> {
             },
             other => {
                 return Err(Error::InvalidOpkgfile(format!(
-                    "an action has the type {other:?}, which is not Dir, File or SymLink"
+                    "unknown action type {other:?}: expected Dir, File or SymLink"
                 )));
             }
         };
@@ -260,7 +260,7 @@ impl Fields {
         match self.fields.keys().next() {
             None => Ok(()),
             Some(name) => Err(Error::InvalidOpkgfile(format!(
-                "{} has the unknown field {name:?}",
+                "{} has an unknown field {name:?}",
                 self.what
             ))),
         }

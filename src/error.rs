@@ -43,10 +43,10 @@ pub enum Error {
     #[error("unsupported format version {0}: this implementation reads version 1")]
     UnsupportedVersion(u64),
     /// There is no signature to verify.
-    #[error("there is no signature")]
+    #[error("the archive is not signed")]
     NoSignature,
     /// No signature verified. Holds why each one failed, in order.
-    #[error("no signature is valid: {}", .0.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))]
+    #[error("no valid signature found: {}", .0.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))]
     NoValidSignature(Vec<opki::Error>),
     /// A file is not an archive, or breaks the format's rules.
     #[error("invalid archive: {0}")]
@@ -55,7 +55,7 @@ pub enum Error {
     #[error("unsupported compression {0}: this implementation reads compression 1, Zstandard")]
     UnsupportedCompression(u8),
     /// The payload does not hold what the manifest says a file is.
-    #[error("the contents of {0} {1}")]
+    #[error("contents mismatch for {0}: {1}")]
     ContentsMismatch(String, &'static str),
     /// What a package is to be built from, or extracted to, cannot be used.
     #[error("invalid source: {0}")]
@@ -71,7 +71,7 @@ pub enum Error {
     #[error("{0}")]
     Pkl(String),
     /// A package has no file at a path.
-    #[error("{0} is not a file of the package")]
+    #[error("the package has no file {0}")]
     NoSuchFile(String),
     /// Reading or writing failed. Where a file or a directory is at fault,
     /// the message names it.
@@ -81,7 +81,7 @@ pub enum Error {
     #[error("{0} is not installed")]
     NotInstalled(String),
     /// A package that is to be removed is frozen.
-    #[error("{0} is frozen: unfreeze it first")]
+    #[error("{0} is frozen: thaw it before changing it")]
     Frozen(String),
     /// What is asked for cannot be had: no set of packages meets it. Holds
     /// why, as the reasons that cannot all hold, and whether leaving any one
@@ -90,7 +90,9 @@ pub enum Error {
     #[error("{}", unsolvable(.reasons, *.minimal))]
     Unsolvable { reasons: Vec<Reason>, minimal: bool },
     /// The search for a set of packages was stopped at its limit.
-    #[error("the request is too hard to resolve: the search was stopped after {0} decisions")]
+    #[error(
+        "dependency resolution gave up after {0} decisions: the request is too complex to solve"
+    )]
     TooHard(u64),
     /// A channel's name breaks a rule, or no channel is named where one is
     /// needed.
@@ -104,22 +106,22 @@ pub enum Error {
     #[error("{0}")]
     NotOfRepository(String),
     /// A repository's metadata does not have a package that is named.
-    #[error("the repository has no package {0}")]
+    #[error("package {0} not found")]
     NoSuchPackage(String),
     /// There is no repository where one is looked for.
-    #[error("there is no repository at {0}")]
+    #[error("repository {0} not found")]
     NoSuchRepository(String),
     /// A package is published under the name and version of another that is
     /// not the same.
-    #[error("{0} is published already, and is not this package")]
+    #[error("{0} is already published with different contents")]
     Conflict(String),
     /// A package is published under the name and version of one that was
     /// yanked.
-    #[error("{0} was yanked, and is not published again")]
+    #[error("{0} was yanked and cannot be published again")]
     Yanked(String),
     /// A repository was changed by others each time a change to it was
     /// tried.
-    #[error("{0} was changed by others each time: try again")]
+    #[error("{0} was modified concurrently on every attempt: try again")]
     Busy(String),
     /// A store refused what was asked of it: there is no credential, or not
     /// one that may.
@@ -129,10 +131,10 @@ pub enum Error {
     #[error("invalid repository: {0}")]
     InvalidRepository(String),
     /// There is no tree to act on: none is current, and none was named.
-    #[error("there is no tree: {0}")]
+    #[error("no tree: {0}")]
     NoTree(String),
     /// The registry has no tree of a name, or at a path.
-    #[error("there is no tree {0} in the registry")]
+    #[error("tree {0} is not registered")]
     NoSuchTree(String),
     /// A tree is registered under a name, or at a path, already.
     #[error("{0}")]
@@ -146,13 +148,13 @@ pub enum Error {
     #[error("invalid key: {0}")]
     InvalidKey(String),
     /// The store has a key for a publisher already.
-    #[error("there is a key for {0} already")]
+    #[error("a key for {0} already exists")]
     KeyExists(String),
     /// The store has no key for a publisher.
-    #[error("there is no key for {0}")]
+    #[error("no key found for {0}")]
     NoSuchKey(String),
     /// A tree that root owns is to be changed by a user who is not root.
-    #[error("{0} is root's: changing it needs root")]
+    #[error("{0} is owned by root: root privileges are required to change it")]
     Privileged(String),
     /// A tree is to be changed by a user who does not own it.
     #[error("{0}")]
@@ -163,47 +165,47 @@ pub enum Error {
     /// A tree has a transaction that did not finish, and is not changed
     /// until it is finished or abandoned.
     #[error(
-        "the transaction {0} did not finish: `transaction retry {0}` takes it up, and \
-         `transaction abandon {0}` closes it"
+        "transaction {0} is unfinished: resume it with `transaction retry {0}` or close it \
+         with `transaction abandon {0}`"
     )]
     UnfinishedTransaction(String),
     /// A tree has no transaction of an id.
-    #[error("there is no transaction {0}")]
+    #[error("transaction {0} not found")]
     NoSuchTransaction(String),
     /// Something is asked of a transaction that it cannot do as it stands.
-    #[error("the transaction {0}: {1}")]
+    #[error("transaction {0}: {1}")]
     InvalidTransaction(String, String),
     /// A tree whose security is `offline` has no trust snapshot of a
     /// publisher.
     #[error(
-        "the tree has no trust snapshot of {0}, and its security is `offline`: one is \
-         fetched by a refresh with the security `default`"
+        "no cached trust data for {0}, and the tree's security is `offline`: refresh once \
+         with security `default` to fetch it"
     )]
     NoTrust(String),
     /// A publisher's trust could not be looked up.
     #[error(
-        "the trust of {0} could not be looked up: {1}. A tree whose security is `offline` \
-         uses the snapshot it has"
+        "failed to look up trust data for {0}: {1}. Set the tree's security to `offline` \
+         to use the cached copy"
     )]
     TrustLookup(String, String),
     /// A name without a publisher is the name of more than one package, and
     /// nothing chose among them.
-    #[error("{0} is more than one package: {1}. Say which, with its publisher")]
+    #[error("{0} is ambiguous, it matches {1}: specify it as publisher/name")]
     Ambiguous(String, String),
     /// What was asked for cannot be asked of what it was asked of.
     #[error("{0}: {1}")]
     InvalidRequest(String, &'static str),
     /// A transaction cannot be reversed as the tree stands.
-    #[error("the transaction {0} cannot be reversed: {1}")]
+    #[error("transaction {0} cannot be reversed: {1}")]
     NotReversible(String, String),
     /// Two packages would have one path in a tree.
-    #[error("two packages cannot both have a path: {0}")]
+    #[error("file conflict between packages: {0}")]
     Clash(String),
     /// A tree that was opened to read is to be changed.
-    #[error("{0} was opened to read, and not to change")]
+    #[error("{0} was opened read-only and cannot be changed")]
     ReadOnly(String),
     /// A repository is in a tree's trust list already.
-    #[error("{0} is in the trust list already")]
+    #[error("{0}")]
     RepositoryExists(String),
     /// A package names a user or a group that the machine does not have.
     #[error("{0}")]
@@ -212,7 +214,7 @@ pub enum Error {
     #[error("{0}")]
     InTheWay(String),
     /// A database could not be read or written.
-    #[error("database: {0}")]
+    #[error("database error: {0}")]
     Database(String),
     /// A publisher, digest or envelope is not what opki accepts, or signing failed.
     #[error(transparent)]
@@ -273,14 +275,16 @@ impl Reason {
         };
         match self {
             Reason::Job(_, asked) => asked.clone(),
-            Reason::Frozen(id) => format!("{id} is frozen, and stays as it is"),
+            Reason::Frozen(id) => format!("{id} is frozen and cannot change"),
             Reason::Installed(name) => {
-                format!("{name} is installed, and stays unless it is removed")
+                format!("{name} is installed and was not asked to be removed")
             }
-            Reason::Depends(id, requirement) => format!("{id} needs {}", wanted(requirement)),
-            Reason::Conflicts(id, other) => format!("{id} cannot be in a tree with {other}"),
+            Reason::Depends(id, requirement) => format!("{id} requires {}", wanted(requirement)),
+            Reason::Conflicts(id, other) => format!("{id} conflicts with {other}"),
             Reason::OneVersion(older, newer) => {
-                format!("a tree has one version of a package, and {older} and {newer} are two")
+                format!(
+                    "{older} and {newer} cannot both be installed: only one version of a package is allowed"
+                )
             }
         }
     }
@@ -291,14 +295,16 @@ impl Reason {
 fn unsolvable(reasons: &[Reason], minimal: bool) -> String {
     let more = match minimal {
         true => "",
-        false => " (the reasons may be more than are needed)",
+        false => " (some of these reasons may not be needed)",
     };
     match reasons {
         [Reason::Job(_, asked)] => {
-            format!("there is no solution{more}: {asked}, and no package there is does that")
+            format!(
+                "cannot resolve dependencies{more}: {asked}, but no available package satisfies that"
+            )
         }
         _ => format!(
-            "there is no solution{more}: {}",
+            "cannot resolve dependencies{more}: {}",
             reasons
                 .iter()
                 .map(Reason::explain)

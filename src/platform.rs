@@ -138,10 +138,10 @@ impl Platform {
     pub fn new(os: Os, arch: Arch) -> Result<Platform> {
         let no = |why| Err(Error::InvalidPlatform(format!("{os}-{arch}"), why));
         if os == Os::Darwin && arch == Arch::X8664 {
-            return no("there are no packages for darwin on x8664");
+            return no("darwin on x8664 is not a supported platform");
         }
         if os == Os::All && arch != Arch::All {
-            return no("what is for every operating system is for every architecture: all-all");
+            return no("the operating system all requires the architecture all: use all-all");
         }
         Ok(Platform { os, arch })
     }

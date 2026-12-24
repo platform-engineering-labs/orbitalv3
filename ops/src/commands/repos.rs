@@ -26,10 +26,10 @@ fn named(orbital: &Orbital, name: Option<&str>) -> Result<RepositoryName> {
     match all.as_slice() {
         [only] => Ok(only.repository()),
         [] => Err(Failure::Usage(
-            "the tree has no repository: add one with repo add".to_string(),
+            "the tree has no repositories: add one with `ops repo add`".to_string(),
         )),
         _ => Err(Failure::Usage(
-            "the tree has more than one repository: say which".to_string(),
+            "the tree has more than one repository: specify one as publisher/name".to_string(),
         )),
     }
 }
@@ -112,17 +112,17 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                         for id in &one.added {
                             lines.push(format!(
                                 "{} {id} for {}",
-                                out.good("published"),
+                                out.good("Published"),
                                 one.platform
                             ));
                         }
                         for id in &one.had {
-                            lines.push(format!("{id} was there already, for {}", one.platform));
+                            lines.push(format!("{id} is already published for {}", one.platform));
                         }
                         for id in &one.removed {
                             lines.push(format!(
                                 "{} {id} from {}",
-                                out.note("pruned"),
+                                out.note("Pruned"),
                                 one.platform
                             ));
                         }
@@ -140,7 +140,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                 out,
                 cli.yes,
                 &format!(
-                    "{id} is yanked from {}: it is not published again.",
+                    "Yanking is permanent: {id} can never be published to {} again. Yank it?",
                     repository.name()
                 ),
             )?;
@@ -199,7 +199,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             changing(cli, out)?.add_repository(&entry)?;
             out.say(entry_json(&entry), |out| {
                 format!(
-                    "added {}: refresh to take from it",
+                    "Added repository {}. Run `ops refresh` to fetch its package metadata",
                     out.name(&entry.repository().to_string())
                 )
             });
@@ -209,7 +209,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             let name: RepositoryName = parse(name)?;
             let removed = changing(cli, out)?.remove_repository(&name)?;
             out.say(entry_json(&removed), |out| {
-                format!("removed {}", out.name(&name.to_string()))
+                format!("Removed repository {}", out.name(&name.to_string()))
             });
             Ok(())
         }
@@ -238,7 +238,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                         })
                         .collect();
                     match all.is_empty() {
-                        true => "the tree has no repository: add one with repo add".to_string(),
+                        true => "No repositories. Add one with `ops repo add`".to_string(),
                         false => out.table(&["repository", "channels", "address", ""], rows),
                     }
                 },
@@ -277,7 +277,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                         })
                         .collect();
                     match listed.is_empty() {
-                        true => "it has no packages".to_string(),
+                        true => "No packages found".to_string(),
                         false => out.table(&["package", "version", "platform", "channels"], rows),
                     }
                 },
@@ -296,7 +296,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                 json!({"made": entry.repository().to_string(), "address": entry.address.to_string()}),
                 |out| {
                     format!(
-                        "made the repository {} at {}",
+                        "Created repository {} at {}",
                         out.name(&entry.repository().to_string()),
                         entry.address
                     )
@@ -309,7 +309,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             let name = named(&orbital, name.as_deref())?;
             orbital.repository(&name)?.init()?;
             out.say(json!({"made": name.to_string()}), |out| {
-                format!("made the repository {}", out.name(&name.to_string()))
+                format!("Created repository {}", out.name(&name.to_string()))
             });
             Ok(())
         }
@@ -319,11 +319,11 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             confirm(
                 out,
                 cli.yes,
-                &format!("Everything in the repository {name} is deleted."),
+                &format!("Delete everything in repository {name}?"),
             )?;
             orbital.repository(&name)?.reset()?;
             out.say(json!({"emptied": name.to_string()}), |out| {
-                format!("emptied the repository {}", out.name(&name.to_string()))
+                format!("Emptied repository {}", out.name(&name.to_string()))
             });
             Ok(())
         }
@@ -357,14 +357,14 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                     let mut lines = Vec::new();
                     for (platform, check) in &found {
                         for key in &check.unlisted {
-                            lines.push(format!("{platform}: {} {key}", out.note("not listed:")));
+                            lines.push(format!("{platform}: {} {key}", out.note("not in index:")));
                         }
                         for id in &check.missing {
-                            lines.push(format!("{platform}: {} {id}", out.bad("no archive:")));
+                            lines.push(format!("{platform}: {} {id}", out.bad("missing archive:")));
                         }
                     }
                     match found.is_empty() {
-                        true => out.good("what it lists is what it has"),
+                        true => out.good("The index matches the stored archives"),
                         false => lines.join("\n"),
                     }
                 },
@@ -372,7 +372,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             match found.is_empty() {
                 true => Ok(()),
                 false => Err(Failure::Usage(
-                    "the repository is not what it lists: repo repair, and repo gc".to_string(),
+                    "the repository's index does not match its stored archives: run `ops repo repair` and `ops repo gc`".to_string(),
                 )),
             }
         }
@@ -388,8 +388,8 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             }
             let keys: Vec<String> = deleted.iter().map(ToString::to_string).collect();
             out.say(json!({"deleted": keys}), |_| match keys.is_empty() {
-                true => "there was nothing to delete".to_string(),
-                false => format!("deleted:\n  {}", keys.join("\n  ")),
+                true => "Nothing to delete".to_string(),
+                false => format!("Deleted:\n  {}", keys.join("\n  ")),
             });
             Ok(())
         }

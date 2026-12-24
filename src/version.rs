@@ -50,7 +50,7 @@ impl Version {
             return Err(Error::InvalidVersion(
                 // with what was asked for, and not what it had
                 format!("{}.{}.{}-{pre}", self.major, self.minor, self.patch),
-                "a pre-release identifier is not valid",
+                "pre-release identifiers must be non-empty, contain only letters, digits and '-', and have no leading zero if numeric",
             ));
         }
         self.pre = pre.to_string();
@@ -170,15 +170,16 @@ impl FromStr for Version {
 
         let (semver, build_time) = match text.split_once('_') {
             Some((semver, time)) => {
-                let time = BuildTime::parse(time)
-                    .ok_or_else(|| bad("the build time must be YYYYMMDDTHHMMSSZ"))?;
+                let time = BuildTime::parse(time).ok_or_else(|| {
+                    bad("the build time must be a valid UTC time in the form YYYYMMDDTHHMMSSZ")
+                })?;
                 (semver, Some(time))
             }
             None => (text, None),
         };
         if semver.contains('+') {
             return Err(bad(
-                "build metadata is not accepted: the build time says which build it is",
+                "build metadata is not supported: a build is identified by its build time",
             ));
         }
         let (core, pre) = match semver.split_once('-') {
@@ -187,7 +188,7 @@ impl FromStr for Version {
         };
         // an empty pre-release after its hyphen is not "none"
         if semver.contains('-') && pre.is_empty() {
-            return Err(bad("an empty pre-release"));
+            return Err(bad("the pre-release after '-' must not be empty"));
         }
 
         let mut numbers = core.split('.');
@@ -199,9 +200,10 @@ impl FromStr for Version {
                 return Err(bad("major, minor and patch must be digits"));
             }
             if part.len() > 1 && part.starts_with('0') {
-                return Err(bad("a number has a leading zero"));
+                return Err(bad("major, minor and patch must not have leading zeros"));
             }
-            part.parse().map_err(|_| bad("a number is too large"))
+            part.parse()
+                .map_err(|_| bad("major, minor and patch must each fit in 64 bits"))
         };
         let (major, minor, patch) = (number()?, number()?, number()?);
         if numbers.next().is_some() {
@@ -209,7 +211,9 @@ impl FromStr for Version {
         }
 
         if !pre.is_empty() && !pre.split('.').all(identifier) {
-            return Err(bad("a pre-release identifier is not valid"));
+            return Err(bad(
+                "pre-release identifiers must be non-empty, contain only letters, digits and '-', and have no leading zero if numeric",
+            ));
         }
 
         Ok(Version {
@@ -403,7 +407,7 @@ impl TryFrom<time::OffsetDateTime> for BuildTime {
         BuildTime::from_unix_seconds(at.unix_timestamp()).ok_or_else(|| {
             Error::InvalidVersion(
                 at.to_string(),
-                "the build time is not in the years 0 to 9999",
+                "the build time must be between the years 0 and 9999",
             )
         })
     }
@@ -414,7 +418,10 @@ impl FromStr for BuildTime {
 
     fn from_str(text: &str) -> Result<BuildTime> {
         BuildTime::parse(text).ok_or_else(|| {
-            Error::InvalidVersion(text.to_string(), "the build time must be YYYYMMDDTHHMMSSZ")
+            Error::InvalidVersion(
+                text.to_string(),
+                "the build time must be a valid UTC time in the form YYYYMMDDTHHMMSSZ",
+            )
         })
     }
 }

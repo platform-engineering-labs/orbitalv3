@@ -86,12 +86,12 @@ impl<R: Read + Seek> Archive<R> {
         let length = reader.seek(SeekFrom::End(0))?;
         reader.seek(SeekFrom::Start(0))?;
         if length < PREAMBLE {
-            return Err(bad("shorter than the 16 bytes an archive starts with"));
+            return Err(bad("the file is shorter than the 16-byte preamble"));
         }
         let mut preamble = [0u8; PREAMBLE as usize];
         reader.read_exact(&mut preamble)?;
         if preamble[..4] != MAGIC {
-            return Err(bad("does not start with OPKG"));
+            return Err(bad("the file does not start with OPKG"));
         }
         // the version decides how everything after it is read
         if u64::from(preamble[4]) != FORMAT_VERSION {
@@ -101,7 +101,7 @@ impl<R: Read + Seek> Archive<R> {
             return Err(Error::UnsupportedCompression(preamble[5]));
         }
         if preamble[6..8] != [0, 0] {
-            return Err(bad("the reserved bytes are not zero"));
+            return Err(bad("the reserved bytes must be zero"));
         }
         let stored = u32::from_le_bytes(preamble[8..12].try_into().expect("four bytes"));
         let size = u32::from_le_bytes(preamble[12..16].try_into().expect("four bytes"));
@@ -109,7 +109,7 @@ impl<R: Read + Seek> Archive<R> {
             return Err(bad("the manifest is larger than 64 MiB"));
         }
         if u64::from(stored) > length - PREAMBLE {
-            return Err(bad("the manifest runs past the end of the file"));
+            return Err(bad("the manifest extends past the end of the file"));
         }
 
         // Decompressed as it is read: what an archive says of its sizes
@@ -125,17 +125,19 @@ impl<R: Read + Seek> Archive<R> {
             Ok(_) => {}
             Err(Unpack::Damaged(why)) => {
                 return Err(Error::InvalidArchive(format!(
-                    "the manifest cannot be decompressed: {why}"
+                    "failed to decompress the manifest: {why}"
                 )));
             }
             Err(Unpack::Long | Unpack::Short) => {
-                return Err(bad("the manifest is not the size the archive gives"));
+                return Err(bad(
+                    "the manifest size does not match the size recorded in the archive",
+                ));
             }
             Err(Unpack::Write(err)) => return Err(err.into()),
         }
         let manifest = Manifest::from_json(&json)?;
         if manifest.to_json().as_bytes() != json {
-            return Err(bad("the manifest is not written in its one form"));
+            return Err(bad("the manifest is not in canonical form"));
         }
 
         // The payload is the files' contents in the order of the manifest,
@@ -145,23 +147,23 @@ impl<R: Read + Seek> Archive<R> {
         for file in files(&manifest) {
             if file.offset != next {
                 return Err(Error::InvalidArchive(format!(
-                    "the contents of {} are at {} in the payload, where {next} is the next free byte",
+                    "the contents of {} start at offset {} in the payload, expected offset {next}",
                     file.path, file.offset
                 )));
             }
             if (file.size == 0) != (file.csize == 0) {
                 return Err(Error::InvalidArchive(format!(
-                    "{} has {} bytes and takes {} in the payload: an empty file takes none, and no other does",
+                    "{} is {} bytes but takes {} bytes in the payload: an empty file must take none and any other file must take some",
                     file.path, file.size, file.csize
                 )));
             }
             next = next
                 .checked_add(file.csize)
-                .ok_or_else(|| bad("the payload is larger than a file can be"))?;
+                .ok_or_else(|| bad("the payload size overflows a 64-bit integer"))?;
         }
         if next != length - payload {
             return Err(Error::InvalidArchive(format!(
-                "the payload is {} bytes, and the manifest accounts for {next}",
+                "the payload is {} bytes but the manifest accounts for {next}",
                 length - payload
             )));
         }
@@ -227,7 +229,8 @@ impl<R: Read + Seek> Archive<R> {
     pub fn write_with(&mut self, manifest: &Manifest, out: &mut dyn Write) -> Result<()> {
         if manifest.signing_json() != self.manifest.signing_json() {
             return Err(Error::InvalidManifest(
-                "differs from the archive's own in more than its signatures".to_string(),
+                "the new manifest differs from the archive's manifest in more than its signatures"
+                    .to_string(),
             ));
         }
         self.reader.seek(SeekFrom::Start(self.payload))?;
@@ -274,14 +277,14 @@ impl<R: Read + Seek> Archive<R> {
             Ok(found) if found.is_dir() => {
                 if fs::read_dir(dest).map_err(io_at(dest))?.next().is_some() {
                     return Err(Error::InvalidSource(format!(
-                        "{} is not empty",
+                        "the destination {} is not empty",
                         dest.display()
                     )));
                 }
             }
             Ok(_) => {
                 return Err(Error::InvalidSource(format!(
-                    "{} is not a directory",
+                    "the destination {} is not a directory",
                     dest.display()
                 )));
             }
@@ -356,10 +359,10 @@ fn read_contents<R: Read + Seek>(
     };
     match outcome {
         Ok(digest) if digest == file.digest => Ok(()),
-        Ok(_) => Err(wrong("does not have the digest the manifest gives")),
-        Err(Unpack::Damaged(_)) => Err(wrong("cannot be decompressed")),
-        Err(Unpack::Long) => Err(wrong("is longer than the manifest says")),
-        Err(Unpack::Short) => Err(wrong("is shorter than the manifest says")),
+        Ok(_) => Err(wrong("the digest does not match the manifest")),
+        Err(Unpack::Damaged(_)) => Err(wrong("the data cannot be decompressed")),
+        Err(Unpack::Long) => Err(wrong("the data is longer than the size in the manifest")),
+        Err(Unpack::Short) => Err(wrong("the data is shorter than the size in the manifest")),
         Err(Unpack::Write(err)) => Err(err.into()),
     }
 }
@@ -367,10 +370,11 @@ fn read_contents<R: Read + Seek>(
 /// What decompresses the manifest and the files, with the window it may use.
 fn decoder() -> Result<DCtx<'static>> {
     let failed = |what: &str| Error::Io(io::Error::other(format!("Zstandard: {what}")));
-    let mut decoder = DCtx::try_create().ok_or_else(|| failed("no decompressor could be made"))?;
+    let mut decoder =
+        DCtx::try_create().ok_or_else(|| failed("failed to create a decompressor"))?;
     decoder
         .set_parameter(DParameter::WindowLogMax(WINDOW_LOG_MAX))
-        .map_err(|_| failed("the window of the decompressor could not be set"))?;
+        .map_err(|_| failed("failed to set the decompressor window size"))?;
     Ok(decoder)
 }
 

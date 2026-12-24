@@ -11,7 +11,7 @@ pub fn confirm(out: &Out, yes: bool, question: &str) -> Result<()> {
     }
     if !out.is_interactive() {
         return Err(Failure::Usage(format!(
-            "{question} There is nobody to ask: say --yes to go on"
+            "confirmation required: {question} Pass `--yes` to proceed without a prompt"
         )));
     }
     let answer = dialoguer::Confirm::new()
@@ -42,7 +42,7 @@ impl Chooser for Ask {
         }
         let shown: Vec<String> = candidates.iter().map(ToString::to_string).collect();
         let chosen = dialoguer::Select::new()
-            .with_prompt(format!("{name} is more than one package"))
+            .with_prompt(format!("{name} matches more than one package; select one"))
             .items(&shown)
             .default(0)
             .interact_opt()

@@ -99,7 +99,7 @@ impl Entry {
         }
         if channels.is_empty() {
             return Err(Error::InvalidChannel(
-                "a package is published to at least one channel".to_string(),
+                "a package must be published to at least one channel".to_string(),
             ));
         }
         // in order and each once, as a repository lists them
@@ -250,7 +250,7 @@ impl Metadata {
                 .map_err(db)
         };
         if pragma("application_id")? != APPLICATION_ID {
-            return Err(invalid("the file is not a repository's metadata"));
+            return Err(invalid("the file is not repository metadata"));
         }
         let version = pragma("user_version")?;
         if version != METADATA_VERSION {
@@ -267,7 +267,7 @@ impl Metadata {
             "SELECT name, version FROM yanked LIMIT 0",
         ] {
             conn.prepare(probe)
-                .map_err(|error| invalid(format!("the tables are not metadata's: {error}")))?;
+                .map_err(|error| invalid(format!("unexpected database schema: {error}")))?;
         }
         let rows: Vec<(String, String, String, String)> = {
             let mut statement = conn
@@ -281,7 +281,7 @@ impl Metadata {
             rows.collect::<rusqlite::Result<_>>().map_err(db)?
         };
         let [(publisher, name, os, arch)] = rows.as_slice() else {
-            return Err(invalid("the repository table has not one row"));
+            return Err(invalid("the repository table must have exactly one row"));
         };
         let bad = |error: Error| invalid(format!("the repository table: {error}"));
         Ok(Metadata {
@@ -397,13 +397,13 @@ impl Metadata {
         let id = header.id()?;
         if header.publisher != self.publisher {
             return Err(Error::NotOfRepository(format!(
-                "{id} is not a package of {}, whose repository this is",
+                "{id} is not published by {}, the publisher of this repository",
                 self.publisher
             )));
         }
         if header.platform() != self.platform {
             return Err(Error::NotOfRepository(format!(
-                "{id} is for {}, and this is the metadata of {}",
+                "{id} is for platform {}, but this metadata is for platform {}",
                 header.platform(),
                 self.platform
             )));
@@ -413,11 +413,11 @@ impl Metadata {
         }
         if channels.is_empty() {
             return Err(Error::InvalidChannel(
-                "a package is published to at least one channel".to_string(),
+                "a package must be published to at least one channel".to_string(),
             ));
         }
         let size = i64::try_from(size)
-            .map_err(|_| Error::InvalidManifest("an archive is too large".to_string()))?;
+            .map_err(|_| Error::InvalidManifest("the archive is too large".to_string()))?;
         let text = header.to_json()?;
         let (name, version) = (header.name.as_str(), header.version.to_string());
 
@@ -655,28 +655,30 @@ impl Metadata {
             let header = Header::from_json(header.as_bytes()).map_err(|e| bad(e.to_string()))?;
             if header.publisher != self.publisher || header.platform() != self.platform {
                 return Err(bad(
-                    "the header is of another publisher or platform".to_string()
+                    "the header is for a different publisher or platform".to_string()
                 ));
             }
             if header.name != id.name.name || header.version != id.version {
-                return Err(bad("the header is of another package".to_string()));
+                return Err(bad("the header is for a different package".to_string()));
             }
             let signatures = match json::parse(signatures.as_bytes()) {
                 Ok(json::Value::Array(actions)) if !actions.is_empty() => actions
                     .into_iter()
                     .map(|action| match Action::from_value(action) {
                         Ok(Action::Signature(signature)) => Ok(signature),
-                        Ok(_) => Err(bad("the signatures have another action".to_string())),
+                        Ok(_) => Err(bad(
+                            "the signatures contain an action that is not a signature".to_string(),
+                        )),
                         Err(error) => Err(bad(error.to_string())),
                     })
                     .collect::<Result<Vec<Signature>>>()?,
-                Ok(_) => return Err(bad("the signatures are not a list of one or more".into())),
+                Ok(_) => return Err(bad("the signatures must be a non-empty list".into())),
                 Err(error) => return Err(bad(error.to_string())),
             };
             let size = u64::try_from(size).map_err(|_| bad("the size is negative".into()))?;
             let mut channels = channels
                 .remove(&row)
-                .ok_or_else(|| bad("the package is in no channel".to_string()))?;
+                .ok_or_else(|| bad("the package is not in any channel".to_string()))?;
             channels.sort();
             entries.push(Entry {
                 header,
@@ -703,7 +705,7 @@ impl Metadata {
     pub fn entries(&self, channels: &[Channel]) -> Result<Vec<Entry>> {
         if channels.is_empty() {
             return Err(Error::InvalidChannel(
-                "a repository is read with at least one channel".to_string(),
+                "at least one channel is required to read a repository".to_string(),
             ));
         }
         let mut entries = self.all()?;
@@ -746,7 +748,7 @@ impl Metadata {
             let id = self.id(&name, &version)?;
             if held || id.version.build_time.is_none() {
                 return Err(invalid(format!(
-                    "{name}@{version}: a yanked package is one build, which the file does not have"
+                    "{name}@{version}: a yanked package must be a single build that the metadata no longer lists"
                 )));
             }
             yanked.push(id);

@@ -199,13 +199,13 @@ fn pack(from: &Path, to: &Path) -> Result<()> {
 }
 
 fn unpack(from: &Path, to: &mut dyn Write) -> Result<()> {
-    let bad = |error: io::Error| Error::InvalidMetadata(format!("it cannot be unpacked: {error}"));
+    let bad = |error: io::Error| Error::InvalidMetadata(format!("failed to decompress: {error}"));
     let source = File::open(from).map_err(io_at(from))?;
     let decoder = zstd::stream::read::Decoder::new(source).map_err(bad)?;
     let copied = io::copy(&mut decoder.take(MAX_METADATA + 1), to).map_err(bad)?;
     if copied > MAX_METADATA {
         return Err(Error::InvalidMetadata(
-            "it is larger than metadata may be".to_string(),
+            "decompressed size exceeds the maximum allowed".to_string(),
         ));
     }
     Ok(())
@@ -248,12 +248,12 @@ impl<S> Repository<S> {
             || metadata.platform() != platform
         {
             return Err(Error::InvalidMetadata(format!(
-                "it is of {}/{} for {}, and not of {}/{} for {platform}",
+                "expected {}/{} for {platform}, found {}/{} for {}",
+                self.publisher,
+                self.name,
                 metadata.publisher(),
                 metadata.name(),
-                metadata.platform(),
-                self.publisher,
-                self.name
+                metadata.platform()
             )));
         }
         Ok(())
@@ -341,7 +341,7 @@ impl<S: Source> Repository<S> {
     ) -> Result<PlatformRefresh> {
         if trust.domain != self.publisher {
             return Err(Error::NotOfRepository(format!(
-                "the trust is of {}, and the repository is of {}",
+                "the trust data is for {}, but the repository is published by {}",
                 trust.domain, self.publisher
             )));
         }
@@ -443,7 +443,7 @@ impl<S: Source> Repository<S> {
             {
                 if more.domain != self.publisher {
                     return Err(Error::NotOfRepository(format!(
-                        "the trust is of {}, and the repository is of {}",
+                        "the trust data is for {}, but the repository is published by {}",
                         more.domain, self.publisher
                     )));
                 }
@@ -524,7 +524,8 @@ impl<S: Source> Repository<S> {
         fetched.as_file_mut().sync_all().map_err(io_at(&dest))?;
         if !is_listed(fetched.path())? {
             return Err(Error::InvalidArchive(format!(
-                "what the repository has as {id} is not the package it listed"
+                "the archive the repository serves for {id} does not match the package listed in \
+                 its metadata"
             )));
         }
         crate::error::readable(fetched.path())?;
@@ -548,14 +549,14 @@ impl<S: Store> Repository<S> {
     pub fn init(&self) -> Result<()> {
         if self.exists()? {
             return Err(Error::RepositoryExists(format!(
-                "{}/{}",
+                "repository {}/{} already exists",
                 self.publisher, self.name
             )));
         }
         if let Some(object) = self.store.list(&Prefix::all())?.first() {
             return Err(Error::InvalidRepository(format!(
-                "the store that {}/{} is to be made in has {} in it, and is no repository: one \
-                 is made in a store that has nothing in it",
+                "cannot create {}/{}: the store already contains {} and is not a repository. A \
+                 repository can only be created in an empty store",
                 self.publisher, self.name, object.key
             )));
         }
@@ -634,8 +635,8 @@ impl<S: Store> Repository<S> {
             // nothing says whether it is still what was read
             Version::Unsaid => {
                 return Err(Error::InvalidRepository(format!(
-                    "the store of {}/{} does not say which version its metadata is, so it \
-                     cannot be changed without losing what another may write",
+                    "the store of {}/{} does not report a version for its metadata, so it \
+                     cannot be changed without risking the loss of concurrent changes",
                     self.publisher, self.name
                 )));
             }
@@ -690,7 +691,7 @@ impl<S: Store> Repository<S> {
         // said of nothing to publish too
         if channels.is_empty() {
             return Err(Error::InvalidChannel(
-                "a package is published to at least one channel".to_string(),
+                "a package must be published to at least one channel".to_string(),
             ));
         }
         let mut offered: BTreeMap<String, Vec<Offered>> = BTreeMap::new();

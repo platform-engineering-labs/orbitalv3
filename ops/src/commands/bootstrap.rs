@@ -45,7 +45,7 @@ pub fn platform_of(path: &Path) -> Result<Platform> {
     let head = &head[..read];
     let unknown = || {
         usage(format!(
-            "{} is not a program for one platform that can be told from it: say --platform",
+            "cannot detect the platform of {}: it is not an ELF or Mach-O binary for a single supported platform. Specify the platform with `--platform`",
             path.display()
         ))
     };
@@ -113,7 +113,7 @@ impl Place {
             ),
             _ => {
                 return Err(usage(format!(
-                    "{to} is not where programs can be put: an s3 or file address"
+                    "invalid destination {to}: expected an s3:// or file:// address"
                 )));
             }
         };
@@ -142,23 +142,29 @@ impl Place {
 /// one, and the key.
 fn signer(publisher: Option<&str>) -> Result<(Domain, Signer)> {
     let Some(store) = KeyStore::open(&user_dir()?)? else {
-        return Err(usage("no key is kept: keep one with keypair import"));
+        return Err(usage(
+            "the key store has no signing keys: import one with `ops keypair import`",
+        ));
     };
     let publisher: Domain = match publisher {
         Some(said) => said.parse().map_err(opki_error)?,
         None => match store.list()?.as_slice() {
             [only] => only.publisher.clone(),
-            [] => return Err(usage("no key is kept: keep one with keypair import")),
+            [] => {
+                return Err(usage(
+                    "the key store has no signing keys: import one with `ops keypair import`",
+                ));
+            }
             _ => {
                 return Err(usage(
-                    "more than one publisher's key is kept: say --publisher",
+                    "the key store has keys for more than one publisher: specify one with `--publisher`",
                 ));
             }
         },
     };
     let Some(stored) = store.get(&publisher)? else {
         return Err(usage(format!(
-            "there is no key for {publisher}: keep one with keypair import"
+            "no signing key found for {publisher}: import one with `ops keypair import`"
         )));
     };
     Ok((publisher, Signer::new(stored.key)))
@@ -285,11 +291,11 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
             let version = version.strip_prefix('v').unwrap_or(version);
             if plain(version).is_none() {
                 return Err(usage(format!(
-                    "the version {version:?} is not major.minor.patch: only those are published this way"
+                    "invalid version {version:?}: `ops bootstrap publish` only accepts versions of the form major.minor.patch"
                 )));
             }
             if platform.is_some() && files.len() != 1 {
-                return Err(usage("--platform is of one program: give one"));
+                return Err(usage("`--platform` can only be used with a single binary"));
             }
             let place = Place::new(to, url.as_deref())?;
             let mut builds: Vec<(Platform, &PathBuf, ObjectKey, String)> = Vec::new();
@@ -299,7 +305,9 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
                     None => platform_of(file)?,
                 };
                 if builds.iter().any(|(other, ..)| *other == platform) {
-                    return Err(usage(format!("more than one program is for {platform}")));
+                    return Err(usage(format!(
+                        "more than one binary was given for {platform}"
+                    )));
                 }
                 let key = Place::key(platform, name, version)?;
                 let uri = place.uri(&key);
@@ -317,7 +325,7 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
                     builds
                         .iter()
                         .map(|(platform, file, _, uri)| {
-                            format!("{platform}: {} would be published at {uri}", file.display())
+                            format!("{platform}: would publish {} at {uri}", file.display())
                         })
                         .collect::<Vec<_>>()
                         .join("\n")
@@ -371,7 +379,7 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
             out.say(value, |out| {
                 let mut lines = vec![format!(
                     "{} {name} {version} for {}",
-                    out.good("published"),
+                    out.good("Published"),
                     builds
                         .iter()
                         .map(|(platform, ..)| platform.to_string())
@@ -379,7 +387,7 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
                         .join(", ")
                 )];
                 for (version, _) in &withdrawn {
-                    lines.push(format!("{} {name} {version}", out.note("withdrew")));
+                    lines.push(format!("{} {name} {version}", out.note("Withdrew")));
                 }
                 lines.join("\n")
             });
@@ -415,8 +423,8 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
                         })
                         .collect();
                     match found.records.is_empty() {
-                        true => format!("{publisher} publishes no {name}"),
-                        false => out.table(&["version", "platform", "fetched from"], rows),
+                        true => format!("No binaries named {name} are published by {publisher}"),
+                        false => out.table(&["version", "platform", "uri"], rows),
                     }
                 },
             );
@@ -441,7 +449,9 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
                 withdraw_records(&backend, &publisher, name, |_, other| other == version).await
             })?;
             if withdrawn.is_empty() {
-                return Err(usage(format!("{publisher} publishes no {name} {version}")));
+                return Err(usage(format!(
+                    "{publisher} has not published {name} {version}"
+                )));
             }
             if let Some(place) = &place {
                 delete(place, &withdrawn)?;
@@ -449,10 +459,10 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
             out.say(
                 json!({"withdrawn": version, "name": name, "deleted": place.is_some()}),
                 |out| match place.is_some() {
-                    true => format!("{} {name} {version}, and deleted its programs", out.note("withdrew")),
+                    true => format!("{} {name} {version} and deleted its binaries", out.note("Withdrew")),
                     false => format!(
-                        "{} {name} {version}: its programs are where they were, since --to was not said",
-                        out.note("withdrew")
+                        "{} {name} {version}; its binaries were not deleted because `--to` was not given",
+                        out.note("Withdrew")
                     ),
                 },
             );

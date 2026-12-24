@@ -73,7 +73,7 @@ pub(crate) fn fresh(
         }
         for unverified in &refreshed.unverified {
             log::warn!(
-                "{}/{name} lists {}, which does not verify: {}",
+                "{}/{name} lists {}, which failed verification: {}",
                 publisher,
                 unverified.id,
                 unverified.why
@@ -231,14 +231,14 @@ impl<'a> TrustedRepository<'a> {
     /// [`Repository::init`].
     pub fn init(&self) -> Result<()> {
         self.published()?.init()?;
-        log::info!("made the repository {}", self.name());
+        log::info!("created repository {}", self.name());
         Ok(())
     }
 
     /// Empty it: everything in it is deleted. See [`Repository::reset`].
     pub fn reset(&self) -> Result<()> {
         self.published()?.reset()?;
-        log::info!("emptied the repository {}", self.name());
+        log::info!("emptied repository {}", self.name());
         Ok(())
     }
 
@@ -250,7 +250,7 @@ impl<'a> TrustedRepository<'a> {
             .publish(archives, channels, self.entry.prune)?;
         for platform in &published {
             log::info!(
-                "published to {} for {}: {} added, {} there already, {} pruned",
+                "published to {} for {}: {} added, {} already present, {} pruned",
                 self.name(),
                 platform.platform,
                 platform.added.len(),
@@ -274,7 +274,7 @@ impl<'a> TrustedRepository<'a> {
         let changed = self
             .published()?
             .add_to_channel(id, channel, self.platforms())?;
-        log::info!("{id} is in the channel {channel} of {}", self.name());
+        log::info!("added {id} to channel {channel} of {}", self.name());
         Ok(changed)
     }
 
@@ -284,7 +284,7 @@ impl<'a> TrustedRepository<'a> {
         let changed = self
             .published()?
             .remove_from_channel(id, channel, self.platforms())?;
-        log::info!("{id} is out of the channel {channel} of {}", self.name());
+        log::info!("removed {id} from channel {channel} of {}", self.name());
         Ok(changed)
     }
 

@@ -51,7 +51,7 @@ impl FromStr for RepositoryName {
     fn from_str(text: &str) -> Result<RepositoryName> {
         let bad = || {
             Error::InvalidRepository(format!(
-                "{text:?} is not a repository's name: it is publisher/reponame"
+                "{text:?} is not a repository name: expected publisher/reponame"
             ))
         };
         let (publisher, name) = text.split_once('/').ok_or_else(bad)?;
@@ -132,13 +132,15 @@ impl FromStr for Address {
         };
         let bad = |why: &str| Error::InvalidRepository(format!("{shown:?} {why}"));
         if authority.contains('@') {
-            return Err(bad("has a user in it: a credential is not given in a URI"));
+            return Err(bad(
+                "contains user information: credentials cannot be given in a URI",
+            ));
         }
         if rest.contains(['?', '#']) {
-            return Err(bad("has a query or a fragment"));
+            return Err(bad("must not contain a query or fragment"));
         }
         if text.chars().any(|c| c.is_control() || c == ' ') {
-            return Err(bad("has a space or a control character"));
+            return Err(bad("must not contain spaces or control characters"));
         }
         let host = match authority.strip_prefix('[') {
             Some(v6) => v6.split(']').next().unwrap_or_default(),
@@ -148,19 +150,25 @@ impl FromStr for Address {
         };
         let kind = match scheme {
             "file" if matches!(authority, "" | "localhost") => Kind::File,
-            "file" => return Err(bad("names a directory on another machine")),
+            "file" => return Err(bad("refers to another host: a file URI must be local")),
             "https" | "s3" if authority.is_empty() => return Err(bad("has no host")),
             "https" => Kind::Https,
             "http" if matches!(host, "localhost" | "127.0.0.1" | "::1") => Kind::Https,
-            "http" => return Err(bad("is not https")),
+            "http" => {
+                return Err(bad("must use https: http is allowed only for localhost"));
+            }
             "s3" => Kind::S3,
-            "ops" => return Err(bad("is a repository server's, which cannot be used yet")),
+            "ops" => {
+                return Err(bad(
+                    "is a repository server URI, which is not supported yet",
+                ));
+            }
             _ => return Err(bad("is not a file, https or s3 URI")),
         };
         let uri = text.trim_end_matches('/');
         let mut parts = uri[scheme.len() + 3 + authority.len()..].rsplit('/');
         let (name, publisher) = (parts.next(), parts.next());
-        let ends = || bad("does not end in a publisher and a repository's name");
+        let ends = || bad("does not end in publisher/reponame");
         let name: Name = name.unwrap_or_default().parse().map_err(|_| ends())?;
         let publisher: Domain = publisher.unwrap_or_default().parse().map_err(|_| ends())?;
         Ok(Address {
@@ -212,7 +220,7 @@ impl FromStr for Named {
         }
         let bad = || {
             Error::InvalidRepository(format!(
-                "{text:?} is neither a URI nor a publisher and a repository's name"
+                "{text:?} is neither a URI nor a repository name of the form publisher/reponame"
             ))
         };
         let (publisher, name) = text.split_once('/').ok_or_else(bad)?;
@@ -242,8 +250,8 @@ pub fn find(repository: &RepositoryName, records: &[Repo]) -> Result<Address> {
     let address: Address = record.uri.parse()?;
     if address.publisher() != publisher || address.name() != name {
         return Err(Error::InvalidRepository(format!(
-            "the record of {publisher}/{name} says it is at {address}, which is the repository \
-             {}/{}",
+            "the DNS record for {publisher}/{name} points to {address}, which is the \
+             repository {}/{}",
             address.publisher(),
             address.name()
         )));

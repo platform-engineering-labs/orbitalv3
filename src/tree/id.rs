@@ -34,7 +34,7 @@ impl TransactionId {
         if !(0..=i64::from(u32::MAX)).contains(&seconds) {
             return Err(Error::InvalidTransactionId(
                 millis.to_string(),
-                "the time is not one an id can hold",
+                "time is outside the range an id can represent",
             ));
         }
         Ok(TransactionId(
@@ -81,15 +81,16 @@ impl FromStr for TransactionId {
     fn from_str(text: &str) -> Result<TransactionId> {
         let bad = |why| Error::InvalidTransactionId(text.to_string(), why);
         if text.len() != 27 {
-            return Err(bad("an id is 27 characters"));
+            return Err(bad("must be 27 characters"));
         }
         if !text.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return Err(bad("an id is letters and digits"));
+            return Err(bad("must contain only ASCII letters and digits"));
         }
-        let id = KsuidMs::from_base62(text).map_err(|_| bad("it is more than the largest id"))?;
+        let id =
+            KsuidMs::from_base62(text).map_err(|_| bad("value exceeds the largest possible id"))?;
         // the fifth byte is a count of 4 ms in a second
         if id.bytes()[4] > 249 {
-            return Err(bad("its time is not one an id can hold"));
+            return Err(bad("its time field is out of range"));
         }
         Ok(TransactionId(*id.bytes()))
     }

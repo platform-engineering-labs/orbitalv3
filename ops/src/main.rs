@@ -51,7 +51,7 @@ impl std::fmt::Display for Failure {
         match self {
             Failure::Orbital(error) => error.fmt(f),
             Failure::Usage(why) => f.write_str(why),
-            Failure::Declined => f.write_str("nothing was done"),
+            Failure::Declined => f.write_str("cancelled: no changes were made"),
         }
     }
 }

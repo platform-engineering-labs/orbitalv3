@@ -3,20 +3,20 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
-/// The command line of Orbital, a packaging system.
+/// Orbital package manager.
 #[derive(Debug, Parser)]
 #[command(name = "ops")]
 pub struct Cli {
-    /// The tree to work on, where it is not the current one.
+    /// Path of the tree to operate on [default: the tree ops is installed in, or the current tree].
     #[arg(long, global = true, value_name = "PATH", env = "OPS_TREE")]
     pub tree: Option<PathBuf>,
-    /// Say what is found and done as JSON, and ask nothing.
+    /// Print output as JSON and never prompt.
     #[arg(long, global = true)]
     pub json: bool,
-    /// Answer yes to whatever would be asked.
+    /// Assume yes for all confirmation prompts.
     #[arg(short, long, global = true)]
     pub yes: bool,
-    /// Say more of what is done: once for what is done, twice for how.
+    /// Increase log verbosity (-v for info, -vv for debug).
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
     #[command(subcommand)]
@@ -29,160 +29,160 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Install packages: by name, as a file or from a URL.
+    /// Install packages by name, from a local .opkg file, or from a URL.
     Install(Packages),
     /// Remove installed packages.
     Remove(Remove),
-    /// Update installed packages, or all of them.
+    /// Update the named packages, or all installed packages.
     Update(Names),
-    /// Say what a change would do, and do nothing.
+    /// Preview a change without applying it.
     Plan {
         #[command(subcommand)]
         change: Plan,
     },
-    /// Make the tree be what a Treefile says.
+    /// Install and remove packages so the tree matches a Treefile.
     Apply {
-        /// The Treefile.
+        /// Path to the Treefile.
         #[arg(default_value = "Treefile")]
         file: PathBuf,
     },
-    /// Fetch the archives of packages into a directory, installing nothing.
+    /// Download package archives to a directory without installing them.
     Fetch(Fetch),
-    /// Keep installed packages as they are.
+    /// Pin installed packages at their current version.
     Freeze(Names),
-    /// Let frozen packages change again.
+    /// Unpin frozen packages so they can be updated or removed.
     Thaw(Names),
-    /// List what is installed.
+    /// List installed packages.
     List,
-    /// Say how a package stands, or every package there is.
+    /// Show the available versions of a package and which one is installed.
     Status {
-        /// The package. Every package, without one.
-        package: Option<String>,
+        /// Package name, as name or publisher/name.
+        package: String,
     },
-    /// Say what a package is.
+    /// Show a package's details.
     Info {
-        /// The package: name or publisher/name.
+        /// Package name, as name or publisher/name.
         package: String,
     },
-    /// List what an installed package has in the tree.
+    /// List the files an installed package owns.
     Contents {
-        /// The package: name or publisher/name.
+        /// Package name, as name or publisher/name.
         package: String,
     },
-    /// Bring what the tree knows of its repositories up to date.
+    /// Refresh package metadata from the tree's repositories.
     Refresh,
-    /// Trees: where packages are installed.
+    /// Manage trees (package installation roots).
     Tree {
         #[command(subcommand)]
         command: Tree,
     },
-    /// Transactions: the changes that were made to the tree.
+    /// Inspect, retry, and reverse transactions.
     Transaction {
         #[command(subcommand)]
         command: Transaction,
     },
-    /// The cache of what was fetched.
+    /// Manage the download cache.
     Cache {
         #[command(subcommand)]
         command: Cache,
     },
-    /// Repositories: where packages come from.
+    /// Manage repositories.
     Repo {
         #[command(subcommand)]
         command: Repo,
     },
-    /// Publish archives to a repository.
+    /// Publish package archives to a repository.
     Publish(Publish),
-    /// Yank a package from a repository: it is not published again.
+    /// Remove a package from a repository permanently; it cannot be published again.
     Yank {
-        /// The package's id: publisher/name@version_buildtime.
+        /// Package ID, as publisher/name@version_buildtime.
         id: String,
         #[command(flatten)]
         of: OfRepository,
     },
-    /// The channels of a package in a repository.
+    /// Manage the channels a published package belongs to.
     Channel {
         #[command(subcommand)]
         command: Channel,
     },
-    /// Archives: building, signing and reading a package's file.
+    /// Build, sign, and inspect package archives (.opkg).
     Opkg {
         #[command(subcommand)]
         command: Opkg,
     },
-    /// The keys packages are signed with.
+    /// Manage package signing keys.
     Keypair {
         #[command(subcommand)]
         command: Keypair,
     },
-    /// Programs that are fetched before there is an ops: what setup.sh finds in DNS.
+    /// Publish standalone binaries and their DNS signatures, for installers such as setup.sh.
     #[cfg(feature = "bootstrap")]
     Bootstrap {
         #[command(subcommand)]
         command: Bootstrap,
     },
-    /// Say which version of ops this is.
+    /// Print the ops version.
     Version,
 }
 
 #[cfg(feature = "bootstrap")]
 #[derive(Debug, Subcommand)]
 pub enum Bootstrap {
-    /// Put programs where they are fetched from, and publish their signatures in DNS.
+    /// Upload binaries and publish their signatures in DNS.
     ///
-    /// Each goes to <to>/<platform>/<name>@<version>, and which platform it is for is read
-    /// from the program. It is signed with the publisher's key, which the key store has.
+    /// Each binary is uploaded to <to>/<platform>/<name>@<version>. The platform is detected
+    /// from the binary. Signatures are made with the publisher's key from the key store.
     Publish {
-        /// The programs: one to a platform.
+        /// Binaries to publish, one per platform.
         #[arg(required = true)]
         files: Vec<PathBuf>,
-        /// The name they are published under.
+        /// Name to publish the binaries under.
         #[arg(long)]
         name: String,
-        /// Their version: major.minor.patch, with or without a v.
+        /// Version to publish, as major.minor.patch (a leading v is allowed).
         #[arg(long, env = "VERSION")]
         version: String,
-        /// Where they are put: an s3 or file address.
+        /// Destination to upload to: an s3:// or file:// address.
         #[arg(long, value_name = "ADDRESS")]
         to: String,
-        /// Where they are fetched from [default: https://, for a bucket named for its host].
+        /// Public download URL [default: https://<bucket>/<path>, for a bucket named after its host].
         #[arg(long, value_name = "URL")]
         url: Option<String>,
-        /// Withdraw every version older than the newest this many.
+        /// Keep only the newest N versions and withdraw older ones.
         #[arg(long, value_name = "COUNT")]
         keep: Option<usize>,
-        /// The publisher. The one whose key is kept, where there is one.
+        /// Publisher domain [default: the publisher of the only key in the key store].
         #[arg(long)]
         publisher: Option<String>,
-        /// The platform of the one program, where it cannot be read from it.
+        /// Platform of the binary, when it cannot be detected (single binary only).
         #[arg(long, value_name = "OS-ARCH")]
         platform: Option<String>,
-        /// Say where each would be published, and publish nothing.
+        /// Show what would be published without publishing.
         #[arg(long)]
         dry_run: bool,
     },
-    /// List the programs a publisher publishes under a name, from DNS.
+    /// List the binaries a publisher has published under a name, from DNS.
     List {
-        /// The publisher: its domain.
+        /// Publisher domain.
         publisher: String,
-        /// The name the programs are published under.
+        /// Name the binaries are published under.
         name: String,
     },
-    /// Withdraw a version: its signatures, and with --to its programs.
+    /// Withdraw a version: remove its DNS signatures and, with --to, its binaries.
     Remove {
-        /// The name the programs are published under.
+        /// Name the binaries are published under.
         #[arg(long)]
         name: String,
-        /// The version to withdraw.
+        /// Version to withdraw.
         #[arg(long)]
         version: String,
-        /// Where its programs are, to delete them too.
+        /// Location of the binaries, to delete them as well.
         #[arg(long, value_name = "ADDRESS")]
         to: Option<String>,
-        /// Where they are fetched from, where that does not follow from --to.
+        /// Public download URL, when it cannot be derived from --to.
         #[arg(long, value_name = "URL")]
         url: Option<String>,
-        /// The publisher. The one whose key is kept, where there is one.
+        /// Publisher domain [default: the publisher of the only key in the key store].
         #[arg(long)]
         publisher: Option<String>,
     },
@@ -190,121 +190,121 @@ pub enum Bootstrap {
 
 #[derive(Debug, Args)]
 pub struct Packages {
-    /// Packages: name, publisher/name, either with @version, a file or a URL.
+    /// Packages to install: name or publisher/name (optionally @version), a .opkg file, or a URL.
     #[arg(required = true)]
     pub packages: Vec<String>,
-    /// Refresh first.
+    /// Refresh repository metadata first.
     #[arg(long)]
     pub refresh: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct Names {
-    /// Packages: name or publisher/name.
+    /// Packages to act on, as name or publisher/name.
     pub packages: Vec<String>,
 }
 
 #[derive(Debug, Args)]
 pub struct Remove {
-    /// Packages: name or publisher/name.
+    /// Packages to remove, as name or publisher/name.
     #[arg(required = true)]
     pub packages: Vec<String>,
-    /// Remove what needs them too.
+    /// Also remove packages that depend on them.
     #[arg(long)]
     pub dependents: bool,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Plan {
-    /// What installing would do.
+    /// Preview an install.
     Install(Packages),
-    /// What removing would do.
+    /// Preview a removal.
     Remove(Remove),
-    /// What updating would do.
+    /// Preview an update.
     Update(Names),
-    /// What applying a Treefile would do.
+    /// Preview applying a Treefile.
     Apply {
-        /// The Treefile.
+        /// Path to the Treefile.
         #[arg(default_value = "Treefile")]
         file: PathBuf,
     },
-    /// What reversing a transaction would do.
+    /// Preview reversing a transaction.
     Reverse {
-        /// The transaction's id.
+        /// Transaction ID.
         id: String,
     },
 }
 
 #[derive(Debug, Args)]
 pub struct Fetch {
-    /// Packages: name or publisher/name, either with @version.
+    /// Packages to fetch, as name or publisher/name (optionally @version).
     #[arg(required = true)]
     pub packages: Vec<String>,
-    /// Where the archives are put.
+    /// Directory to save the archives in.
     #[arg(long, short, default_value = ".", value_name = "DIR")]
     pub output: PathBuf,
-    /// The operating system to fetch for, where it is not the tree's.
+    /// Operating system to fetch for [default: the tree's].
     #[arg(long)]
     pub os: Option<String>,
-    /// The architecture to fetch for, where it is not the tree's.
+    /// Architecture to fetch for [default: the tree's].
     #[arg(long)]
     pub arch: Option<String>,
-    /// Refresh first.
+    /// Refresh repository metadata first.
     #[arg(long)]
     pub refresh: bool,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Tree {
-    /// Make a tree, and register it.
+    /// Create a new tree and register it.
     Init {
-        /// The name it is registered under.
+        /// Name to register the tree under.
         name: String,
-        /// Where it is made.
+        /// Directory to create the tree in.
         path: PathBuf,
-        /// The operating system its packages are for, where it is not the machine's.
+        /// Operating system the tree's packages are for [default: this machine's].
         #[arg(long)]
         os: Option<String>,
-        /// The architecture its packages are for, where it is not the machine's.
+        /// Architecture the tree's packages are for [default: this machine's].
         #[arg(long)]
         arch: Option<String>,
-        /// Destroy the tree that is there, and make one in its place.
+        /// Destroy any existing tree at the path and create a new one.
         #[arg(long, short)]
         force: bool,
     },
-    /// Register a tree that is there.
+    /// Register an existing tree.
     Add {
-        /// The name it is registered under.
+        /// Name to register the tree under.
         name: String,
-        /// Where it is.
+        /// Path of the tree.
         path: PathBuf,
     },
-    /// List the trees that are registered.
+    /// List registered trees.
     List,
-    /// Make a tree the current one.
+    /// Set the current tree.
     Switch {
-        /// The tree's name in the registry.
+        /// Tree name or path.
         name: String,
     },
-    /// Forget a tree: nothing of it is deleted.
+    /// Unregister a tree without deleting any files.
     Forget {
-        /// The tree's name in the registry.
+        /// Registered name of the tree.
         name: String,
     },
-    /// Destroy a tree: what packages put in it, and what Orbital keeps of it.
+    /// Delete a tree: its installed packages and Orbital's own data.
     Destroy {
-        /// The tree. The current one, without a name.
+        /// Tree name or path [default: the current tree].
         name: Option<String>,
-        /// Delete the whole directory, whatever else is in it.
+        /// Delete the whole directory, including files Orbital did not install.
         #[arg(long)]
         nuke: bool,
     },
-    /// Say how the tree is configured, or change it.
+    /// Show or change the tree's configuration.
     Config {
-        /// How what is installed is verified.
+        /// How publisher keys are checked when verifying packages.
         #[arg(long, value_enum)]
         security: Option<SecurityArg>,
-        /// How many transactions can be reversed.
+        /// Number of transactions kept for reversal.
         #[arg(long)]
         reversible: Option<u16>,
     },
@@ -318,33 +318,33 @@ pub enum SecurityArg {
 
 #[derive(Debug, Subcommand)]
 pub enum Transaction {
-    /// List the transactions, the newest last.
+    /// List transactions, oldest first.
     List,
-    /// Say what a transaction did.
+    /// Show the details of a transaction.
     Show {
-        /// The transaction's id.
+        /// Transaction ID.
         id: String,
     },
-    /// Take up a transaction that did not finish.
+    /// Resume an unfinished transaction.
     Retry {
-        /// The transaction. The one that did not finish, without an id.
+        /// Transaction ID [default: the unfinished transaction].
         id: Option<String>,
     },
-    /// Close a transaction that did not finish, as it stands.
+    /// Close an unfinished transaction, leaving the tree as it is.
     Abandon {
-        /// The transaction. The one that did not finish, without an id.
+        /// Transaction ID [default: the unfinished transaction].
         id: Option<String>,
     },
-    /// Undo what a transaction did.
+    /// Reverse a completed transaction.
     Reverse {
-        /// The transaction's id.
+        /// Transaction ID.
         id: String,
     },
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Cache {
-    /// Delete what the tree has no more use for.
+    /// Delete cached files that are no longer needed.
     Clean,
     /// Delete everything in the cache.
     Clear,
@@ -353,111 +353,111 @@ pub enum Cache {
 /// Which repository of the tree's.
 #[derive(Debug, Args)]
 pub struct OfRepository {
-    /// The repository: publisher/name. The tree's only one, where it has one.
+    /// Repository, as publisher/name [default: the tree's only repository].
     #[arg(long, value_name = "PUBLISHER/NAME")]
     pub repo: Option<String>,
-    /// The platforms it is done to: every platform that has the package, without.
+    /// Platforms to act on [default: every platform that has the package].
     #[arg(long, value_name = "OS-ARCH")]
     pub platform: Vec<String>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Repo {
-    /// Add a repository to the tree, by where it is.
+    /// Add a repository to the tree.
     Add {
-        /// Its address: a file, https or s3 URI that ends in publisher/name.
+        /// Repository address: a file://, https:// or s3:// URI ending in publisher/name.
         address: String,
-        /// The channels the tree takes from it.
+        /// Channels to install from.
         #[arg(long, short, required = true)]
         channel: Vec<String>,
-        /// Where it is published to, where that is not where it is read.
+        /// Address to publish to, when different from the address it is read from.
         #[arg(long)]
         publish: Option<String>,
-        /// Its place among the tree's repositories: a lower one comes first.
+        /// Priority among the tree's repositories; lower numbers are preferred.
         #[arg(long, default_value_t = 0)]
         priority: u32,
-        /// How many versions of a package it is pruned to. 0 prunes nothing.
+        /// Number of versions of each package to keep when pruning (0 keeps all).
         #[arg(long, default_value_t = 0)]
         prune: u32,
     },
-    /// Take a repository out of the tree.
+    /// Remove a repository from the tree.
     Remove {
-        /// The repository: publisher/name.
+        /// Repository, as publisher/name.
         #[arg(value_name = "PUBLISHER/NAME")]
         name: String,
     },
     /// List the tree's repositories.
     List,
-    /// List what a repository has.
+    /// List the packages in a repository.
     Contents {
-        /// The repository: publisher/name. The tree's only one, without.
+        /// Repository, as publisher/name [default: the tree's only repository].
         #[arg(value_name = "PUBLISHER/NAME")]
         name: Option<String>,
-        /// Every platform and channel, read from the repository now.
+        /// Show every platform and channel, read live from the repository.
         #[arg(long)]
         all: bool,
     },
-    /// Make a repository, where there is none.
+    /// Create a new, empty repository.
     ///
-    /// By where it is to be, which needs no tree:
+    /// Give an address to create one anywhere, without needing a tree:
     ///
     ///   ops repo init s3://bucket/path/publisher/name
     ///   ops repo init file:///srv/repos/publisher/name
     ///
-    /// or by its name, for a repository of the tree's, which is made where the tree's entry
-    /// for it says it is published to.
+    /// or give the name of one of the tree's repositories to create it at that repository's
+    /// publish address.
     #[command(verbatim_doc_comment)]
     Init {
-        /// Where the repository is made: an s3 or file address that ends in publisher/name.
-        /// Or a repository of the tree's, as publisher/name: the tree's only one, without.
+        /// Address to create the repository at (s3:// or file://, ending in publisher/name),
+        /// or one of the tree's repositories as publisher/name [default: the tree's only repository].
         #[arg(value_name = "ADDRESS | PUBLISHER/NAME")]
         name: Option<String>,
     },
-    /// Empty a repository: everything in it is deleted.
+    /// Delete everything in a repository, leaving it empty.
     Reset {
-        /// The repository: publisher/name. The tree's only one, without.
+        /// Repository, as publisher/name [default: the tree's only repository].
         #[arg(value_name = "PUBLISHER/NAME")]
         name: Option<String>,
     },
-    /// Prune a repository to as many versions as its entry says.
+    /// Delete old package versions, keeping as many as the repository's prune setting.
     Prune(OfRepository),
-    /// Compare a repository's archives with what it lists.
+    /// Verify that a repository's index matches its stored archives.
     Check(OfRepository),
-    /// Make a repository list what it has.
+    /// Rebuild a repository's index from its stored archives.
     Repair(OfRepository),
-    /// Delete the archives a repository does not list.
+    /// Delete archives that are not in the repository's index.
     Gc(OfRepository),
 }
 
 #[derive(Debug, Args)]
 pub struct Publish {
-    /// The archives.
+    /// Archives (.opkg files) to publish.
     #[arg(required = true)]
     pub archives: Vec<PathBuf>,
-    /// The channels they are published to.
+    /// Channels to publish to.
     #[arg(long, short, required = true)]
     pub channel: Vec<String>,
-    /// The repository: publisher/name. The tree's only one, where it has one.
+    /// Repository, as publisher/name [default: the tree's only repository].
     #[arg(long, value_name = "PUBLISHER/NAME")]
     pub repo: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Channel {
-    /// Put a package in a channel.
+    /// Add a published package to a channel.
     Add {
-        /// The package's id: publisher/name@version_buildtime.
+        /// Package ID, as publisher/name@version_buildtime.
         id: String,
-        /// The channel.
+        /// Channel name.
         channel: String,
         #[command(flatten)]
         of: OfRepository,
     },
-    /// Take a package out of a channel. From its last, it is removed.
+    /// Remove a package from a channel. Removing it from its last channel unpublishes it.
     Remove {
-        /// The package's id: publisher/name@version_buildtime.
+        /// Package ID, as publisher/name@version_buildtime.
         id: String,
-        /// The channel.
+        /// Channel name.
         channel: String,
         #[command(flatten)]
         of: OfRepository,
@@ -466,84 +466,84 @@ pub enum Channel {
 
 #[derive(Debug, Subcommand)]
 pub enum Opkg {
-    /// Build an archive from an Opkgfile.
+    /// Build a package archive from an Opkgfile.
     ///
-    /// What goes into the package is what is in `dist/` beside the Opkgfile,
-    /// laid out as it is to be in a tree: `dist/bin/tool` is the package's
-    /// `bin/tool`. --target-path says another directory.
+    /// The package contents are taken from `dist/` next to the Opkgfile, laid out as
+    /// they will be installed: `dist/bin/tool` becomes `bin/tool` in the tree.
+    /// Use --target-path to take them from another directory.
     Build {
-        /// The Opkgfile.
+        /// Path to the Opkgfile.
         #[arg(default_value = "Opkgfile")]
         file: PathBuf,
-        /// Where what goes into the package is [default: dist/ beside the Opkgfile].
+        /// Directory holding the package contents [default: dist/ next to the Opkgfile].
         #[arg(long, value_name = "DIR")]
         target_path: Option<PathBuf>,
-        /// Where the archive is put.
+        /// Directory to write the archive to.
         #[arg(long, default_value = ".", value_name = "DIR")]
         output_path: PathBuf,
-        /// The operating system it is for, where it is not the machine's.
+        /// Operating system the package is for [default: this machine's].
         #[arg(long)]
         os: Option<String>,
-        /// The architecture it is for, where it is not the machine's.
+        /// Architecture the package is for [default: this machine's].
         #[arg(long)]
         arch: Option<String>,
-        /// Take only what the Opkgfile declares.
+        /// Package only the files the Opkgfile declares, ignoring anything else in the directory.
         #[arg(long)]
         restrict: bool,
-        /// Sign it with the publisher's key, which the key store has.
+        /// Sign the archive with the publisher's key from the key store.
         #[arg(long)]
         sign: bool,
     },
     /// Sign an archive with the publisher's key.
     Sign {
-        /// The archive: an .opkg file.
+        /// Path to the .opkg archive.
         archive: PathBuf,
     },
-    /// Say what an archive is.
+    /// Show an archive's package details.
     Info {
-        /// The archive: an .opkg file.
+        /// Path to the .opkg archive.
         archive: PathBuf,
     },
-    /// List what an archive has.
+    /// List the files in an archive.
     Contents {
-        /// The archive: an .opkg file.
+        /// Path to the .opkg archive.
         archive: PathBuf,
     },
-    /// Extract an archive's files into a directory.
+    /// Extract an archive's files to a directory.
     Extract {
-        /// The archive: an .opkg file.
+        /// Path to the .opkg archive.
         archive: PathBuf,
-        /// Where the files are put.
+        /// Directory to extract into.
         #[arg(long, short, default_value = ".", value_name = "DIR")]
         output: PathBuf,
     },
-    /// Check that an archive is whole, and that its publisher made it.
+    /// Verify an archive's integrity and its publisher's signature.
     Validate {
-        /// The archive: an .opkg file.
+        /// Path to the .opkg archive.
         archive: PathBuf,
     },
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Keypair {
-    /// Keep a signing key and its certificate.
+    /// Import a signing key and its certificate into the key store.
     Import {
-        /// The certificate: a file, or with --env the name of a variable.
+        /// Certificate file, or with --env the name of an environment variable holding it.
         certificate: String,
-        /// The key: a file, or with --env the name of a variable.
+        /// Private key file, or with --env the name of an environment variable holding it.
         key: String,
-        /// Read them from the environment.
+        /// Read the certificate and key from environment variables.
         #[arg(long)]
         env: bool,
-        /// Take the place of a key the publisher has.
+        /// Replace the publisher's existing key.
         #[arg(long)]
         replace: bool,
     },
-    /// List the keys that are kept.
+    /// List the signing keys in the key store.
     List,
-    /// Delete a publisher's key.
+    /// Delete a publisher's signing key from the key store.
     Remove {
-        /// The publisher: its domain.
+        /// Publisher domain.
         publisher: String,
     },
 }

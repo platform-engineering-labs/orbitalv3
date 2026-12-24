@@ -36,7 +36,7 @@ impl Pool {
         if !host.is_host() {
             return Err(Error::InvalidPlatform(
                 host.to_string(),
-                "a host has an operating system and an architecture of its own",
+                "a host platform must name a specific operating system and architecture, not all",
             ));
         }
         Ok(Pool {
@@ -317,14 +317,14 @@ fn said(job: &Job) -> String {
     match job {
         Job::Install(requirement) => match &requirement.version {
             Some(version) => format!(
-                "{} {} {version} is to be installed",
+                "{} {} {version} was requested for install",
                 requirement.name, requirement.operator
             ),
-            None => format!("{} is to be installed", requirement.name),
+            None => format!("{} was requested for install", requirement.name),
         },
-        Job::Remove { name, .. } => format!("{name} is to be removed"),
-        Job::Update(name) => format!("{name} is to be updated"),
-        Job::Upgrade => "everything is to be updated".to_string(),
+        Job::Remove { name, .. } => format!("{name} was requested for removal"),
+        Job::Update(name) => format!("{name} was requested for update"),
+        Job::Upgrade => "an upgrade of all packages was requested".to_string(),
     }
 }
 
@@ -352,7 +352,7 @@ pub fn solve(
         let name = package.header.package_name();
         if held.insert(name.clone(), package).is_some() {
             return Err(Error::InvalidHeader(format!(
-                "two installed packages have the name {name}"
+                "two installed packages have the same name {name}"
             )));
         }
     }

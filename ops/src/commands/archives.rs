@@ -35,7 +35,7 @@ fn key_of(publisher: &Domain) -> Result<PrivateKey> {
     };
     stored.map(|stored| stored.key).ok_or_else(|| {
         Failure::Usage(format!(
-            "there is no key for {publisher}: keep one with keypair import"
+            "no signing key found for {publisher}: import one with `ops keypair import`"
         ))
     })
 }
@@ -70,7 +70,7 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
                 (os, arch, machine) => {
                     let missing = || {
                         Failure::Usage(
-                            "there are no packages for this machine: say --os and --arch"
+                            "this machine's platform is not supported: specify `--os` and `--arch`"
                                 .to_string(),
                         )
                     };
@@ -109,7 +109,7 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
             }
             out.say(
                 json!({"package": manifest.id().to_string(), "archive": path.display().to_string(), "signed": signed}),
-                |out| format!("built {} at {}", out.name(&manifest.id().to_string()), path.display()),
+                |out| format!("Built {} at {}",out.name(&manifest.id().to_string()), path.display()),
             );
             Ok(())
         }
@@ -118,7 +118,7 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
             let manifest = opened(archive)?.manifest().clone();
             out.say(
                 json!({"package": manifest.id().to_string(), "signatures": manifest.signatures().count()}),
-                |out| format!("signed {}", out.name(&manifest.id().to_string())),
+                |out| format!("Signed {}",out.name(&manifest.id().to_string())),
             );
             Ok(())
         }
@@ -190,7 +190,7 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
             let mut opened = opened(archive)?;
             opened.extract(output)?;
             out.say(json!({"extracted": output.display().to_string()}), |_| {
-                format!("extracted to {}", output.display())
+                format!("Extracted to {}", output.display())
             });
             Ok(())
         }
@@ -198,8 +198,8 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
             let id = validate(&Online::new()?, archive, OffsetDateTime::now_utc())?;
             out.say(json!({"valid": id.to_string()}), |out| {
                 format!(
-                    "{} {id} is whole, and its publisher made it",
-                    out.good("valid:")
+                    "{} {id} is intact and signed by its publisher",
+                    out.good("Valid:")
                 )
             });
             Ok(())
@@ -211,7 +211,7 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
 fn given(text: &str, env: bool) -> Result<String> {
     match env {
         true => std::env::var(text)
-            .map_err(|_| Failure::Usage(format!("the variable {text} is not set"))),
+            .map_err(|_| Failure::Usage(format!("environment variable {text} is not set"))),
         false => Ok(std::fs::read_to_string(text)?),
     }
 }
@@ -238,7 +238,7 @@ pub fn keypair(_: &Cli, out: &Out, command: &cli::Keypair) -> Result<()> {
                 json!({"publisher": kept.publisher.to_string(), "key": kept.key_id.to_string()}),
                 |out| {
                     format!(
-                        "kept the key {} for {}",
+                        "Imported signing key {} for {}",
                         kept.key_id,
                         out.name(kept.publisher.as_str())
                     )
@@ -271,8 +271,8 @@ pub fn keypair(_: &Cli, out: &Out, command: &cli::Keypair) -> Result<()> {
                         })
                         .collect();
                     match kept.is_empty() {
-                        true => "no key is kept".to_string(),
-                        false => out.table(&["publisher", "key", "name", "until"], rows),
+                        true => "No signing keys in the key store".to_string(),
+                        false => out.table(&["publisher", "key", "name", "expires"], rows),
                     }
                 },
             );
@@ -285,11 +285,16 @@ pub fn keypair(_: &Cli, out: &Out, command: &cli::Keypair) -> Result<()> {
             match KeyStore::open(&user_dir()?)? {
                 Some(mut store) => store.remove(&publisher)?,
                 None => {
-                    return Err(Failure::Usage(format!("there is no key for {publisher}")));
+                    return Err(Failure::Usage(format!(
+                        "no signing key found for {publisher}"
+                    )));
                 }
             }
             out.say(json!({"removed": publisher.to_string()}), |out| {
-                format!("deleted the key of {}", out.name(publisher.as_str()))
+                format!(
+                    "Deleted the signing key for {}",
+                    out.name(publisher.as_str())
+                )
             });
             Ok(())
         }

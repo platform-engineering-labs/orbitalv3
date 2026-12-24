@@ -49,11 +49,11 @@ pub fn may_write(tree: &Path, owner: u32, user: u32) -> Result<()> {
         _ if owner == user => Ok(()),
         (0, _) => Err(Error::Privileged(tree.display().to_string())),
         (_, 0) => Err(Error::NotOwner(format!(
-            "{} is the tree of the user {owner}, and is changed by that user and not by root",
+            "{} is owned by user {owner}: it must be changed as that user, not as root",
             tree.display()
         ))),
         _ => Err(Error::NotOwner(format!(
-            "{} is the tree of the user {owner}, and is not changed by another",
+            "{} is owned by user {owner}: only its owner can change it",
             tree.display()
         ))),
     }
@@ -97,7 +97,7 @@ pub fn become_owner(root: &Path) -> Result<bool> {
     let failed = |what: &str| {
         io_at(root)(std::io::Error::new(
             std::io::Error::last_os_error().kind(),
-            format!("could not {what}, to become the tree's owner"),
+            format!("failed to {what} while switching to the tree's owner"),
         ))
     };
     // The groups first and the user last: once the user is not root, the
@@ -107,18 +107,18 @@ pub fn become_owner(root: &Path) -> Result<bool> {
     // for the call, and says by what it returns whether it failed.
     unsafe {
         if libc::setgroups(1, &group) != 0 {
-            return Err(failed("give up root's groups"));
+            return Err(failed("drop root's supplementary groups"));
         }
         if libc::setgid(group) != 0 {
-            return Err(failed("take the tree's group"));
+            return Err(failed("set the group to the tree's group"));
         }
         if libc::setuid(owner) != 0 {
-            return Err(failed("take the tree's user"));
+            return Err(failed("set the user to the tree's owner"));
         }
     }
     // it is not root any more, and cannot be again
     if user() != owner || unsafe { libc::setuid(0) } == 0 {
-        return Err(failed("stop being root"));
+        return Err(failed("drop root privileges permanently"));
     }
     Ok(true)
 }
@@ -157,7 +157,7 @@ impl Tree {
         let data = root.join(DATA_DIR);
         if data.symlink_metadata().is_ok() {
             return Err(Error::TreeExists(format!(
-                "there is a tree at {} already",
+                "a tree already exists at {}",
                 root.display()
             )));
         }
@@ -204,7 +204,7 @@ impl Tree {
     pub fn open(root: &Path, access: Access) -> Result<Tree> {
         if !is_tree(root) {
             return Err(Error::InvalidTree(format!(
-                "there is no tree at {}",
+                "no tree found at {}",
                 root.display()
             )));
         }
@@ -252,7 +252,7 @@ impl Tree {
         if config.platform != self.config.platform {
             return Err(Error::InvalidPlatform(
                 config.platform.to_string(),
-                "the tree is for another platform, which is not changed",
+                "the tree was created for a different platform, which cannot be changed",
             ));
         }
         if *config == self.config {
@@ -267,7 +267,7 @@ impl Tree {
             .persist(&file)
             .map_err(|error| io_at(&file)(error.error))?;
         self.config = *config;
-        log::info!("wrote the configuration of {}", self.root.display());
+        log::info!("wrote configuration for {}", self.root.display());
         Ok(())
     }
 
@@ -299,7 +299,7 @@ impl Tree {
         fs::remove_dir_all(&data).map_err(io_at(&data))?;
         // the directory goes if nothing else is in it
         let _ = fs::remove_dir(&self.root);
-        log::info!("destroyed the tree at {}", self.root.display());
+        log::info!("destroyed tree at {}", self.root.display());
         Ok(())
     }
 
@@ -317,7 +317,7 @@ impl Tree {
         let real = self.nukeable()?;
         fs::remove_dir_all(&real).map_err(io_at(&real))?;
         log::info!(
-            "destroyed the tree at {}, with everything in it",
+            "destroyed tree at {} and everything in it",
             self.root.display()
         );
         Ok(())
@@ -333,7 +333,7 @@ impl Tree {
         if real.parent().is_none() {
             return Err(Error::InvalidRequest(
                 self.root.display().to_string(),
-                "the root of the file system is not deleted: destroy the tree without that",
+                "refusing to delete the file system root: destroy the tree without that option",
             ));
         }
         Ok(real)

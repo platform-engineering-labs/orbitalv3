@@ -125,7 +125,8 @@ impl S3Store {
             || rest.chars().any(|c| c.is_control() || c == ' ')
         {
             return Err(bad(
-                "has a user, a query or a fragment: a bucket is named, and nothing more",
+                "must not contain user information, a query, a fragment, spaces or control \
+                 characters",
             ));
         }
         let (bucket, path) = rest.split_once('/').unwrap_or((rest, ""));
@@ -162,7 +163,9 @@ impl S3Store {
         // having ones that cannot be used is said and not taken for none.
         let found = match config.credentials_provider() {
             Some(provider) => runtime.block_on(provider.provide_credentials()),
-            None => Err(CredentialsError::not_loaded("none are configured")),
+            None => Err(CredentialsError::not_loaded(
+                "no credentials are configured",
+            )),
         };
         let anonymous = match found {
             Ok(_) => false,
@@ -211,7 +214,7 @@ impl S3Store {
     fn writable(&self) -> Result<()> {
         match self.anonymous {
             true => Err(Error::AccessDenied(format!(
-                "s3://{}: there are no credentials to write with",
+                "s3://{}: no credentials available for writing",
                 self.bucket
             ))),
             false => Ok(()),
@@ -329,16 +332,16 @@ fn region_of(bucket: &str) -> std::result::Result<String, String> {
     let response = agent
         .head(format!("https://s3.amazonaws.com/{bucket}"))
         .call()
-        .map_err(|error| format!("is in a region that could not be asked for: {error}"))?;
+        .map_err(|error| format!("names a bucket whose region could not be determined: {error}"))?;
     if response.status().as_u16() == 404 {
-        return Err("names a bucket that there is not".to_string());
+        return Err("names a bucket that does not exist".to_string());
     }
     response
         .headers()
         .get("x-amz-bucket-region")
         .and_then(|region| region.to_str().ok())
         .map(str::to_string)
-        .ok_or_else(|| "is in a region that S3 did not say".to_string())
+        .ok_or_else(|| "names a bucket whose region S3 did not report".to_string())
 }
 
 impl Source for S3Store {
@@ -429,7 +432,7 @@ impl Store for S3Store {
                 Err(error) => {
                     self.failed(key, error)?;
                     Err(Error::Io(io::Error::other(format!(
-                        "s3://{}/{}: the bucket is not there to write to",
+                        "s3://{}/{}: the bucket does not exist",
                         self.bucket,
                         self.key(key)
                     ))))

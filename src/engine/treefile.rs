@@ -56,7 +56,7 @@ impl Fields {
     }
 
     fn wrong(&self, name: &str, must: &str) -> Error {
-        invalid(format!("{name} of {} must be {must}", self.what))
+        invalid(format!("`{name}` in {} must be {must}", self.what))
     }
 
     fn string(&mut self, name: &str) -> Result<Option<String>> {
@@ -80,7 +80,7 @@ impl Fields {
             None => Ok(None),
             Some(value) => match value.as_u64().filter(|number| *number <= most) {
                 Some(number) => Ok(Some(number)),
-                None => Err(self.wrong(name, &format!("a whole number from 0 to {most}"))),
+                None => Err(self.wrong(name, &format!("an integer from 0 to {most}"))),
             },
         }
     }
@@ -97,10 +97,7 @@ impl Fields {
     fn finish(self) -> Result<()> {
         match self.fields.keys().next() {
             None => Ok(()),
-            Some(name) => Err(invalid(format!(
-                "{} has the unknown field {name:?}",
-                self.what
-            ))),
+            Some(name) => Err(invalid(format!("unknown field {name:?} in {}", self.what))),
         }
     }
 }
@@ -137,7 +134,7 @@ impl Treefile {
         };
         if os == Some(Os::All) || arch == Some(Arch::All) {
             return Err(invalid(
-                "a tree is for an operating system and an architecture of its own, and not all",
+                "`os` and `arch` must name a specific operating system and architecture, not `all`",
             ));
         }
         if let (Some(os), Some(arch)) = (os, arch) {
@@ -148,7 +145,7 @@ impl Treefile {
             Some("offline") => Security::Offline,
             Some(other) => {
                 return Err(invalid(format!(
-                    "the security {other:?} is not default or offline"
+                    "`security` must be `default` or `offline`, found {other:?}"
                 )));
             }
         };
@@ -161,7 +158,7 @@ impl Treefile {
             let mut fields = Fields::new(value, "a repository")?;
             let address = fields
                 .string("address")?
-                .ok_or_else(|| invalid("a repository has no address"))?
+                .ok_or_else(|| invalid("`address` is required in a repository"))?
                 .parse()?;
             let mut channels = BTreeSet::new();
             for channel in fields.array("channels")? {
@@ -188,7 +185,7 @@ impl Treefile {
                 .any(|other| other.repository() == entry.repository())
             {
                 return Err(invalid(format!(
-                    "the repository {} is listed more than once",
+                    "repository {} is listed more than once",
                     entry.repository()
                 )));
             }
@@ -203,7 +200,7 @@ impl Treefile {
             let request: Request = text.parse()?;
             if request.reference.publisher.is_none() {
                 return Err(invalid(format!(
-                    "the package {text:?} is named without its publisher"
+                    "package {text:?} must include its publisher, as publisher/name"
                 )));
             }
             if packages
@@ -211,7 +208,7 @@ impl Treefile {
                 .any(|other| other.reference == request.reference)
             {
                 return Err(invalid(format!(
-                    "the package {} is listed more than once",
+                    "package {} is listed more than once",
                     request.reference
                 )));
             }
@@ -245,7 +242,7 @@ impl Treefile {
     pub fn validate(&self) -> Result<()> {
         if self.os == Some(Os::All) || self.arch == Some(Arch::All) {
             return Err(invalid(
-                "a tree is for an operating system and an architecture of its own, and not all",
+                "`os` and `arch` must name a specific operating system and architecture, not `all`",
             ));
         }
         if let (Some(os), Some(arch)) = (self.os, self.arch) {
@@ -256,7 +253,7 @@ impl Treefile {
             entry.validate()?;
             if !repositories.insert(entry.repository()) {
                 return Err(invalid(format!(
-                    "the repository {} is listed more than once",
+                    "repository {} is listed more than once",
                     entry.repository()
                 )));
             }
@@ -265,12 +262,12 @@ impl Treefile {
         for request in &self.packages {
             if request.reference.publisher.is_none() {
                 return Err(invalid(format!(
-                    "the package {request} is named without its publisher"
+                    "package {request} must include its publisher, as publisher/name"
                 )));
             }
             if !packages.insert(request.reference.to_string()) {
                 return Err(invalid(format!(
-                    "the package {} is listed more than once",
+                    "package {} is listed more than once",
                     request.reference
                 )));
             }
@@ -309,7 +306,7 @@ impl Treefile {
         for request in &self.packages {
             let name = request.reference.package_name().ok_or_else(|| {
                 invalid(format!(
-                    "the package {request} is named without its publisher"
+                    "package {request} must include its publisher, as publisher/name"
                 ))
             })?;
             requirements.push(request.requirement(name));

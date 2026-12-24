@@ -75,7 +75,7 @@ impl State {
         if transaction.status == Status::Open {
             return Err(Error::InvalidTransaction(
                 id.to_string(),
-                "it is open, and is finished or abandoned before it is reversed".to_string(),
+                "it is unfinished: retry or abandon it first".to_string(),
             ));
         }
         let mut names: BTreeMap<&PackageName, Did<'_>> = BTreeMap::new();
@@ -112,12 +112,12 @@ impl State {
                 .map(|held| held.manifest.header().version.clone());
             if now != after {
                 let by = match self.changed_since(id, name)? {
-                    Some(later) => format!(" by the transaction {later}, which is reversed first"),
+                    Some(later) => format!(" by transaction {later}: reverse that one first"),
                     None => String::new(),
                 };
                 return Err(Error::NotReversible(
                     id.to_string(),
-                    format!("{name} was changed since{by}"),
+                    format!("{name} was changed later{by}"),
                 ));
             }
             match did.before {
@@ -146,7 +146,7 @@ impl State {
         if jobs.is_empty() {
             return Err(Error::NotReversible(
                 id.to_string(),
-                "it changed nothing".to_string(),
+                "it made no changes".to_string(),
             ));
         }
         installs.extend(removes);

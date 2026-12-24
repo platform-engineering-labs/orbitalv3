@@ -27,14 +27,14 @@ impl FromStr for Name {
         let bad = |why| Error::InvalidName(text.to_string(), why);
         let bytes = text.as_bytes();
         match bytes.first() {
-            None => return Err(bad("empty")),
+            None => return Err(bad("must not be empty")),
             Some(first) if !(first.is_ascii_lowercase() || first.is_ascii_digit()) => {
                 return Err(bad("must start with a lowercase letter or a digit"));
             }
             Some(_) => {}
         }
         if bytes.len() > MAX_NAME {
-            return Err(bad("longer than 64 characters"));
+            return Err(bad("must not be longer than 64 characters"));
         }
         let allowed = |b: &u8| {
             b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.' | b'+')
@@ -194,7 +194,7 @@ impl Id {
         if version.build_time.is_none() {
             return Err(Error::InvalidName(
                 format!("{name}@{version}"),
-                "the version of an id must have a build time",
+                "a package id requires a version with a build time",
             ));
         }
         Ok(Id { name, version })

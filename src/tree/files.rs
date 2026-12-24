@@ -137,13 +137,13 @@ fn in_the_way(place: &Path, why: &str) -> Error {
 
 /// The user and group of something a package has, as ids.
 fn ids(owners: &dyn Owners, owner: &str, group: &str) -> Result<(u32, u32)> {
-    let user = owners
-        .user(owner)?
-        .ok_or_else(|| Error::NoSuchOwner(format!("there is no user {owner:?} here")))?;
+    let user = owners.user(owner)?.ok_or_else(|| {
+        Error::NoSuchOwner(format!("user {owner:?} does not exist on this system"))
+    })?;
     let named = group_on(host(), group);
-    let group = owners
-        .group(named)?
-        .ok_or_else(|| Error::NoSuchOwner(format!("there is no group {named:?} here")))?;
+    let group = owners.group(named)?.ok_or_else(|| {
+        Error::NoSuchOwner(format!("group {named:?} does not exist on this system"))
+    })?;
     Ok((user, group))
 }
 
@@ -204,7 +204,7 @@ pub fn check_files(root: &Path, manifest: &Manifest, owners: Option<&dyn Owners>
             Ok(found) if !found.is_dir() => {
                 return Err(in_the_way(
                     &place,
-                    "is not a directory, and the package has something in it",
+                    "not a directory, but the package installs files inside it",
                 ));
             }
             Ok(_) => {}
@@ -213,7 +213,7 @@ pub fn check_files(root: &Path, manifest: &Manifest, owners: Option<&dyn Owners>
                 if fs::symlink_metadata(&place).is_ok() {
                     return Err(in_the_way(
                         &place,
-                        "is not a directory, and the package has something in it",
+                        "not a directory, but the package installs files inside it",
                     ));
                 }
             }
@@ -233,7 +233,7 @@ pub fn check_files(root: &Path, manifest: &Manifest, owners: Option<&dyn Owners>
         {
             return Err(in_the_way(
                 &place,
-                "is a directory with something in it, where the package has a file or a symlink",
+                "non-empty directory, but the package installs a file or symlink there",
             ));
         }
         if let (Some(owners), Some((owner, group))) = (owners, owner_of(action)) {

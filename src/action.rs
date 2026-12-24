@@ -37,22 +37,22 @@ impl FromStr for TreePath {
     fn from_str(text: &str) -> Result<TreePath> {
         let bad = |why| Error::InvalidPath(text.to_string(), why);
         if text.is_empty() {
-            return Err(bad("empty"));
+            return Err(bad("must not be empty"));
         }
         if text.len() > MAX_PATH {
-            return Err(bad("longer than 4096 bytes"));
+            return Err(bad("must not be longer than 4096 bytes"));
         }
         if has_control(text) {
-            return Err(bad("contains a control character"));
+            return Err(bad("must not contain a control character"));
         }
         for component in text.split('/') {
             match component {
                 "" => {
                     return Err(bad(
-                        "has an empty component: no leading, trailing or doubled '/'",
+                        "has an empty component: leading, trailing and doubled '/' are not allowed",
                     ));
                 }
-                "." | ".." => return Err(bad("has a '.' or '..' component")),
+                "." | ".." => return Err(bad("must not have a '.' or '..' component")),
                 _ => {}
             }
         }
@@ -83,13 +83,13 @@ impl FromStr for Target {
     fn from_str(text: &str) -> Result<Target> {
         let bad = |why| Error::InvalidPath(text.to_string(), why);
         if text.is_empty() {
-            return Err(bad("a symlink target is empty"));
+            return Err(bad("a symlink target must not be empty"));
         }
         if text.len() > MAX_PATH {
-            return Err(bad("a symlink target is longer than 4096 bytes"));
+            return Err(bad("a symlink target must not be longer than 4096 bytes"));
         }
         if has_control(text) {
-            return Err(bad("a symlink target contains a control character"));
+            return Err(bad("a symlink target must not contain a control character"));
         }
         Ok(Target(text.to_string()))
     }
@@ -117,13 +117,13 @@ impl FromStr for Owner {
     fn from_str(text: &str) -> Result<Owner> {
         let bad = |why| Error::InvalidOwner(text.to_string(), why);
         if text.is_empty() {
-            return Err(bad("empty"));
+            return Err(bad("must not be empty"));
         }
         if text.len() > MAX_OWNER {
-            return Err(bad("longer than 255 bytes"));
+            return Err(bad("must not be longer than 255 bytes"));
         }
         if has_control(text) || text.contains(['/', ':']) {
-            return Err(bad("contains a control character, '/' or ':'"));
+            return Err(bad("must not contain a control character, '/' or ':'"));
         }
         Ok(Owner(text.to_string()))
     }
@@ -263,7 +263,7 @@ impl Signature {
         match Action::from_value(json::parse(text)?)? {
             Action::Signature(signature) => Ok(signature),
             other => Err(Error::InvalidAction(format!(
-                "expected a Signature, not a {}",
+                "expected a Signature action, found a {} action",
                 other.type_name()
             ))),
         }
@@ -346,7 +346,7 @@ impl Action {
             }
             other => {
                 return Err(Error::InvalidAction(format!(
-                    "{other:?} is not an action type"
+                    "unknown action type {other:?}: expected Dir, File, SymLink or Signature"
                 )));
             }
         };

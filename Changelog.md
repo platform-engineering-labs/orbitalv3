@@ -3,6 +3,20 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.4.0 - 2026-12-24
+
+- Every error, warning and result message is rewritten in plain technical English, in the library
+  and in `ops`. Error codes, JSON output and exit codes are unchanged. Programs that matched on
+  message text need updating.
+- The help of `ops` is rewritten, and lists the commands in groups by what they are for.
+- `ops status <package>` lists every available version of the package and marks the one that is
+  installed or frozen. It no longer runs without a package: `ops list` shows what is installed.
+- Confirmation prompts are questions, and declining one says that nothing was changed.
+- The text form of a file conflict between two packages changed, and with it the `state.json`
+  test vectors.
+- A repository that is already in a tree, and one that already exists where it would be created,
+  are reported with separate messages.
+
 ## v0.3.0 - 2026-12-24
 
 - `ops` acts on the tree it is in, where no tree is named: the one its own file is under. An

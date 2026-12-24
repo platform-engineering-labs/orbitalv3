@@ -54,7 +54,7 @@ pub(crate) fn verify(
         && id != *expected
     {
         return Err(Error::InvalidArchive(format!(
-            "{} is not the package {expected}",
+            "{} is a different package, expected {expected}",
             path.display()
         )));
     }
@@ -193,7 +193,7 @@ pub fn obtain_with(
                 .map_err(|error| io_at(&path)(error.error))?;
             tree.report(&Event::Verified { id });
             log::debug!(
-                "{id} was given as {}, and is kept in the cache",
+                "{id} was provided as {} and is now stored in the cache",
                 given.display()
             );
             all.push(Obtained {
@@ -211,12 +211,12 @@ pub fn obtain_with(
             let checked = check(&path, id, trust, &policy, &mut cover);
             if let Err(error) = &checked {
                 log::warn!(
-                    "{} in the cache is not used, and is deleted: {error}",
+                    "deleting unusable cached archive {}: {error}",
                     path.display()
                 );
             }
             if checked.is_ok() {
-                log::debug!("{id} is in the cache, at {}", path.display());
+                log::debug!("found {id} in the cache at {}", path.display());
                 tree.report(&Event::Cached { id });
                 all.push(Obtained {
                     id: id.clone(),

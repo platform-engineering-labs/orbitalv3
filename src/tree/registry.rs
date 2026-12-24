@@ -39,7 +39,9 @@ pub fn user_dir() -> Result<PathBuf> {
     let config = match set("XDG_CONFIG_HOME") {
         Some(config) => PathBuf::from(config),
         None => PathBuf::from(set("HOME").ok_or_else(|| {
-            Error::NoTree("neither XDG_CONFIG_HOME nor HOME says where the registry is".into())
+            Error::NoTree(
+                "cannot locate the tree registry: neither XDG_CONFIG_HOME nor HOME is set".into(),
+            )
         })?)
         .join(".config"),
     };
@@ -90,7 +92,9 @@ fn db(error: rusqlite::Error) -> Error {
         rusqlite::Error::SqliteFailure(failure, _)
             if matches!(failure.code, DatabaseCorrupt | NotADatabase) =>
         {
-            Error::InvalidTree(format!("the registry is not one: {error}"))
+            Error::InvalidTree(format!(
+                "the tree registry is corrupt or not a database: {error}"
+            ))
         }
         _ => Error::Database(error.to_string()),
     }
@@ -125,7 +129,7 @@ impl Registry {
         };
         if pragma("application_id")? != REGISTRY_APPLICATION_ID {
             return Err(Error::InvalidTree(format!(
-                "{} is not a registry of trees",
+                "{} is not a tree registry",
                 file.display()
             )));
         }
@@ -136,7 +140,11 @@ impl Registry {
             ));
         }
         conn.prepare("SELECT name, path FROM tree LIMIT 0")
-            .map_err(|error| Error::InvalidTree(format!("the registry is not one: {error}")))?;
+            .map_err(|error| {
+                Error::InvalidTree(format!(
+                    "the tree registry does not have the expected schema: {error}"
+                ))
+            })?;
         Ok(Some(Registry {
             dir: dir.to_path_buf(),
             conn,
@@ -198,7 +206,7 @@ impl Registry {
         }
         let Some(root) = executable.and_then(tree_of) else {
             return Err(Error::NoTree(
-                "none is registered: make one with tree init, or register one with tree add"
+                "no trees are registered: create one with `tree init` or register one with `tree add`"
                     .to_string(),
             ));
         };
@@ -231,7 +239,7 @@ impl Registry {
         let path = kept(path)?;
         if !is_tree(&path) {
             return Err(Error::InvalidTree(format!(
-                "there is no tree at {}",
+                "no tree found at {}",
                 path.display()
             )));
         }
@@ -247,8 +255,8 @@ impl Registry {
             .map_err(db)?;
         if let Some(taken) = taken {
             return Err(Error::TreeExists(match taken == name.as_str() {
-                true => format!("the registry has a tree named {name} already"),
-                false => format!("{} is in the registry already, as {taken}", path.display()),
+                true => format!("a tree named {name} is already registered"),
+                false => format!("{} is already registered as {taken}", path.display()),
             }));
         }
         tx.execute(
@@ -280,7 +288,7 @@ impl Registry {
         match trees {
             1 => Err(Error::InvalidRequest(
                 name.to_string(),
-                "it is the current tree, and the only one: there is no other to make current",
+                "it is the current tree and the only one registered, so no other tree can become current",
             )),
             _ => Ok(()),
         }
@@ -377,7 +385,7 @@ impl Registry {
         match self.find(&target)? {
             Some(tree) => Ok(Some(tree)),
             None => Err(Error::NoSuchTree(format!(
-                "at {}, which is where {} points",
+                "at {} (the target of {})",
                 target.display(),
                 link.display()
             ))),
@@ -403,7 +411,7 @@ impl Registry {
         std::os::unix::fs::symlink(&tree.path, &staged).map_err(io_at(&staged))?;
         #[cfg(not(unix))]
         return Err(Error::InvalidTree(
-            "a tree is not made current on this system".to_string(),
+            "setting the current tree is not supported on this system".to_string(),
         ));
         #[cfg(unix)]
         fs::rename(&staged, &link).map_err(io_at(&link))
@@ -450,11 +458,11 @@ impl Registry {
     pub fn resolve(&self, named: Option<&str>) -> Result<Registered> {
         let tree = match named {
             None => self.current()?.ok_or_else(|| {
-                Error::NoTree("none is current: choose one with tree switch".to_string())
+                Error::NoTree("no current tree is set: choose one with `tree switch`".to_string())
             })?,
             // what has a `/` in it is a path, and anything else a name
             Some(text) if text.contains('/') => self.find(Path::new(text))?.ok_or_else(|| {
-                Error::NoSuchTree(format!("at {text}: register it with tree add"))
+                Error::NoSuchTree(format!("at {text} (register it with `tree add`)"))
             })?,
             Some(text) => {
                 let name: Name = text
@@ -472,8 +480,8 @@ impl Registry {
 
 fn gone(tree: &Registered) -> Error {
     Error::InvalidTree(format!(
-        "{} is registered at {}, and there is no tree there: forget it with tree forget, or \
-         register where it is with tree add",
+        "{} is registered at {}, but no tree exists there: remove it with `tree forget` or \
+         register its new location with `tree add`",
         tree.name,
         tree.path.display()
     ))
@@ -481,11 +489,13 @@ fn gone(tree: &Registered) -> Error {
 
 fn path_text(path: &Path) -> Result<&str> {
     path.to_str()
-        .ok_or_else(|| Error::InvalidTree(format!("{} is not text", path.display())))
+        .ok_or_else(|| Error::InvalidTree(format!("path {} is not valid UTF-8", path.display())))
 }
 
 fn registered_name(text: &str) -> Result<Name> {
     text.parse().map_err(|error| {
-        Error::InvalidTree(format!("the registry has a tree named {text:?}: {error}"))
+        Error::InvalidTree(format!(
+            "the tree registry has an invalid tree name {text:?}: {error}"
+        ))
     })
 }

@@ -140,13 +140,15 @@ impl HttpSource {
             return Err(bad("has no host"));
         }
         if authority.contains('@') {
-            return Err(bad("has a user in it: a credential is not given in a URL"));
+            return Err(bad(
+                "contains user information: credentials cannot be given in a URL",
+            ));
         }
         if rest.contains(['?', '#']) {
-            return Err(bad("has a query or a fragment"));
+            return Err(bad("must not contain a query or fragment"));
         }
         if url.chars().any(|c| c.is_control() || c == ' ') {
-            return Err(bad("has a space or a control character"));
+            return Err(bad("must not contain spaces or control characters"));
         }
         let host = match authority.strip_prefix('[') {
             Some(v6) => v6.split(']').next().unwrap_or_default(),
@@ -157,7 +159,9 @@ impl HttpSource {
         match scheme {
             "https" => {}
             "http" if matches!(host, "localhost" | "127.0.0.1" | "::1") => {}
-            "http" => return Err(bad("is not https")),
+            "http" => {
+                return Err(bad("must use https: http is allowed only for localhost"));
+            }
             _ => return Err(bad("is not an https URL")),
         }
         let agent = Agent::config_builder()

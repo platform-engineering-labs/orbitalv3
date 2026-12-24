@@ -79,7 +79,9 @@ fn db(error: rusqlite::Error) -> Error {
         rusqlite::Error::SqliteFailure(failure, _)
             if matches!(failure.code, DatabaseCorrupt | NotADatabase) =>
         {
-            Error::InvalidKey(format!("the key store is not one: {error}"))
+            Error::InvalidKey(format!(
+                "the key store is corrupt or not a database: {error}"
+            ))
         }
         _ => Error::Database(error.to_string()),
     }
@@ -90,14 +92,14 @@ fn db(error: rusqlite::Error) -> Error {
 fn check(certificate: &Certificate, key: &PrivateKey) -> Result<()> {
     if certificate.role() != Role::Leaf(LeafProfile::Signer) {
         return Err(Error::InvalidKey(format!(
-            "the certificate {} is a {}'s, and not a signer's",
+            "certificate {} has role {}: a signer certificate is required",
             certificate.name(),
             certificate.role()
         )));
     }
     if !certificate.matches_key(key) {
         return Err(Error::InvalidKey(format!(
-            "the key is not the one the certificate {} is for",
+            "the key does not match certificate {}",
             certificate.name()
         )));
     }
@@ -114,7 +116,7 @@ fn private(dir: &Path, file: &Path) -> Result<()> {
         let mode = about.permissions().mode() & 0o777;
         if mode & open != 0 {
             return Err(Error::InvalidKey(format!(
-                "{} can be read or written by others: its mode is {mode:04o}",
+                "{} has mode {mode:04o}, which is too permissive: the key store must be accessible only by its owner",
                 path.display()
             )));
         }
@@ -122,7 +124,7 @@ fn private(dir: &Path, file: &Path) -> Result<()> {
         let me = unsafe { libc::geteuid() };
         if about.uid() != me {
             return Err(Error::InvalidKey(format!(
-                "{} is another user's",
+                "{} is owned by another user",
                 path.display()
             )));
         }
@@ -180,7 +182,11 @@ impl KeyStore {
             ));
         }
         conn.prepare("SELECT publisher, certificate, key FROM key LIMIT 0")
-            .map_err(|error| Error::InvalidKey(format!("the key store is not one: {error}")))?;
+            .map_err(|error| {
+                Error::InvalidKey(format!(
+                    "the key store does not have the expected schema: {error}"
+                ))
+            })?;
         Ok(Some(KeyStore { conn }))
     }
 
@@ -261,13 +267,13 @@ impl KeyStore {
     }
 
     fn read(publisher: &str, certificate: &str, key: &str) -> Result<StoredKey> {
-        let bad = |why: String| Error::InvalidKey(format!("the key for {publisher}: {why}"));
+        let bad = |why: String| Error::InvalidKey(format!("key for {publisher}: {why}"));
         let certificate = Certificate::from_pem(certificate).map_err(|e| bad(e.to_string()))?;
         let key = PrivateKey::from_pkcs8_pem(key).map_err(|e| bad(e.to_string()))?;
         check(&certificate, &key).map_err(|e| bad(e.to_string()))?;
         if certificate.domain().as_str() != publisher {
             return Err(bad(format!(
-                "its certificate is of {}",
+                "its certificate belongs to {}",
                 certificate.domain()
             )));
         }

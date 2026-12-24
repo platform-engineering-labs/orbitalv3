@@ -44,7 +44,7 @@ fn bad<T>(message: impl Into<String>) -> Result<T> {
 /// Parse one JSON value, with nothing after it but whitespace.
 pub(crate) fn parse(text: &[u8]) -> Result<Value> {
     let Ok(text) = std::str::from_utf8(text) else {
-        return bad("not UTF-8");
+        return bad("the text is not valid UTF-8");
     };
     let mut parser = Parser {
         text: text.as_bytes(),
@@ -102,7 +102,7 @@ impl Parser<'_> {
             Some(b'n') => self.literal("null", Value::Null),
             Some(b'-' | b'0'..=b'9') => self.number(),
             Some(_) => self.fail("unexpected text"),
-            None => self.fail("unexpected end"),
+            None => self.fail("unexpected end of input"),
         }
     }
 
@@ -121,7 +121,7 @@ impl Parser<'_> {
             }
             let name = self.string()?;
             if fields.iter().any(|(seen, _)| *seen == name) {
-                return bad(format!("the field {name:?} is given twice"));
+                return bad(format!("duplicate field {name:?}"));
             }
             self.whitespace();
             if self.peek() != Some(b':') {
@@ -208,14 +208,14 @@ impl Parser<'_> {
         let mut out: Vec<u8> = Vec::new();
         loop {
             let Some(byte) = self.peek() else {
-                return self.fail("unexpected end in a string");
+                return self.fail("unexpected end of input in a string");
             };
             self.at += 1;
             match byte {
                 b'"' => break,
                 b'\\' => {
                     let Some(escape) = self.peek() else {
-                        return self.fail("unexpected end in a string");
+                        return self.fail("unexpected end of input in a string");
                     };
                     self.at += 1;
                     let ch = match escape {
@@ -228,11 +228,11 @@ impl Parser<'_> {
                         b'r' => '\r',
                         b't' => '\t',
                         b'u' => self.unicode_escape()?,
-                        _ => return self.fail("unknown escape"),
+                        _ => return self.fail("unknown escape sequence"),
                     };
                     out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
                 }
-                0x00..=0x1f => return self.fail("a control character in a string"),
+                0x00..=0x1f => return self.fail("unescaped control character in a string"),
                 _ => out.push(byte),
             }
         }
@@ -247,21 +247,21 @@ impl Parser<'_> {
         let code = match first {
             0xD800..=0xDBFF => {
                 if !self.text[self.at..].starts_with(b"\\u") {
-                    return self.fail("half of a surrogate pair");
+                    return self.fail("unpaired surrogate in a \\u escape");
                 }
                 self.at += 2;
                 let second = self.hex4()?;
                 if !(0xDC00..=0xDFFF).contains(&second) {
-                    return self.fail("half of a surrogate pair");
+                    return self.fail("unpaired surrogate in a \\u escape");
                 }
                 0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00)
             }
-            0xDC00..=0xDFFF => return self.fail("half of a surrogate pair"),
+            0xDC00..=0xDFFF => return self.fail("unpaired surrogate in a \\u escape"),
             other => other,
         };
         match char::from_u32(code) {
             Some(ch) => Ok(ch),
-            None => self.fail("not a character"),
+            None => self.fail("\\u escape is not a valid character"),
         }
     }
 
@@ -299,7 +299,7 @@ impl Fields {
                     .map(|(name, value)| (name, Some(value)))
                     .collect(),
             }),
-            other => bad(format!("{what} must be an object, not {}", other.kind())),
+            other => bad(format!("{what} must be an object, found {}", other.kind())),
         }
     }
 
@@ -314,7 +314,7 @@ impl Fields {
     fn required(&mut self, name: &str) -> Result<Value> {
         match self.take(name) {
             Some(value) => Ok(value),
-            None => bad(format!("{} has no {name:?}", self.what)),
+            None => bad(format!("{} is missing the field {name:?}", self.what)),
         }
     }
 
@@ -334,7 +334,7 @@ impl Fields {
         match value {
             Value::String(text) => Ok(text),
             other => bad(format!(
-                "{:?} of {} must be a string, not {}",
+                "the field {:?} of {} must be a string, found {}",
                 name,
                 self.what,
                 other.kind()
@@ -347,7 +347,7 @@ impl Fields {
         let what = self.what;
         let wrong = |found: &str| {
             bad(format!(
-                "{name:?} of {what} must be a whole number that fits in 64 bits, not {found}"
+                "the field {name:?} of {what} must be an unsigned 64-bit integer, found {found}"
             ))
         };
         match self.required(name)? {
@@ -368,7 +368,7 @@ impl Fields {
         match self.required(name)? {
             Value::Array(items) => Ok(items),
             other => bad(format!(
-                "{:?} of {} must be an array, not {}",
+                "the field {:?} of {} must be an array, found {}",
                 name,
                 self.what,
                 other.kind()
@@ -380,7 +380,7 @@ impl Fields {
         match self.required(name)? {
             Value::Object(fields) => Ok(fields),
             other => bad(format!(
-                "{:?} of {} must be an object, not {}",
+                "the field {:?} of {} must be an object, found {}",
                 name,
                 self.what,
                 other.kind()

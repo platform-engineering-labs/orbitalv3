@@ -48,7 +48,7 @@ fn a_tree_is_made_listed_switched_to_and_destroyed() {
         ],
     );
     assert_eq!(made.code, 0, "{}", made.err);
-    assert!(made.out.contains("for linux-arm64"), "{}", made.out);
+    assert!(made.out.contains("(linux-arm64)"), "{}", made.out);
     assert_eq!(
         ops(
             home.path(),
@@ -114,9 +114,11 @@ fn an_empty_tree_is_read() {
         json(&ops(home.path(), &["--json", "list"]))["installed"],
         Value::Array(vec![])
     );
+    // status is of one package: what is installed is what list says
+    assert_eq!(ops(home.path(), &["status"]).code, 2);
     assert_eq!(
-        json(&ops(home.path(), &["--json", "status"]))["packages"],
-        Value::Array(vec![])
+        json(&ops(home.path(), &["--json", "status", "ghost"]))["error"]["code"],
+        "no-such-package"
     );
     assert_eq!(
         json(&ops(home.path(), &["--json", "transaction", "list"]))["transactions"],
@@ -125,7 +127,7 @@ fn an_empty_tree_is_read() {
     // the tree can be said, where it is not the current one
     let elsewhere = ops(home.path(), &["--tree", root.to_str().unwrap(), "list"]);
     assert_eq!(elsewhere.code, 0);
-    assert!(elsewhere.out.contains("nothing is installed"));
+    assert!(elsewhere.out.contains("No packages installed"));
 }
 
 #[test]
@@ -548,7 +550,7 @@ fn ops_acts_on_the_tree_it_is_in() {
     let switched = run(&inside, &["tree", "switch", two.to_str().unwrap()]);
     assert_eq!(switched.code, 0, "{}", switched.err);
     assert!(
-        switched.err.contains("has no ops in it"),
+        switched.err.contains("does not contain ops"),
         "{}",
         switched.err
     );
@@ -566,5 +568,5 @@ fn ops_acts_on_the_tree_it_is_in() {
     );
     // back, by its name: nothing is said of ops, which the first tree has
     let back = run(&inside, &["tree", "switch", "default"]);
-    assert!(!back.err.contains("has no ops"), "{}", back.err);
+    assert!(!back.err.contains("does not contain ops"), "{}", back.err);
 }

@@ -96,7 +96,7 @@ fn local(url: &str) -> Result<PathBuf> {
     if !path.starts_with('/') {
         return Err(Error::InvalidRequest(
             url.to_string(),
-            "a file URL names a path on this machine: file:///path",
+            "a file URL must contain an absolute local path, like file:///path",
         ));
     }
     Ok(PathBuf::from(path))

@@ -37,7 +37,7 @@ impl FromStr for Method {
             "conflicts" => Ok(Method::Conflicts),
             "provides" => Ok(Method::Provides),
             _ => Err(Error::InvalidRequirement(format!(
-                "{text:?} is not a method: use depends, conflicts or provides"
+                "unknown method {text:?}: expected depends, conflicts or provides"
             ))),
         }
     }
@@ -87,7 +87,7 @@ impl FromStr for Operator {
             "GTE" => Ok(Operator::Gte),
             "LTE" => Ok(Operator::Lte),
             _ => Err(Error::InvalidRequirement(format!(
-                "{text:?} is not an operator: use ANY, EQ, EXQ, GTE or LTE"
+                "unknown operator {text:?}: expected ANY, EQ, EXQ, GTE or LTE"
             ))),
         }
     }
@@ -177,22 +177,22 @@ impl Requirement {
             // a package stands in for a name, or for one release of it
             match (self.operator, &self.version) {
                 (Operator::Any | Operator::Eq, _) => {}
-                _ => return bad("provides takes ANY, or EQ and a version"),
+                _ => return bad("provides requires the operator ANY, or EQ with a version"),
             }
             if self
                 .version
                 .as_ref()
                 .is_some_and(|v| v.build_time.is_some())
             {
-                return bad("provides takes a version without a build time");
+                return bad("provides requires a version without a build time");
             }
         }
         match (self.operator, &self.version) {
-            (Operator::Any, Some(_)) => bad("ANY takes no version"),
+            (Operator::Any, Some(_)) => bad("the operator ANY does not take a version"),
             (Operator::Any, None) => Ok(()),
-            (operator, None) => bad(&format!("{operator} needs a version")),
+            (operator, None) => bad(&format!("the operator {operator} requires a version")),
             (Operator::Exq, Some(version)) if version.build_time.is_none() => {
-                bad("EXQ needs a version with a build time")
+                bad("the operator EXQ requires a version with a build time")
             }
             (_, Some(_)) => Ok(()),
         }

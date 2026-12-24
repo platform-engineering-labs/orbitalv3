@@ -61,15 +61,15 @@ fn reach(remote: &OnceCell<Box<dyn Remote>>) -> Result<&dyn Remote> {
 /// its address says.
 #[cfg(feature = "dns")]
 fn standard() -> Result<Box<dyn Remote>> {
-    log::debug!("making what reaches outside the tree: DNS, and the stores of repositories");
+    log::debug!("initializing network access: DNS and repository storage");
     Ok(Box::new(super::online::Online::new()?))
 }
 
 #[cfg(not(feature = "dns"))]
 fn standard() -> Result<Box<dyn Remote>> {
     Err(crate::Error::InvalidRequest(
-        "what reaches outside the tree".to_string(),
-        "none was given when the tree was opened, and this was built without `dns`, which has \
-         the standard one",
+        "network access".to_string(),
+        "no remote was provided when the tree was opened, and this build lacks the `dns` \
+         feature that supplies the default one",
     ))
 }

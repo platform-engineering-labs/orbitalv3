@@ -186,7 +186,7 @@ impl Builder {
                 } => {
                     let Some(found) = found.filter(fs::Metadata::is_file) else {
                         return Err(Error::InvalidSource(format!(
-                            "the file {path} is declared, and {} is not a regular file",
+                            "the file {path} is declared, but {} does not exist or is not a regular file",
                             place.display()
                         )));
                     };
@@ -302,7 +302,7 @@ impl Builder {
     fn add(&mut self, path: TreePath, entry: Entry) -> Result<()> {
         if self.entries.contains_key(&path) {
             return Err(Error::InvalidManifest(format!(
-                "the path {path} is given twice"
+                "the path {path} is specified more than once"
             )));
         }
         self.entries.insert(path, entry);
@@ -337,7 +337,7 @@ impl Builder {
             let name = entry.map_err(io_at(dir))?.file_name();
             let Some(name) = name.to_str() else {
                 return Err(Error::InvalidSource(format!(
-                    "{} has a name that is not UTF-8",
+                    "the name of {} is not valid UTF-8",
                     dir.join(&name).display()
                 )));
             };
@@ -364,14 +364,14 @@ impl Builder {
                 let target = fs::read_link(&place).map_err(io_at(&place))?;
                 let Some(target) = target.to_str() else {
                     return Err(Error::InvalidSource(format!(
-                        "the symlink {} has a target that is not UTF-8",
+                        "the target of the symlink {} is not valid UTF-8",
                         place.display()
                     )));
                 };
                 self.symlink(path, owner, group, target.parse()?)?;
             } else {
                 return Err(Error::InvalidSource(format!(
-                    "{} is not a directory, a regular file or a symlink",
+                    "{} is not a directory, regular file or symlink",
                     place.display()
                 )));
             }
@@ -394,7 +394,7 @@ impl Builder {
             });
             if let Some(parent) = above {
                 return Err(Error::InvalidManifest(format!(
-                    "{path} is beneath {parent}, which is not a directory"
+                    "{path} is inside {parent}, which is not a directory"
                 )));
             }
         }
