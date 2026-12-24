@@ -3,6 +3,7 @@
 use super::{
     files::Brought,
     obtain::{Archives, obtain, obtain_with},
+    releases::PackageChange,
 };
 use crate::{
     Error, Header, Id, Method, PackageName, Requirement, Result,
@@ -79,6 +80,13 @@ impl Proposal {
         &self.operations
     }
 
+    /// What would be done to each package, in the order of the names: the
+    /// operations, with the removing of one build of a name and the
+    /// installing of another taken together as one change of that name.
+    pub fn changes(&self) -> Vec<PackageChange> {
+        PackageChange::of(&self.operations)
+    }
+
     /// The packages that would be fetched, in the order they are installed.
     pub fn fetch(&self) -> &[Fetch] {
         &self.fetch
@@ -115,9 +123,19 @@ pub struct Applied {
     /// The packages that are installed and stayed, and were recorded anew
     /// as asked for or as not, in the order of their names.
     pub marked: Vec<Marked>,
+    /// What the transaction did, in order.
+    operations: Vec<Operation>,
 }
 
 impl Applied {
+    /// What was done to each package, in the order of the names: the
+    /// operations of the transaction that was made, folded as
+    /// [`Proposal::changes`] folds them. Where no transaction was made
+    /// there are none.
+    pub fn changes(&self) -> Vec<PackageChange> {
+        PackageChange::of(&self.operations)
+    }
+
     /// Whether nothing at all was changed.
     pub fn is_noop(&self) -> bool {
         self.transaction.is_none() && self.marked.is_empty()
@@ -147,14 +165,14 @@ fn used(tree: &Tree) -> Result<Vec<TrustEntry>> {
 
 /// The packages there are for the tree to install: those that the copies of
 /// metadata it has list, of the repositories of its trust list that are
-/// used, in the channels it takes from each. A repository's place in the
-/// trust list is the priority of its packages.
+/// used, in the channels it takes from each: see [`Tree::channels_of`]. A
+/// repository's place in the trust list is the priority of its packages.
 ///
 /// Nothing is refreshed: the pool is of what the last refresh brought.
 pub fn pool(tree: &Tree) -> Result<Pool> {
     let mut pool = Pool::new(tree.config().platform)?;
     for (place, entry) in used(tree)?.iter().enumerate() {
-        let channels: Vec<_> = entry.channels.iter().cloned().collect();
+        let channels: Vec<_> = tree.channels_of(entry).iter().cloned().collect();
         for metadata in copies(tree, entry)? {
             for listed in metadata.entries(&channels)? {
                 pool.add(listed.header, place as u32)?;
@@ -226,12 +244,10 @@ fn listed(tree: &Tree, entries: &[TrustEntry], id: &Id) -> Result<Option<(Header
         if entry.address.publisher() != &id.name.publisher {
             continue;
         }
+        let taken = tree.channels_of(entry);
         for metadata in copies(tree, entry)? {
             if let Some(found) = metadata.get(id)?
-                && found
-                    .channels
-                    .iter()
-                    .any(|held| entry.channels.contains(held))
+                && found.channels.iter().any(|held| taken.contains(held))
             {
                 return Ok(Some((found.header, found.size)));
             }
@@ -702,6 +718,7 @@ pub fn apply(
     let mut applied = Applied {
         transaction: None,
         marked: Vec::new(),
+        operations: Vec::new(),
     };
     if proposal.is_empty() && proposal.asked.is_none() {
         return Ok(applied);
@@ -752,6 +769,11 @@ pub fn apply(
         }
         applied.transaction = Some(id);
         tree.resume(&id, &mut archives)?;
+        // what was done is what the transaction says, which for one that
+        // reverses another was worked out again when it began
+        if let Some(done) = tree.state()?.transaction(&id)? {
+            applied.operations = done.operations;
+        }
     }
     if let Some(asked) = &proposal.asked {
         mark(tree, asked, &mut applied.marked, |_| true)?;

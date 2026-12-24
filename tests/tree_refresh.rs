@@ -1323,7 +1323,7 @@ mod obtaining {
     }
 
     /// What is outside, for more than one opening of a tree.
-    struct Shared(std::rc::Rc<Outside>);
+    pub(super) struct Shared(pub(super) std::rc::Rc<Outside>);
 
     impl TrustLookup for Shared {
         fn trust(
@@ -2908,5 +2908,734 @@ mod online {
 
     fn online_asked(online: &Online<Zone>) -> Vec<String> {
         online.lookup().asked.lock().unwrap().clone()
+    }
+}
+
+/// What a program that embeds the library asks of a tree: the releases of a
+/// package, whose a file is, a version that is named, finding packages by
+/// what they are, what a change did, and a tree that is opened with
+/// everything given.
+#[cfg(all(feature = "engine", unix))]
+mod embedding {
+    use super::*;
+    use orbital::{
+        PackageName, Reference, Version,
+        engine::{Dependents, InstallTarget, Open, Orbital, PackageChange, Query, Standing, View},
+    };
+
+    /// The build times of what is published here, the oldest first.
+    const T1: &str = "20261219T093000Z";
+    const T2: &str = "20261220T093000Z";
+
+    /// What a package that is published says of itself.
+    #[derive(Default)]
+    struct Says<'a> {
+        summary: &'a str,
+        description: &'a str,
+        /// Its metadata in the namespace `formae`.
+        tags: &'a [(&'a str, &'a str)],
+    }
+
+    /// Publish `short`, like `app@1.0.0`, built at `time`, in `channel` of
+    /// the repository `main` of `a.example`. It has one file, `bin/<name>`,
+    /// that says the name and the version with its build time.
+    fn put(outside: &mut Outside, short: &str, time: &str, channel: &str, says: &Says) {
+        let (name, version) = short.split_once('@').unwrap();
+        let id: Id = format!("a.example/{name}@{version}_{time}")
+            .parse()
+            .unwrap();
+        let mut metadata = Extra::new();
+        if !says.tags.is_empty() {
+            let tags = says.tags.iter();
+            metadata.insert(
+                "formae".to_string(),
+                tags.map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect(),
+            );
+        }
+        let header = Header {
+            name: id.name().name.clone(),
+            version: id.version().clone(),
+            publisher: id.name().publisher.clone(),
+            originator: None,
+            license: None,
+            arch: "arm64".parse().unwrap(),
+            os: "linux".parse().unwrap(),
+            summary: says.summary.to_string(),
+            description: says.description.to_string(),
+            requirements: Vec::new(),
+            metadata,
+        };
+        let mut builder = Builder::new(header);
+        let owner = || "root".parse().unwrap();
+        builder
+            .file(
+                format!("bin/{name}").parse().unwrap(),
+                owner(),
+                owner(),
+                "0755".parse().unwrap(),
+                Contents::Bytes(format!("{name} {version} {time}").into_bytes()),
+            )
+            .unwrap();
+        let dir = outside
+            .dir
+            .get_or_insert_with(|| tempfile::tempdir().unwrap());
+        let (_, path) = builder.write_into(dir.path()).unwrap();
+        let mut signed = Vec::new();
+        Archive::open(File::open(&path).unwrap())
+            .unwrap()
+            .sign(
+                &outside.keys["a.example"],
+                datetime!(2026-12-21 10:00:00 UTC),
+                &mut signed,
+            )
+            .unwrap();
+        std::fs::write(&path, signed).unwrap();
+        Repository::new(
+            &outside.stores["a.example/main"],
+            "a.example/main".parse().unwrap(),
+        )
+        .publish(&[path], &[channel.parse().unwrap()], 0)
+        .unwrap();
+    }
+
+    /// A publisher with three builds of `app` in two releases, a plugin, and
+    /// a package that is in the channel `beta` alone.
+    fn outside() -> Outside {
+        let mut outside = Outside::default();
+        outside.publisher("a.example");
+        let app = Says {
+            summary: "The application",
+            ..Says::default()
+        };
+        put(&mut outside, "app@1.0.0", T1, "stable", &app);
+        put(&mut outside, "app@1.0.0", T2, "stable", &app);
+        put(&mut outside, "app@2.0.0", T1, "stable", &app);
+        let plugin = Says {
+            summary: "Manages AWS resources",
+            description: "A plugin for the application.",
+            tags: &[("kind", "plugin"), ("api", "2")],
+        };
+        put(&mut outside, "aws@1.0.0", T1, "stable", &plugin);
+        let other = Says {
+            summary: "Manages Azure resources",
+            tags: &[("kind", "plugin"), ("api", "1")],
+            ..Says::default()
+        };
+        put(&mut outside, "azure@1.0.0", T1, "stable", &other);
+        put(&mut outside, "next@1.0.0", T1, "beta", &Says::default());
+        outside
+    }
+
+    fn now() -> OffsetDateTime {
+        NOW
+    }
+
+    fn entry() -> TrustEntry {
+        let address = "https://r.example/a.example/main";
+        TrustEntry::new(address.parse().unwrap(), [stable()].into())
+    }
+
+    fn config() -> TreeConfig {
+        TreeConfig::new(platform("linux-arm64")).unwrap()
+    }
+
+    /// What is outside, which is the same each time a tree is opened.
+    type World = std::rc::Rc<Outside>;
+
+    fn world() -> World {
+        std::rc::Rc::new(outside())
+    }
+
+    fn open_in(world: &World, root: &Path) -> Open {
+        let remote = super::obtaining::Shared(world.clone());
+        Orbital::at(root).remote(remote).clock(now)
+    }
+
+    /// A tree with the repository of `a.example`, refreshed.
+    fn made(root: &Path) -> Orbital {
+        made_in(&world(), root)
+    }
+
+    fn made_in(world: &World, root: &Path) -> Orbital {
+        let mut orbital = open_in(world, root)
+            .managed_repositories(vec![entry()])
+            .init(&config())
+            .unwrap();
+        orbital.refresh().unwrap();
+        orbital
+    }
+
+    fn named(short: &str) -> Reference {
+        format!("a.example/{short}").parse().unwrap()
+    }
+
+    fn name(short: &str) -> PackageName {
+        format!("a.example/{short}").parse().unwrap()
+    }
+
+    fn target(short: &str) -> InstallTarget {
+        InstallTarget::Package(format!("a.example/{short}").parse().unwrap())
+    }
+
+    fn version(text: &str) -> Version {
+        text.parse().unwrap()
+    }
+
+    /// What is installed, each written `name@version`, with its build time.
+    fn installed(orbital: &Orbital) -> Vec<String> {
+        let all = orbital.installed().unwrap();
+        all.iter()
+            .map(|package| format!("{}@{}", package.header().name, package.header().version))
+            .collect()
+    }
+
+    /// Changes, each written `name from to`, with `-` for none.
+    fn said(changes: &[PackageChange]) -> Vec<String> {
+        let version = |version: Option<&Version>| match version {
+            Some(version) => version.to_string(),
+            None => "-".to_string(),
+        };
+        changes
+            .iter()
+            .map(|change| {
+                format!(
+                    "{} {} {}",
+                    change.name().name,
+                    version(change.from()),
+                    version(change.to())
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_releases_of_a_package_are_read_from_a_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut orbital = made(&dir.path().join("tree"));
+
+        // nothing is installed: two releases, the newest first, and the
+        // builds of one release together
+        let releases = orbital.releases(&named("app")).unwrap();
+        assert_eq!(releases.name(), &name("app"));
+        let listed: Vec<(String, usize, Option<Standing>)> = releases
+            .iter()
+            .map(|release| {
+                (
+                    release.version().to_string(),
+                    release.builds().len(),
+                    release.standing(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("2.0.0".to_string(), 1, None),
+                ("1.0.0".to_string(), 2, None)
+            ]
+        );
+        assert_eq!(releases.as_slice()[1].built_at().to_string(), T2);
+        assert!(releases.installed().is_none() && releases.installed_build().is_none());
+        assert!(releases.update().is_none() && releases.update_build().is_none());
+        // a name without its publisher is resolved, as for how a name stands
+        let short = orbital.releases(&"app".parse().unwrap()).unwrap();
+        assert_eq!(short, releases);
+
+        // the older build of the older release is installed
+        orbital
+            .install(&[target(&format!("app@1.0.0_{T1}"))])
+            .unwrap();
+        let releases = orbital.releases(&named("app")).unwrap();
+        let installed = releases.installed().unwrap();
+        assert_eq!(installed.version(), &version("1.0.0"));
+        assert_eq!(installed.standing(), Some(Standing::Installed));
+        assert_eq!(
+            releases.installed_build().unwrap().header().version,
+            version(&format!("1.0.0_{T1}"))
+        );
+        assert_eq!(releases.newest().unwrap().version(), &version("2.0.0"));
+        assert_eq!(releases.newest().unwrap().standing(), Some(Standing::Newer));
+        assert_eq!(releases.update().unwrap().version(), &version("2.0.0"));
+        assert_eq!(
+            releases.update_build().unwrap().to_string(),
+            format!("a.example/app@2.0.0_{T1}")
+        );
+        // it is what how the name stands says
+        assert_eq!(
+            orbital.status(&named("app")).unwrap().update.as_ref(),
+            releases.update_build()
+        );
+        // a version that is typed is looked for before it is installed
+        assert!(releases.find(&version("2.0.0")).is_some());
+        assert!(releases.find(&version("3.0.0")).is_none());
+        assert_eq!(
+            releases
+                .newest_at_least(&version("1.5.0"))
+                .unwrap()
+                .version(),
+            &version("2.0.0")
+        );
+
+        // frozen, it has no update
+        orbital.freeze(&[named("app")]).unwrap();
+        let releases = orbital.releases(&named("app")).unwrap();
+        assert!(releases.installed_build().unwrap().frozen);
+        assert!(releases.update().is_none());
+
+        // nothing of the name
+        let error = orbital.releases(&named("missing")).unwrap_err();
+        assert_eq!(error.code(), "no-such-package");
+        let error = orbital.releases(&"missing".parse().unwrap()).unwrap_err();
+        assert_eq!(error.code(), "no-such-package");
+    }
+
+    #[test]
+    fn a_file_is_the_package_that_installed_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let mut orbital = made(&root);
+        orbital.install(&[target("app"), target("aws")]).unwrap();
+
+        assert_eq!(
+            orbital.owner_of(&root.join("bin/app")).unwrap(),
+            Some(name("app"))
+        );
+        assert_eq!(
+            orbital.owner_of(&root.join("bin/aws")).unwrap(),
+            Some(name("aws"))
+        );
+        // by a symlink to it, from outside the tree and from inside it
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(root.join("bin/app"), &link).unwrap();
+        assert_eq!(orbital.owner_of(&link).unwrap(), Some(name("app")));
+        let inside = root.join("bin/alias");
+        std::os::unix::fs::symlink("aws", &inside).unwrap();
+        assert_eq!(orbital.owner_of(&inside).unwrap(), Some(name("aws")));
+
+        // a directory is no package's, nor is a file no package put there,
+        // nor one that is not in the tree
+        assert_eq!(orbital.owner_of(&root.join("bin")).unwrap(), None);
+        std::fs::write(root.join("bin/stray"), "stray").unwrap();
+        assert_eq!(orbital.owner_of(&root.join("bin/stray")).unwrap(), None);
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, "elsewhere").unwrap();
+        assert_eq!(orbital.owner_of(&elsewhere).unwrap(), None);
+        // and what is not there cannot be followed
+        let error = orbital.owner_of(&root.join("bin/missing")).unwrap_err();
+        assert_eq!(error.code(), "io");
+
+        // the program that runs this test is in no tree
+        assert_eq!(orbital.own_package().unwrap(), None);
+
+        // once the package is removed, its file is nobody's
+        orbital.remove(&[named("aws")], Dependents::Keep).unwrap();
+        assert_eq!(orbital.owner_of(&inside).ok().flatten(), None);
+    }
+
+    #[test]
+    fn a_version_that_is_named_is_installed_whether_newer_or_older() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let mut orbital = made(&root);
+        let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+
+        // with no version, the best there is
+        let proposal = orbital.propose_install(&[target("app")]).unwrap();
+        assert_eq!(said(&proposal.changes()), [format!("app - 2.0.0_{T1}")]);
+        assert!(proposal.changes()[0].is_install());
+        let applied = orbital.apply(&proposal).unwrap();
+        assert_eq!(applied.changes(), proposal.changes());
+        assert_eq!(installed(&orbital), [format!("app@2.0.0_{T1}")]);
+
+        // an update names no version, and moves nothing to an older one
+        let update = orbital.propose_update(&[named("app")]).unwrap();
+        assert!(update.is_empty() && update.changes().is_empty());
+        let updated = orbital.update(&[]).unwrap();
+        assert!(updated.is_noop() && updated.changes().is_empty());
+        assert_eq!(installed(&orbital), [format!("app@2.0.0_{T1}")]);
+
+        // an older release that is named takes the place of the newer one:
+        // its preferred build, which is the one that was built last
+        let proposal = orbital.propose_install(&[target("app@1.0.0")]).unwrap();
+        assert_eq!(
+            said(&proposal.changes()),
+            [format!("app 2.0.0_{T1} 1.0.0_{T2}")]
+        );
+        let change = &proposal.changes()[0];
+        assert!(change.is_change() && !change.is_install() && !change.is_removal());
+        // proposing changes nothing
+        assert_eq!(installed(&orbital), [format!("app@2.0.0_{T1}")]);
+        let applied = orbital.install(&[target("app@1.0.0")]).unwrap();
+        assert!(applied.transaction.is_some());
+        assert_eq!(applied.changes(), proposal.changes());
+        assert_eq!(installed(&orbital), [format!("app@1.0.0_{T2}")]);
+        assert_eq!(read("bin/app"), format!("app 1.0.0 {T2}"));
+        // it is still asked for
+        assert!(orbital.installed().unwrap()[0].requested);
+
+        // an older build of the same release that is named, exactly it
+        let exact = format!("app@1.0.0_{T1}");
+        let applied = orbital.install(&[target(&exact)]).unwrap();
+        assert_eq!(
+            said(&applied.changes()),
+            [format!("app 1.0.0_{T2} 1.0.0_{T1}")]
+        );
+        assert!(applied.changes()[0].is_change());
+        assert_eq!(installed(&orbital), [exact.as_str()]);
+        assert_eq!(read("bin/app"), format!("app 1.0.0 {T1}"));
+        // named again, there is nothing to do
+        assert!(orbital.install(&[target(&exact)]).unwrap().is_noop());
+        // the release it is a build of is installed already, so naming the
+        // release is nothing to do either
+        assert!(orbital.install(&[target("app@1.0.0")]).unwrap().is_noop());
+
+        // a newer release that is named
+        let applied = orbital.install(&[target("app@2.0.0")]).unwrap();
+        assert_eq!(
+            said(&applied.changes()),
+            [format!("app 1.0.0_{T1} 2.0.0_{T1}")]
+        );
+        assert_eq!(read("bin/app"), format!("app 2.0.0 {T1}"));
+
+        // down again, and this time an update brings it back up
+        orbital.install(&[target("app@1.0.0")]).unwrap();
+        let applied = orbital.update(&[named("app")]).unwrap();
+        assert_eq!(
+            said(&applied.changes()),
+            [format!("app 1.0.0_{T2} 2.0.0_{T1}")]
+        );
+
+        // a frozen package stays as it is, whatever version is named
+        orbital.freeze(&[named("app")]).unwrap();
+        let error = orbital.install(&[target("app@1.0.0")]).unwrap_err();
+        assert_eq!(error.code(), "unsolvable");
+        orbital.thaw(&[named("app")]).unwrap();
+        // and a version there is not is not installed
+        let error = orbital.install(&[target("app@3.0.0")]).unwrap_err();
+        assert_eq!(error.code(), "unsolvable");
+        assert_eq!(installed(&orbital), [format!("app@2.0.0_{T1}")]);
+
+        // what a removal did, and what reversing it did
+        let applied = orbital.remove(&[named("app")], Dependents::Keep).unwrap();
+        assert_eq!(said(&applied.changes()), [format!("app 2.0.0_{T1} -")]);
+        assert!(applied.changes()[0].is_removal());
+        let back = orbital
+            .propose_reversal(&applied.transaction.unwrap())
+            .unwrap();
+        assert_eq!(said(&back.changes()), [format!("app - 2.0.0_{T1}")]);
+        assert_eq!(orbital.apply(&back).unwrap().changes(), back.changes());
+
+        // several packages are in the order of their names
+        let applied = orbital.install(&[target("azure"), target("aws")]).unwrap();
+        assert_eq!(
+            said(&applied.changes()),
+            [format!("aws - 1.0.0_{T1}"), format!("azure - 1.0.0_{T1}")]
+        );
+    }
+
+    #[test]
+    fn packages_are_found_by_what_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut orbital = made(&dir.path().join("tree"));
+        let names = |orbital: &Orbital, query: &Query| -> Vec<String> {
+            let found = orbital.search(query).unwrap();
+            found
+                .iter()
+                .map(|releases| releases.name().name.to_string())
+                .collect()
+        };
+
+        // everything, in the order of the names: what is in another channel
+        // is not there to find
+        assert_eq!(names(&orbital, &Query::new()), ["app", "aws", "azure"]);
+        let plugins = Query::new().metadata("formae", "kind", &["plugin"]);
+        assert_eq!(names(&orbital, &plugins), ["aws", "azure"]);
+        let second = plugins.clone().metadata("formae", "api", &["2", "3"]);
+        assert_eq!(names(&orbital, &second), ["aws"]);
+        assert_eq!(names(&orbital, &plugins.clone().text("AZURE")), ["azure"]);
+        assert_eq!(
+            names(&orbital, &Query::new().text("resources")),
+            ["aws", "azure"]
+        );
+        assert_eq!(names(&orbital, &Query::new().text("a plugin for")), ["aws"]);
+        assert_eq!(
+            names(&orbital, &Query::new().text("a.example/app")),
+            ["app"]
+        );
+        assert!(names(&orbital, &Query::new().text("nothing has this")).is_empty());
+        // each is its releases
+        let found = orbital.search(&Query::new().text("application")).unwrap();
+        assert_eq!(found[0].as_slice().len(), 2);
+        assert!(found[0].installed().is_none());
+
+        // nothing is installed yet
+        assert!(
+            orbital
+                .installed_matching(&Query::new())
+                .unwrap()
+                .is_empty()
+        );
+        orbital.install(&[target("app"), target("azure")]).unwrap();
+        let held = |query: &Query| -> Vec<String> {
+            let found = orbital.installed_matching(query).unwrap();
+            found
+                .iter()
+                .map(|package| package.header().name.to_string())
+                .collect()
+        };
+        assert_eq!(held(&Query::new()), ["app", "azure"]);
+        assert_eq!(held(&plugins), ["azure"]);
+        assert!(held(&second).is_empty());
+        assert_eq!(held(&Query::new().text("the APPLICATION")), ["app"]);
+        // and what is found says what is installed of it
+        let found = orbital.search(&plugins).unwrap();
+        assert!(found[0].installed().is_none());
+        assert!(found[1].installed().is_some());
+    }
+
+    #[test]
+    fn a_tree_is_opened_with_its_configuration_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let file = root.join(".ops/tree.pkl");
+        let world = world();
+        let open = |root: &Path| open_in(&world, root);
+
+        // made with the configuration given: the file is written, and a tree
+        // that is made without it reads the same
+        let mut given = config();
+        given.reversible = 2;
+        // one to open with and another to make with is refused, with
+        // nothing made
+        let error = open(&root).config(given).init(&config()).unwrap_err();
+        assert_eq!(error.code(), "invalid-request");
+        assert!(!root.exists());
+        let mut orbital = open(&root)
+            .config(given)
+            .managed_repositories(vec![entry()])
+            .init(&given)
+            .unwrap();
+        assert_eq!(*orbital.tree().config(), given);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), given.to_pkl());
+        orbital.refresh().unwrap();
+        drop(orbital);
+        assert_eq!(*open(&root).open().unwrap().tree().config(), given);
+
+        // The file is made to be what cannot be evaluated. Without the
+        // configuration the tree does not open, and with it the tree opens
+        // and does everything: so the file is not evaluated.
+        std::fs::write(&file, "this is not Pkl {{{").unwrap();
+        assert_eq!(open(&root).open().unwrap_err().code(), "pkl");
+        let reader = open(&root).config(given).open().unwrap();
+        assert_eq!(*reader.tree().config(), given);
+        assert_eq!(reader.releases(&named("app")).unwrap().as_slice().len(), 2);
+        assert_eq!(reader.search(&Query::new()).unwrap().len(), 3);
+        drop(reader);
+        let mut orbital = open(&root).config(given).writable().open().unwrap();
+        orbital.refresh().unwrap();
+        orbital.install(&[target("app@1.0.0")]).unwrap();
+        orbital.update(&[]).unwrap();
+        assert_eq!(installed(&orbital), [format!("app@2.0.0_{T1}")]);
+        orbital.remove(&[named("app")], Dependents::Keep).unwrap();
+        assert!(installed(&orbital).is_empty());
+        // the file was left as it was
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "this is not Pkl {{{"
+        );
+        drop(orbital);
+
+        // the configuration that is given is the one that is used, whatever
+        // the file says
+        std::fs::write(&file, config().to_pkl()).unwrap();
+        let reader = open(&root).config(given).open().unwrap();
+        assert_eq!(reader.tree().config().reversible, 2);
+        drop(reader);
+        // one that no tree may have is refused
+        let mut every = given;
+        every.platform = platform("all-all");
+        let error = open(&root).config(every).open().unwrap_err();
+        assert_eq!(error.code(), "invalid-platform");
+        // a directory is a tree by having the file, given or not
+        std::fs::remove_file(&file).unwrap();
+        let error = open(&root).config(given).open().unwrap_err();
+        assert_eq!(error.code(), "invalid-tree");
+
+        // a tree that is made anew in the place of one whose file cannot be
+        // evaluated: the old one is opened to be destroyed, and not read
+        std::fs::write(&file, "this is not Pkl {{{").unwrap();
+        let orbital = open(&root).config(given).force().init(&given).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), given.to_pkl());
+        assert!(orbital.repositories().unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_repository_is_read_in_the_channels_that_are_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let world = world();
+        let open = |root: &Path| open_in(&world, root);
+        drop(made_in(&world, &root));
+        let beta: Channel = "beta".parse().unwrap();
+        let stored = vec![entry()];
+        let listed = |orbital: &Orbital, view: View| -> Vec<String> {
+            let repository = orbital.repository(&"a.example/main".parse().unwrap());
+            let contents = repository.unwrap().contents(view).unwrap();
+            let mut names: Vec<String> = contents
+                .iter()
+                .map(|listed| listed.entry.header().name.to_string())
+                .collect();
+            names.dedup();
+            names
+        };
+
+        // as the trust list has it, what is in `beta` alone is not there
+        let orbital = open(&root).open().unwrap();
+        let error = orbital.status(&named("next")).unwrap_err();
+        assert_eq!(error.code(), "no-such-package");
+        assert_eq!(
+            orbital.releases(&named("next")).unwrap_err().code(),
+            "no-such-package"
+        );
+        assert_eq!(orbital.search(&Query::new()).unwrap().len(), 3);
+        assert_eq!(listed(&orbital, View::Subscribed), ["app", "aws", "azure"]);
+        drop(orbital);
+
+        // read in `beta`, it is, and what is in `stable` alone is not:
+        // nothing was refreshed for this
+        let orbital = open(&root)
+            .channels(std::slice::from_ref(&beta))
+            .open()
+            .unwrap();
+        assert!(orbital.status(&named("next")).unwrap().installed.is_none());
+        assert_eq!(
+            orbital.releases(&named("next")).unwrap().as_slice().len(),
+            1
+        );
+        assert_eq!(
+            orbital
+                .info(&"next".parse().unwrap())
+                .unwrap()
+                .name
+                .as_str(),
+            "next"
+        );
+        assert_eq!(
+            orbital.status(&named("app")).unwrap_err().code(),
+            "no-such-package"
+        );
+        assert_eq!(orbital.available().unwrap().len(), 1);
+        let found = orbital.search(&Query::new()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name(), &name("next"));
+        assert_eq!(listed(&orbital, View::Subscribed), ["next"]);
+        // everything a repository has is everything, as it was
+        assert_eq!(listed(&orbital, View::All), ["app", "aws", "azure", "next"]);
+        // the entry is the trust list's own, and so is the trust list
+        let repository = orbital.repository(&"a.example/main".parse().unwrap());
+        assert_eq!(repository.unwrap().entry(), &stored[0]);
+        assert_eq!(orbital.repositories().unwrap(), stored);
+        // fetching without installing reads in them too
+        let to = dir.path().join("fetched");
+        let fetched = orbital.fetch(&["a.example/next".parse().unwrap()], None, &to);
+        assert_eq!(fetched.unwrap().len(), 1);
+        let error = orbital.fetch(&["a.example/app".parse().unwrap()], None, &to);
+        assert_eq!(error.unwrap_err().code(), "no-such-package");
+        drop(orbital);
+
+        // in both, and a change takes what is in either
+        let both = [stable(), beta.clone()];
+        let mut orbital = open(&root).channels(&both).writable().open().unwrap();
+        assert_eq!(orbital.search(&Query::new()).unwrap().len(), 4);
+        let applied = orbital.install(&[target("next"), target("app")]).unwrap();
+        assert_eq!(applied.changes().len(), 2);
+        assert_eq!(
+            installed(&orbital),
+            [format!("app@2.0.0_{T1}"), format!("next@1.0.0_{T1}")]
+        );
+        // a refresh is as it was, and nothing was written of the channels
+        orbital.refresh().unwrap();
+        assert_eq!(orbital.repositories().unwrap(), stored);
+        drop(orbital);
+
+        // opened without them, the trust list is as it was stored, and what
+        // was installed from `beta` stays though nothing has it to install
+        let orbital = open(&root).open().unwrap();
+        assert_eq!(orbital.repositories().unwrap(), stored);
+        let releases = orbital.releases(&named("next")).unwrap();
+        assert!(releases.installed().is_some() && releases.update().is_none());
+        assert_eq!(listed(&orbital, View::Subscribed), ["app", "aws", "azure"]);
+        drop(orbital);
+
+        // no channels at all is refused when the tree is opened, and when
+        // one is made
+        let error = open(&root).channels(&[]).open().unwrap_err();
+        assert_eq!(error.code(), "invalid-channel");
+        assert_eq!(
+            error.to_string(),
+            "invalid channel: no channels were given to read the repositories in: at least one is required"
+        );
+        let other = dir.path().join("other");
+        let error = open(&other).channels(&[]).init(&config()).unwrap_err();
+        assert_eq!(error.code(), "invalid-channel");
+        assert!(!other.exists());
+        // a tree that is made with them has the trust list it was given
+        let orbital = open(&other)
+            .channels(&[beta])
+            .managed_repositories(vec![entry()])
+            .init(&config())
+            .unwrap();
+        assert_eq!(orbital.repositories().unwrap(), stored);
+    }
+
+    /// An update does not move a package back, though the installed build
+    /// is one that no repository the tree reads has and all there is to
+    /// install is older. A version that is named does. See "Which answer is
+    /// best" in `Design.md`.
+    #[test]
+    fn an_update_keeps_what_is_newer_than_all_there_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let mut outside = outside();
+        put(&mut outside, "next@2.0.0", T1, "beta", &Says::default());
+        put(&mut outside, "next@0.9.0", T2, "stable", &Says::default());
+        let world: World = std::rc::Rc::new(outside);
+        drop(made_in(&world, &root));
+        let beta: Channel = "beta".parse().unwrap();
+
+        // installed from `beta`, where it is the best there is
+        let mut orbital = open_in(&world, &root)
+            .channels(&[beta])
+            .writable()
+            .open()
+            .unwrap();
+        orbital.install(&[target("next")]).unwrap();
+        assert_eq!(installed(&orbital), [format!("next@2.0.0_{T1}")]);
+        // read in `beta`, there is nothing to update to
+        assert!(orbital.update(&[]).unwrap().is_noop());
+        drop(orbital);
+
+        // read in `stable`, as the trust list has it, no repository has the
+        // installed build, and what one has is older: there is no update,
+        // and an update of the package, or of everything, changes nothing
+        let mut orbital = open_in(&world, &root).writable().open().unwrap();
+        let releases = orbital.releases(&named("next")).unwrap();
+        assert!(releases.update().is_none());
+        assert!(releases.update_build().is_none());
+        assert_eq!(
+            releases.as_slice()[1].standing(),
+            Some(Standing::Older),
+            "the older release is listed"
+        );
+        assert!(orbital.update(&[named("next")]).unwrap().is_noop());
+        assert!(orbital.update(&[]).unwrap().is_noop());
+        assert_eq!(installed(&orbital), [format!("next@2.0.0_{T1}")]);
+        // the older version is installed by naming it
+        let applied = orbital.install(&[target("next@0.9.0")]).unwrap();
+        assert_eq!(
+            said(&applied.changes()),
+            [format!("next 2.0.0_{T1} 0.9.0_{T2}")]
+        );
     }
 }

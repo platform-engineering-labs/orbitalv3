@@ -61,10 +61,13 @@ pub enum Command {
     Thaw(Names),
     /// List installed packages.
     List,
-    /// Show the available versions of a package and which one is installed.
+    /// Show the available releases of a package and which one is installed.
     Status {
         /// Package name, as name or publisher/name.
         package: String,
+        /// List every build of each release, with its build time.
+        #[arg(long)]
+        builds: bool,
     },
     /// Show a package's details.
     Info {

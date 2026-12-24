@@ -1202,9 +1202,10 @@ fn cases() -> Vec<Case> {
         vec![install("app")],
         Outcome::ok(&["app@1.0.0"], &[]),
     );
-    // what is installed from a later repository gives way to the first's
+    // what is installed from a later repository does not give way to an
+    // older package of the first: nothing moves a package back
     from(
-        "updated-turns-to-the-first-repository",
+        "updated-keeps-what-is-newer-than-the-first-repositorys",
         "updated",
         vec![
             first(package("app@1.0.0", &[])),
@@ -1212,7 +1213,36 @@ fn cases() -> Vec<Case> {
         ],
         vec![asked_for(package("app@2.0.0", &[]))],
         vec![upgrade()],
-        Outcome::ok(&["app@1.0.0"], &["app@2.0.0"]),
+        Outcome::ok(&[], &[]),
+    );
+    // and it gives way to a newer one of the first, which is preferred to a
+    // newer one of its own repository
+    from(
+        "updated-turns-to-what-is-newer-in-the-first-repository",
+        "updated",
+        vec![
+            first(package("app@1.0.0", &[])),
+            first(package("app@2.5.0", &[])),
+            later(1, package("app@2.0.0", &[])),
+            later(1, package("app@3.0.0", &[])),
+        ],
+        vec![asked_for(package("app@2.0.0", &[]))],
+        vec![upgrade()],
+        Outcome::ok(&["app@2.5.0"], &["app@2.0.0"]),
+    );
+    // where the first has only what is older, what is newer in a later
+    // repository is the update
+    from(
+        "updated-passes-over-what-is-older-in-the-first-repository",
+        "updated",
+        vec![
+            first(package("app@1.0.0", &[])),
+            later(1, package("app@2.0.0", &[])),
+            later(1, package("app@3.0.0", &[])),
+        ],
+        vec![asked_for(package("app@2.0.0", &[]))],
+        vec![upgrade()],
+        Outcome::ok(&["app@3.0.0"], &["app@2.0.0"]),
     );
     from(
         "installed-keeps-what-is-from-a-later-repository",
@@ -1225,14 +1255,31 @@ fn cases() -> Vec<Case> {
         vec![install("app")],
         Outcome::ok(&[], &[]),
     );
-    // An installed package that no repository has is of none, and gives way
-    // to a repository's, even an older one.
+    // An installed package that no repository has stays where all there is
+    // of its name is older, and gives way to a repository's that is newer.
     from(
-        "what-no-repository-has-gives-way",
+        "what-no-repository-has-stays-above-what-is-older",
         "updated",
         vec![first(package("app@1.0.0", &[]))],
         vec![asked_for(package("app@2.0.0", &[]))],
         vec![upgrade()],
+        Outcome::ok(&[], &[]),
+    );
+    from(
+        "what-no-repository-has-gives-way-to-what-is-newer",
+        "updated",
+        vec![first(package("app@3.0.0", &[]))],
+        vec![asked_for(package("app@2.0.0", &[]))],
+        vec![upgrade()],
+        Outcome::ok(&["app@3.0.0"], &["app@2.0.0"]),
+    );
+    // a version that is named is installed though it is older
+    from(
+        "a-named-older-version-is-installed",
+        "updated",
+        vec![first(package("app@1.0.0", &[]))],
+        vec![asked_for(package("app@2.0.0", &[]))],
+        vec![install("app@1.0.0")],
         Outcome::ok(&["app@1.0.0"], &["app@2.0.0"]),
     );
     from(

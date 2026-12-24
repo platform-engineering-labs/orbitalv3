@@ -232,50 +232,65 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             });
             Ok(())
         }
-        Command::Status { package } => {
+        Command::Status { package, builds } => {
             let orbital = reading(cli, out)?;
-            // every version there is of the package, and which is installed
-            let status = orbital.status(&parse(package)?)?;
-            let held = status.installed.as_ref();
-            let mut versions: Vec<&orbital::Header> = status.candidates.iter().collect();
-            // what is installed is listed though no repository has it now
-            if let Some(held) = held
-                && !versions
-                    .iter()
-                    .any(|header| header.version == held.header().version)
-            {
-                versions.push(held.header());
-            }
-            versions.sort_by(|one, other| other.version.cmp(&one.version));
+            // every release there is of the package, and which is installed
+            let releases = orbital.releases(&parse(package)?)?;
+            let held = releases.installed_build();
+            let frozen = held.is_some_and(|held| held.frozen);
+            let update = releases.update().map(|release| release.version().clone());
             let is_held = |header: &orbital::Header| {
                 held.is_some_and(|held| held.header().version == header.version)
             };
-            let frozen = held.is_some_and(|held| held.frozen);
-            let value: Vec<Value> = versions
+            let listed: Vec<Value> = releases
                 .iter()
-                .map(|header| {
+                .map(|release| {
                     json!({
-                        "version": header.version.to_string(),
-                        "summary": header.summary,
-                        "installed": is_held(header),
-                        "frozen": is_held(header) && frozen,
+                        "version": release.version().to_string(),
+                        "preferred": release.preferred().id().map(|id| id.to_string()).ok(),
+                        "summary": release.preferred().summary,
+                        "standing": release.standing().map(|standing| standing.as_str()),
+                        "builds": release
+                            .builds()
+                            .iter()
+                            .map(|build| build.version.to_string())
+                            .collect::<Vec<_>>(),
                     })
                 })
                 .collect();
-            out.say(
-                json!({
-                    "package": status.name.to_string(),
-                    "installed": held.map(|held| held.header().version.to_string()),
-                    "frozen": frozen,
-                    "update": status.update.as_ref().map(|id| id.version().to_string()),
-                    "versions": value,
-                }),
-                |out| {
-                    let rows = versions
+            let mut value = json!({
+                "package": releases.name().to_string(),
+                "installed": held.map(|held| held.header().version.to_string()),
+                "frozen": frozen,
+                "update": releases.update_build().map(|id| id.version().to_string()),
+                "releases": listed,
+            });
+            // every build, the newest first, as the releases have them
+            let every: Vec<&orbital::Header> = releases
+                .iter()
+                .flat_map(|release| release.builds())
+                .collect();
+            if *builds {
+                value["versions"] = every
+                    .iter()
+                    .map(|header| {
+                        json!({
+                            "version": header.version.to_string(),
+                            "summary": header.summary,
+                            "installed": is_held(header),
+                            "frozen": is_held(header) && frozen,
+                        })
+                    })
+                    .collect();
+            }
+            out.say(value, |out| {
+                let name = releases.name().to_string();
+                let rows = match builds {
+                    true => every
                         .iter()
                         .map(|header| {
                             vec![
-                                out.name(&status.name.to_string()),
+                                out.name(&name),
                                 header.version.to_string(),
                                 header.summary.clone(),
                                 match (is_held(header), frozen) {
@@ -285,10 +300,37 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                                 },
                             ]
                         })
-                        .collect();
-                    out.table(&["package", "version", "summary", "status"], rows)
-                },
-            );
+                        .collect(),
+                    false => releases
+                        .iter()
+                        .map(|release| {
+                            let mut how = Vec::new();
+                            match (release.is_installed(), frozen) {
+                                (true, true) => how.push(out.note("frozen")),
+                                (true, false) => how.push(out.good("installed")),
+                                (false, _) => {}
+                            }
+                            if update.as_ref() == Some(release.version()) {
+                                how.push(out.note(match release.is_installed() {
+                                    true => "another build available",
+                                    false => "update available",
+                                }));
+                            }
+                            vec![
+                                out.name(&name),
+                                release.version().to_string(),
+                                release.preferred().summary.clone(),
+                                how.join(", "),
+                            ]
+                        })
+                        .collect(),
+                };
+                let version = match builds {
+                    true => "version",
+                    false => "release",
+                };
+                out.table(&["package", version, "summary", "status"], rows)
+            });
             Ok(())
         }
         Command::Info { package } => {

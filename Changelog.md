@@ -3,6 +3,34 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.6.0 - 2026-12-24
+
+For a program that embeds the library, so that it needs no arithmetic on versions:
+
+- `Orbital::releases` gives the releases of a package, the builds of one release taken together:
+  which is installed, which are newer and older, the newest, the one an update would move to,
+  a release by a version that was typed, and the newest that is at least a version.
+- `Query`, with `Orbital::search` and `Orbital::installed_matching`, finds packages by the
+  metadata of their headers and by text.
+- `Orbital::own_package` and `owner_of` say which installed package a program, or any file of the
+  tree, belongs to.
+- `Proposal::changes` and `Applied::changes` say what a change does to each package: the version
+  it had and the version it has.
+- `Open::config` opens a tree with its configuration given, and `tree.pkl` is not evaluated.
+  `Open::channels` reads every repository in the channels that are given, for that instance
+  alone: nothing is written to the tree.
+
+Changed:
+
+- **An update does not move a package to an older version.** Where all there is to install of a
+  package is older than what is installed, it stays, though no repository has the installed
+  build, or a repository that comes first has only older ones. This is a rule of the solver, and
+  the `solve.json` vectors changed with it.
+- **A version that is named is installed**, in the place of the build that is there, whether it
+  is newer or older: `ops install name@1.2.0` is how a package is moved back.
+- `ops status <package>` lists one row to a release, and `--builds` lists every build. With
+  `--json` it has a `releases` array, and `versions` only with `--builds`.
+
 ## v0.5.2 - 2026-12-24
 
 - opki is v0.4.0 and pelz is v0.2.0, which are on `pklr` 8.0.0 as orbital is. A program that

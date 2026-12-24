@@ -1,6 +1,6 @@
 [package]
 name = "ops"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "The command line of Orbital: a developer-friendly packaging system"

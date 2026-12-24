@@ -91,7 +91,8 @@ pub(crate) fn fresh(
 pub enum View {
     /// What the tree takes from it: the packages its copies of metadata
     /// list, for the platforms the tree takes, in the channels of the
-    /// entry. Nothing is fetched.
+    /// entry, or in those every repository is read in where they were said:
+    /// see [`Tree::channels_of`]. Nothing is fetched.
     Subscribed,
     /// Everything it has: its metadata is fetched for every platform, as it
     /// is now, and every package in any channel is listed. The tree's
@@ -199,7 +200,7 @@ impl<'a> TrustedRepository<'a> {
         let publisher = entry.address.publisher();
         let mut listed = Vec::new();
         if view == View::Subscribed {
-            let channels: Vec<Channel> = entry.channels.iter().cloned().collect();
+            let channels: Vec<Channel> = tree.channels_of(entry).iter().cloned().collect();
             for platform in tree.config().platform.accepts() {
                 let kept = tree.metadata_path(&entry.repository(), platform);
                 if !kept.is_file() {

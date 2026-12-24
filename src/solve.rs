@@ -600,6 +600,20 @@ pub fn solve(
                 .cmp(&a.priority)
                 .then_with(|| a.id.version.cmp(&b.id.version))
         });
+        // What is older than the installed package of the name is worse than
+        // everything that is not, the installed one among it: so nothing
+        // moves a package back that was not asked to by its version.
+        if let Some(held) = versions
+            .iter()
+            .find(|candidate| candidate.installed)
+            .map(|candidate| candidate.id.version.clone())
+        {
+            let (older, rest): (Vec<_>, Vec<_>) = versions
+                .into_iter()
+                .partition(|candidate| candidate.id.version < held);
+            versions = older;
+            versions.extend(rest);
+        }
         let keep = options.policy == Policy::Installed && !upgrade && !newest_first.contains(name);
         if keep && let Some(place) = versions.iter().position(|candidate| candidate.installed) {
             let installed = versions.remove(place);

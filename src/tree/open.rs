@@ -11,9 +11,11 @@ use super::{
     progress::{Event, Listener, Progress},
     registry::{DATA_DIR, TREE_FILE, is_tree},
     state::State,
+    trust::TrustEntry,
 };
-use crate::{Error, Result, error::io_at};
+use crate::{Error, Result, error::io_at, repository::Channel};
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     path::{Path, PathBuf},
 };
@@ -137,6 +139,9 @@ pub struct Tree {
     root: PathBuf,
     config: TreeConfig,
     access: Access,
+    /// The channels every repository is read in, where they are not those
+    /// of its entry in the trust list.
+    channels: Option<BTreeSet<Channel>>,
     /// What listens to what is done to the tree.
     listener: Listener,
     /// The lock, which is held for as long as this is.
@@ -152,6 +157,26 @@ impl Tree {
     /// [`Error::TreeExists`] if `root` is a tree already, or has a `.ops`.
     #[cfg(unix)]
     pub fn init(root: &Path, config: &TreeConfig) -> Result<Tree> {
+        Tree::make(root, config)?;
+        Tree::open(root, Access::Writable)
+    }
+
+    /// [`Tree::init`], with the tree's configuration not read back once it
+    /// is written: the tree that is opened has `config` as it was given, and
+    /// nothing is evaluated.
+    ///
+    /// # Errors
+    ///
+    /// As [`Tree::init`].
+    #[cfg(unix)]
+    pub fn init_given(root: &Path, config: &TreeConfig) -> Result<Tree> {
+        Tree::make(root, config)?;
+        Tree::open_given(root, Access::Writable, config)
+    }
+
+    /// Make what a tree is at `root`, and open nothing.
+    #[cfg(unix)]
+    fn make(root: &Path, config: &TreeConfig) -> Result<()> {
         // said before anything is made
         config.validate()?;
         let data = root.join(DATA_DIR);
@@ -185,7 +210,7 @@ impl Tree {
         staged
             .persist(&file)
             .map_err(|error| io_at(&file)(error.error))?;
-        Tree::open(root, Access::Writable)
+        Ok(())
     }
 
     /// Open the tree at `root`.
@@ -202,6 +227,29 @@ impl Tree {
     ///   is not the user's: see [`may_write`].
     #[cfg(unix)]
     pub fn open(root: &Path, access: Access) -> Result<Tree> {
+        Tree::open_as(root, access, None)
+    }
+
+    /// [`Tree::open`], with the tree's configuration given and not read:
+    /// `tree.pkl` is not evaluated, and `config` is what the tree is opened
+    /// with. The directory is still a tree by having the file.
+    ///
+    /// This is for a program that keeps the configuration of its tree
+    /// itself. What the file says is not looked at, so a configuration that
+    /// differs from it is not noticed here.
+    ///
+    /// # Errors
+    ///
+    /// As [`Tree::open`], without what reading the configuration gives, and
+    /// [`Error::InvalidPlatform`] for a configuration that no tree may have.
+    #[cfg(unix)]
+    pub fn open_given(root: &Path, access: Access, config: &TreeConfig) -> Result<Tree> {
+        config.validate()?;
+        Tree::open_as(root, access, Some(*config))
+    }
+
+    #[cfg(unix)]
+    fn open_as(root: &Path, access: Access, given: Option<TreeConfig>) -> Result<Tree> {
         if !is_tree(root) {
             return Err(Error::InvalidTree(format!(
                 "no tree found at {}",
@@ -229,11 +277,15 @@ impl Tree {
             }
         };
         // read once the lock is held, so that it is what the change sees
-        let config = TreeConfig::load(&data.join(TREE_FILE))?;
+        let config = match given {
+            Some(config) => config,
+            None => TreeConfig::load(&data.join(TREE_FILE))?,
+        };
         Ok(Tree {
             root: root.to_path_buf(),
             config,
             access,
+            channels: None,
             listener: Listener::default(),
             _lock: lock,
         })
@@ -344,6 +396,36 @@ impl Tree {
     /// does.
     pub fn set_progress(&mut self, progress: Option<Box<dyn Progress>>) {
         self.listener.set(progress);
+    }
+
+    /// Say the channels every repository of the trust list is read in from
+    /// here on, in the place of those of its entry: what the repositories
+    /// have to install is then what they have in these. With `None`, each
+    /// is read in the channels of its entry again.
+    ///
+    /// Nothing is written: the trust list keeps the channels it has, and
+    /// this is of the tree that is open and not of the tree.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidChannel`] for no channels at all, with nothing
+    /// changed.
+    pub fn set_channels(&mut self, channels: Option<BTreeSet<Channel>>) -> Result<()> {
+        if channels.as_ref().is_some_and(BTreeSet::is_empty) {
+            return Err(Error::InvalidChannel(
+                "no channels were given to read the repositories in: at least one is required"
+                    .to_string(),
+            ));
+        }
+        self.channels = channels;
+        Ok(())
+    }
+
+    /// The channels a repository of the trust list is read in: those that
+    /// were said for every repository, or where none were, those of its
+    /// entry.
+    pub fn channels_of<'a>(&'a self, entry: &'a TrustEntry) -> &'a BTreeSet<Channel> {
+        self.channels.as_ref().unwrap_or(&entry.channels)
     }
 
     /// Say something that happened to what listens, if anything does.

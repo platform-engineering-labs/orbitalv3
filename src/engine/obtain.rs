@@ -240,11 +240,8 @@ pub fn obtain_with(
                 let Some(listed) = Metadata::open_read_only(&kept)?.get(id)? else {
                     continue;
                 };
-                if !listed
-                    .channels
-                    .iter()
-                    .any(|held| entry.channels.contains(held))
-                {
+                let taken = tree.channels_of(entry);
+                if !listed.channels.iter().any(|held| taken.contains(held)) {
                     continue;
                 }
                 let source = remote.source(entry)?;

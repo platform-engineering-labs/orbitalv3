@@ -120,6 +120,14 @@ fn an_empty_tree_is_read() {
         json(&ops(home.path(), &["--json", "status", "ghost"]))["error"]["code"],
         "no-such-package"
     );
+    // and so is every build of it
+    assert_eq!(
+        json(&ops(
+            home.path(),
+            &["--json", "status", "ghost", "--builds"]
+        ))["error"]["code"],
+        "no-such-package"
+    );
     assert_eq!(
         json(&ops(home.path(), &["--json", "transaction", "list"]))["transactions"],
         Value::Array(vec![])

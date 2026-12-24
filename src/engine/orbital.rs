@@ -11,15 +11,20 @@ use super::{
     names::{
         Chooser, install_jobs_in, remove_jobs, resolve, resolve_in, resolve_installed, update_jobs,
     },
+    query::Query,
     reach::Lazy,
-    read::{PackageStatus, available, contents, info, status},
+    read::{
+        PackageStatus, available, contents, info, installed_matching, owner_of, releases, search,
+        status,
+    },
+    releases::Releases,
     repos::TrustedRepository,
     treefile::Treefile,
 };
 use crate::solve::Dependents;
 use crate::{
-    Error, Header, Id, Manifest, Platform, Reference, Request, Result,
-    repository::RepositoryName,
+    Error, Header, Id, Manifest, PackageName, Platform, Reference, Request, Result,
+    repository::{Channel, RepositoryName},
     solve::Installed,
     tree::{
         Access, Cleaned, Progress, RefreshReport, Registry, Remote, State, Status, Transaction,
@@ -76,6 +81,8 @@ pub struct Open {
     which: Which,
     access: Access,
     repositories: Option<Vec<TrustEntry>>,
+    config: Option<TreeConfig>,
+    channels: Option<Vec<Channel>>,
     switch_user: bool,
     force: bool,
     registry: Option<PathBuf>,
@@ -93,6 +100,8 @@ impl std::fmt::Debug for Open {
             .field("which", &self.which)
             .field("access", &self.access)
             .field("repositories", &self.repositories)
+            .field("config", &self.config)
+            .field("channels", &self.channels)
             .field("switch_user", &self.switch_user)
             .field("force", &self.force)
             .field("registry", &self.registry)
@@ -109,6 +118,8 @@ impl Open {
             which,
             access: Access::ReadOnly,
             repositories: None,
+            config: None,
+            channels: None,
             switch_user: false,
             force: false,
             registry: None,
@@ -153,6 +164,42 @@ impl Open {
     /// opened with its trust list as it is, until the change is finished.
     pub fn managed_repositories(mut self, repositories: Vec<TrustEntry>) -> Open {
         self.repositories = Some(repositories);
+        self
+    }
+
+    /// The tree's configuration, for a program that keeps it itself:
+    /// `tree.pkl` is then **not read**, and nothing is evaluated to open the
+    /// tree. Without this, the file is evaluated, and says the
+    /// configuration.
+    ///
+    /// - **A tree that is opened** has this for its configuration, whatever
+    ///   its file says: the file is not looked at, and is not written.
+    /// - **A tree that is made** is made with it: [`Open::init`] is then
+    ///   given the same one, and one that differs is
+    ///   [`Error::InvalidRequest`], with nothing made. The file is written
+    ///   as for any tree.
+    /// - **A tree that is opened with a Treefile** has the Treefile's, as
+    ///   it has without this, and its own file is still not read.
+    ///
+    /// A directory is a tree by having the file, with this or without it.
+    pub fn config(mut self, config: TreeConfig) -> Open {
+        self.config = Some(config);
+        self
+    }
+
+    /// The channels every repository of the trust list is read in, in the
+    /// place of those of its entry: at least one. None at all is
+    /// [`Error::InvalidChannel`] when the tree is opened.
+    ///
+    /// It is of what is opened and not of the tree: nothing is written, and
+    /// the trust list keeps the channels it has. It holds wherever what the
+    /// repositories have is read: how a name stands and its releases,
+    /// searching, resolving a name, proposing and applying a change,
+    /// fetching, and what a repository has that the tree takes. Publishing
+    /// is not changed by it, and neither is a refresh: the metadata a tree
+    /// keeps is of every channel.
+    pub fn channels(mut self, channels: &[Channel]) -> Open {
+        self.channels = Some(channels.to_vec());
         self
     }
 
@@ -287,6 +334,13 @@ impl Open {
         // what the tree is to be and to have is looked at before anything is
         // made, or destroyed to make room
         config.validate()?;
+        self.channels_said()?;
+        if self.config.is_some_and(|given| given != *config) {
+            return Err(Error::InvalidRequest(
+                root.display().to_string(),
+                "the configuration to create the tree with differs from the one given to open it with",
+            ));
+        }
         let entries = self.repositories.take().unwrap_or_default();
         let mut listed = std::collections::BTreeSet::new();
         for entry in &entries {
@@ -301,9 +355,12 @@ impl Open {
         if self.force && is_tree(&root) {
             // as whoever the tree that is there is to be changed by
             self.switch(&root)?;
-            Tree::open(&root, Access::Writable)?.destroy()?;
+            self.tree_at(&root, Access::Writable)?.destroy()?;
         }
-        let tree = Tree::init(&root, config)?;
+        let tree = match self.config {
+            Some(_) => Tree::init_given(&root, config)?,
+            None => Tree::init(&root, config)?,
+        };
         log::info!(
             "created a tree for {} at {}",
             config.platform,
@@ -349,10 +406,11 @@ impl Open {
     /// `sudo` is found. And what changing the trust list gives.
     pub fn open(self) -> Result<Orbital> {
         let root = self.root()?;
+        self.channels_said()?;
         if self.access == Access::Writable {
             self.switch(&root)?;
         }
-        let tree = Tree::open(&root, self.access)?;
+        let tree = self.tree_at(&root, self.access)?;
         if self.access == Access::Writable
             && let Some(declared) = &self.repositories
         {
@@ -402,6 +460,8 @@ impl Open {
                 _ => file.config(machine?)?,
             };
             self.repositories = Some(file.repositories.clone());
+            // made with the file's, and still with nothing read back
+            self.config = self.config.map(|_| config);
             return self.init(&config);
         }
         self.repositories = None;
@@ -459,8 +519,35 @@ impl Open {
         sudo_command(&sudo, &program, &arguments).exec().into()
     }
 
+    /// Open the tree at `root`: with the configuration that was given, and
+    /// its file not read, or with what its file says.
+    fn tree_at(&self, root: &Path, access: Access) -> Result<Tree> {
+        match &self.config {
+            Some(config) => Tree::open_given(root, access, config),
+            None => Tree::open(root, access),
+        }
+    }
+
+    /// Whether the channels to read every repository in, where they were
+    /// said, are at least one: said before anything is opened or made.
+    fn channels_said(&self) -> Result<()> {
+        match &self.channels {
+            Some(channels) if channels.is_empty() => Err(Error::InvalidChannel(
+                "no channels were given to read the repositories in: at least one is required"
+                    .to_string(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     fn orbital(self, mut tree: Tree) -> Orbital {
         tree.set_progress(self.progress);
+        if let Some(channels) = self.channels
+            && !channels.is_empty()
+        {
+            // at least one, so it is not refused
+            let _ = tree.set_channels(Some(channels.into_iter().collect()));
+        }
         Orbital {
             tree,
             remote: match self.remote {
@@ -579,6 +666,12 @@ impl Orbital {
     /// [`propose_with`](super::foundation::propose_with) for how one that
     /// is given takes part.
     ///
+    /// One that names a version, a release or a build, is installed at that
+    /// version: where another build of the package is installed, it is
+    /// replaced by the one that is named, whether that is newer or older.
+    /// This is how a package is moved to a version that is chosen, and an
+    /// update is not: an update names no version.
+    ///
     /// One at a URL is fetched now, to a place that is kept for as long as
     /// this is, and is this's to delete.
     pub fn propose_install(&self, targets: &[InstallTarget]) -> Result<Proposal> {
@@ -623,7 +716,9 @@ impl Orbital {
     }
 
     /// Propose updating the packages `names` name, or with none, every
-    /// installed package.
+    /// installed package: each is moved to the best there is to install of
+    /// it. No version is named, and none can be: a package is moved to a
+    /// version that is chosen by installing that version.
     pub fn propose_update(&self, names: &[Reference]) -> Result<Proposal> {
         let jobs = update_jobs(
             &self.tree,
@@ -742,6 +837,47 @@ impl Orbital {
     pub fn status(&self, name: &Reference) -> Result<PackageStatus> {
         let name = resolve(&self.tree, name, chooser_of(&mut self.chooser.borrow_mut()))?;
         status(&self.tree, &name)
+    }
+
+    /// The releases of a name: what is installed of it and what there is
+    /// to install, with the builds of one release taken together. The name
+    /// is resolved as [`Orbital::status`] resolves it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchPackage`] where nothing of the name is installed and
+    /// no repository of the trust list has it.
+    pub fn releases(&self, name: &Reference) -> Result<Releases> {
+        let name = resolve(&self.tree, name, chooser_of(&mut self.chooser.borrow_mut()))?;
+        releases(&self.tree, &name)
+    }
+
+    /// The releases of every name that is installed or that there is to
+    /// install and is what `query` asks for, in the order of the names: see
+    /// [`search`](super::foundation::search).
+    pub fn search(&self, query: &Query) -> Result<Vec<Releases>> {
+        search(&self.tree, query)
+    }
+
+    /// The installed packages that are what `query` asks for, in the order
+    /// of the names.
+    pub fn installed_matching(&self, query: &Query) -> Result<Vec<Installed>> {
+        installed_matching(&self.tree, query)
+    }
+
+    /// The installed package that has the file at `path`, or `None` where
+    /// the path is not in this tree or no package has a file there: see
+    /// [`owner_of`](super::foundation::owner_of).
+    pub fn owner_of(&self, path: &Path) -> Result<Option<PackageName>> {
+        owner_of(&self.tree, path)
+    }
+
+    /// The installed package the program that is running belongs to: the
+    /// one that has the program's own file, with symlinks followed. `None`
+    /// where the program is not in this tree, or is a file no package put
+    /// there.
+    pub fn own_package(&self) -> Result<Option<PackageName>> {
+        self.owner_of(&std::env::current_exe()?)
     }
 
     /// The header of the package a name names.

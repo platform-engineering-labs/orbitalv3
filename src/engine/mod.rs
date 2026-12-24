@@ -6,10 +6,11 @@
 //!   one is opened: begun with [`Orbital::at`], [`Orbital::current`] or
 //!   [`Orbital::of_program`].
 //! - **What is asked of it:** [`InstallTarget`], [`Dependents`], [`Treefile`],
-//!   and for a repository of the trust list, [`View`].
-//! - **What it gives:** [`Proposal`], [`Applied`], [`Marked`], [`Fetch`],
-//!   [`PackageStatus`], [`TrustedRepository`], [`Listed`], and from a
-//!   refresh, [`RefreshReport`].
+//!   [`Query`], and for a repository of the trust list, [`View`].
+//! - **What it gives:** [`Proposal`], [`Applied`], [`PackageChange`],
+//!   [`Marked`], [`Fetch`], [`PackageStatus`], [`Releases`] with each
+//!   [`Release`] and its [`Standing`], [`TrustedRepository`], [`Listed`],
+//!   and from a refresh, [`RefreshReport`].
 //! - **What a program gives it:** [`Remote`], which reaches outside a tree,
 //!   of which [`Online`] is the standard one; [`Chooser`], which chooses
 //!   when a name is more than one package; and [`Progress`], which hears
@@ -30,9 +31,11 @@ mod obtain;
 mod online;
 #[cfg(unix)]
 mod orbital;
+mod query;
 mod reach;
 #[cfg(unix)]
 mod read;
+mod releases;
 mod repos;
 pub mod treefile;
 
@@ -46,8 +49,10 @@ pub use names::Chooser;
 pub use online::Online;
 #[cfg(unix)]
 pub use orbital::{Open, Orbital};
+pub use query::Query;
 #[cfg(unix)]
 pub use read::PackageStatus;
+pub use releases::{PackageChange, Release, Releases, Standing};
 pub use repos::{Listed, TrustedRepository, View};
 pub use treefile::Treefile;
 
@@ -92,5 +97,7 @@ pub mod foundation {
     #[cfg(unix)]
     pub use super::orbital::{NO_BANNER, SUDO_PLACES, find_sudo, on_behalf, sudo_command};
     #[cfg(unix)]
-    pub use super::read::{available, contents, info, status};
+    pub use super::read::{
+        available, contents, info, installed_matching, owner_of, releases, search, status,
+    };
 }

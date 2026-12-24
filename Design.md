@@ -682,6 +682,10 @@ that provide it, by the first by name.
 
 - `updated`: one of a repository that comes first is better, and of those of one repository a
   newer version.
+- **What is older than the installed package of the name is worse than all that is not,** under
+  either policy, the installed package among what is not. Among themselves the older ones are as
+  for `updated`. So nothing moves a package back to an older version but a job that names that
+  version.
 - `installed`: the installed version is best, and the rest are as for `updated`. For the name of
   an `update` job, and for every name when there is an `upgrade` job, all are as for `updated`.
 
@@ -689,8 +693,11 @@ So the repositories are an order of preference, and not a filter. A package of t
 repository is chosen before a newer one of the second, and the second's is chosen when the
 first's cannot be installed. A repository that is put first holds its versions against newer ones
 elsewhere, which is how a version is held back or a build of one's own put in the place of
-another. An installed package that no repository has any more gives way to a repository's
-package of its name under `updated`, even an older one, unless it is frozen.
+another. That holds among what is not older than the installed package: a package that is
+installed from a later repository is not given up for an older one of the first, and where the
+first has only what is older, a newer one of a later repository is the update. An installed
+package that no repository has any more stays where all there is of its name is older, and gives
+way under `updated` to a repository's package that is newer, unless it is frozen.
 
 **What is given to osat** is, for each name in rank order, each of its candidates from the worst
 to the best, preferred absent. So a package is in the answer only if something needs it, and the
@@ -1194,6 +1201,8 @@ it.
   then `security` and `reversible` where they are not what the schema has.
 - **A configuration is written again** on a tree that was opened to be changed, whole and in the
   place of the one that was there. Its platform is the tree's: another is `invalid-platform`.
+- **A tree is opened without the file being evaluated** where its configuration is given by the
+  program that opens it: see Orbital on a tree.
 
 ### A tree's own directory, and opening a tree
 
@@ -1633,6 +1642,15 @@ there is one way to work out a change, and installing, removing and updating all
 - **What is installed stays as it is unless a job says otherwise:** the policy is `installed`.
   Installing one package does not bring another up to date. To update every installed package
   is the solver's `upgrade` job, which is what `update` with no names asks for.
+- **A version that is named is installed.** A request to install that says a version, a release
+  or a build, is a job for that version: where another build of the package is installed, it is
+  replaced by the one that is named, whether that is newer or older. This is how a package is
+  moved to a version that is chosen, an older one too. A frozen package is not replaced, and
+  that is `unsolvable`, which says so.
+- **An update names no version.** It moves a package to the best there is to install of it, and
+  is never how a version is chosen. It does not move a package to an older version: where all
+  there is to install of a package is older than what is installed, the package stays as it
+  is, as under Which answer is best.
 - **The order of the operations.** What is installed comes first, each package after what it
   needs, and then what is removed, each package before what it needs. Otherwise they are in the
   order of their names, and so are packages that need each other.
@@ -1652,6 +1670,16 @@ there is one way to work out a change, and installing, removing and updating all
   or as not. It lists those packages, in the order of their names.
 - **Applying says what it did:** the transaction, or none where no package was installed or
   removed, and the packages that stayed and were recorded anew.
+- **What a change does to each package** is said of a proposal and of what applying did, in the
+  order of the names: the name, the version that goes and the version that comes, each with its
+  build time.
+  - It is the operations, folded by name: one that removes a build of a name and one that
+    installs a build of it are one change of that name.
+  - With no version that goes, the package is installed new. With none that comes, it is
+    removed. With both, one build takes the place of another: a newer release, an older one, or
+    another build of the same release.
+  - Of what applying did, they are the operations of the transaction that was made, and none
+    where none was made.
 - **A proposal of exactly what a tree is to have** is made from requirements, which is what a
   Treefile's packages are: a package that meets each, what those need, and nothing else.
   - It is solved with only what is asked for to be there: an `install` job for each requirement,
@@ -1693,12 +1721,59 @@ brought.
   the best first; and the update, if there is one.
   - **The best** is as the policy `updated` has it: one of a repository that comes first in the
     trust list, and of those of one repository a newer version.
-  - **The update** is the best candidate, where it is another version than the one installed and
-    the installed one is not frozen. It is what an update would try: whether what it needs can
+  - **The update** is the best candidate that is not older than the installed package, where it
+    is another version than the one installed and the installed one is not frozen. Where there
+    are only older ones, there is none. It is what an update would try: whether what it needs can
     be had is what proposing the update says.
   - A name that nothing is installed of and no repository has a package of is `no-such-package`.
 - **Every name** that is installed, or that there is a package to install of, is listed in the
   order of the names.
+- **The releases of a name** are how it stands with the builds of one release taken together,
+  for a program that is to need no arithmetic on versions and to know nothing of builds.
+  - **A release** is a version without its build time: major, minor, patch and pre-release. The
+    builds whose versions are the same without their build times are one release.
+  - **They are listed the newest release first,** in the order of versions. A pre-release is a
+    release like any other: which of them a tree has to choose from is what its channels say.
+  - **The builds of a release** are listed the newest first, each once. The build that is
+    installed is among them though no repository has it, and one that is installed and in a
+    repository is there once.
+  - **The preferred build of a release** is the first of its builds among the packages there
+    are to install, the best first: one of a repository that comes first, and of those the
+    newer. So it is not the build that was built last, where a repository that comes later has
+    that one. It is what installing the release installs. Where no repository has the release,
+    and it is listed because a build of it is installed, it is that build.
+  - **How a release stands** to what is installed is `installed`, for the release the installed
+    build is of, `newer` or `older`. Where nothing of the name is installed, it stands no way.
+  - **The update** is as for how a name stands: the best there is to install that is not older
+    than the installed build, where its version with its build time is not the installed one's
+    and the installed package is not frozen. So
+    another build of the installed release is an update, and the release an update would move
+    to is then the installed one. With nothing installed there is none.
+  - **A release is found by a version that was typed.** One without a build time names the
+    release it is. One with a build time names the release that has that very build.
+  - **The newest release that is at least a version** is found by major, minor and patch alone:
+    neither its pre-release nor the version's is looked at, so `2.0.0-rc.1` is at least `2.0.0`.
+  - A name that nothing is installed of and no repository has a package of is `no-such-package`.
+  - They are worked out from plain values: the installed package of the name, if there is one,
+    and the packages there are to install of it, the best first.
+- **Whose a file is.** The installed package that has the file at a path, or none.
+  - The path is looked for with its symlinks followed, and has to be in the tree: its path
+    within the tree is looked for among what packages have there. Where no package has that, it
+    is looked for as it was given, with the symlinks of the directory it is in followed and not
+    its own, so that a symlink a package installed is that package's.
+  - A directory is no package's here, since many may have it. A path that is not in the tree,
+    and one that no package has a file at, has none. A path with nothing there is `io`.
+  - **The package a program belongs to** is the one that has the program's own file.
+- **Packages are found by what they are,** with a query, which is a plain value. Every
+  condition of one has to hold, and a query with none matches every package.
+  - **Metadata:** the header's metadata has, in a namespace at a key, one of the values that
+    were given, exactly as written.
+  - **Text:** it is in the package's name, written with its publisher, or in its summary or its
+    description, whatever the case of the letters.
+  - **What is installed** is matched by its own header, and listed in the order of the names.
+  - **Searching** is of every name that is installed or that there is a package to install of,
+    in the order of the names, each given as its releases. A name is matched by the header that
+    describes it: that of the preferred build of its newest release.
 - **The header of a name** is that of the package that is installed, or where none is, of the
   best there is to install.
 - **What a package has in the tree** is the manifest of the one that is installed. A name that
@@ -1821,7 +1896,8 @@ found, and what it cannot be installed beside is said.
   to,** which is the same place unless the entry says another.
 - **What it has** is listed one of two ways:
   - `subscribed`: what the tree takes from it. The packages its copies of metadata list, for the
-    platforms the tree takes, in the channels of the entry. Nothing is fetched.
+    platforms the tree takes, in the channels of the entry, or in the channels every repository
+    is read in where those were said: see Orbital on a tree. Nothing is fetched.
   - `all`: everything. Its metadata is fetched for every platform, as it is now, and every
     package in any channel is listed. The tree's copies are left as they are.
   - They are in the order of the platforms' names, and then as the metadata lists them, each
@@ -2033,7 +2109,30 @@ has what is said above as calls of one thing, and it is where a tree is found, m
   - that the user is to be switched, and the `sudo` to run where it is not where it is looked
     for;
   - who chooses when a name without a publisher is more than one package;
+  - the tree's configuration, and the channels every repository is read in;
   - what reaches outside the tree; and what the time is, where it is not the machine's.
+- **A configuration that is given is not read.** A program that keeps the configuration of its
+  tree itself gives it when the tree is opened, and `tree.pkl` is then not evaluated: nothing of
+  Pkl is needed to open the tree, to read it or to change it.
+  - A tree that is opened has the configuration that was given, whatever its file says. The
+    file is not looked at, and is not written.
+  - A tree that is made is made with it, and its file is written as for any tree. Making a tree
+    with another configuration than the one that was given is `invalid-request`, with nothing
+    made.
+  - A tree that is opened with a Treefile has the Treefile's configuration, as it has
+    otherwise, and its own file is still not read.
+  - A directory is a tree by having the file, given a configuration or not.
+  - Without one, the file is evaluated, as under A tree's configuration.
+- **The channels every repository is read in** may be said when a tree is opened: at least one,
+  and none at all is `invalid-channel`. Each repository of the trust list is then read as if its
+  entry had exactly these channels.
+  - **Nothing is written.** The trust list keeps the channels it has, and the tree is read in
+    them again the next time it is opened without this.
+  - **It holds wherever what the repositories have is read:** how a name stands, its releases
+    and searching; resolving a name; proposing and applying a change; fetching a package without
+    installing it; and what a repository has that the tree takes.
+  - **It does not change publishing,** and a refresh is as it was: the metadata a tree keeps is
+    of every channel.
 - **What reaches outside the tree need not be said.** Without one, nothing is made to reach
   outside until something is asked that has to, so what only reads a tree needs no network and
   no resolver: what is installed, what there is to install, the trust list, the transactions,
@@ -2067,8 +2166,9 @@ has what is said above as calls of one thing, and it is where a tree is found, m
 - **What it does:** is opened with a Treefile, and proposes and applies its packages, as under
   Treefiles; proposes installing, removing, updating and reversing, and applies a proposal;
   installs, removes and updates, which are those two together; lists the transactions, shows one, says which is open, takes one up again and closes one; reads what is installed,
-  how every name stands, how one stands, a package's header and what it has in the tree;
-  refreshes; freezes and thaws; cleans and clears the cache; and lists, adds to, changes and
+  how every name stands, how one stands, the releases of a name, whose a file is and the package
+  the program belongs to, the packages a query finds, a package's header and what it has in the
+  tree; refreshes; freezes and thaws; cleans and clears the cache; and lists, adds to, changes and
   takes from the trust list.
   - What is asked for by name is resolved as under Whose a name is, with whoever was said to
     choose.
@@ -2105,6 +2205,15 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
     it is the engine's error, which lists them.
 - **How it ends.** With 0 where what was asked was done; with 1 where it was not; and with 2
   where the user was asked and said no, or the command was not one `ops` takes.
+- **`status`** lists the releases of a package, a row for each, the newest first: the release,
+  the summary of its preferred build, whether it is installed, or frozen, and which one an
+  update would move to. With `--builds` it lists every build, each with its build time. With
+  `--json` it says the releases, each with its preferred build, how it stands and its builds,
+  with what is installed, whether it is frozen, and the update; and with `--builds`, every
+  build too.
+- **`install` with a version installs that version,** in the place of the build that is there,
+  whether it is newer or older: `ops install name@1.2.0` is how a package is taken back to
+  `1.2.0`. `update` takes no version.
 - **`plan`** says what a change would do and does nothing: of installing, removing, updating,
   applying a Treefile and reversing a transaction. It opens the tree to read.
 - **A repository is made by where it is to be,** with `repo init` and an address, which needs no
