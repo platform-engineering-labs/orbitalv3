@@ -547,3 +547,102 @@ pub enum Keypair {
         publisher: String,
     },
 }
+
+/// The commands of `ops` as its help lists them: under what each is for.
+/// clap lists commands under one heading, so the list is written here, and
+/// what each command is said to do is still taken from the command.
+pub const GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Manage the current tree",
+        &[
+            "install",
+            "remove",
+            "update",
+            "freeze",
+            "thaw",
+            "plan",
+            "apply",
+            "transaction",
+            "refresh",
+            "cache",
+        ],
+    ),
+    ("Query packages", &["list", "status", "info", "contents"]),
+    ("Trees", &["tree"]),
+    (
+        "Repositories and publishing/fetching",
+        &["repo", "publish", "yank", "channel", "fetch"],
+    ),
+    ("Build and sign", &["opkg", "keypair", "bootstrap"]),
+    ("Other", &["version", "help"]),
+];
+
+/// `ops`, with a help that lists its commands in their groups.
+pub fn command() -> clap::Command {
+    use clap::CommandFactory;
+    use std::fmt::Write;
+    let command = Cli::command();
+    let (header, literal) = {
+        let styles = command.get_styles();
+        (*styles.get_header(), *styles.get_literal())
+    };
+    let width = GROUPS
+        .iter()
+        .flat_map(|(_, names)| names.iter())
+        .map(|name| name.len())
+        .max()
+        .unwrap_or(0);
+    let mut listed = String::new();
+    for (title, names) in GROUPS {
+        let _ = writeln!(listed, "{header}{title}:{header:#}");
+        for name in *names {
+            let about = match command.find_subcommand(name) {
+                Some(found) => found.get_about().map(|about| about.to_string()),
+                // clap's own, which is not there until the command is built
+                None => Some("Print this message or the help of a command".to_string()),
+            };
+            let pad = " ".repeat(width - name.len());
+            let _ = writeln!(
+                listed,
+                "  {literal}{name}{literal:#}{pad}  {}",
+                about.unwrap_or_default()
+            );
+        }
+        listed.push('\n');
+    }
+    command.help_template(format!(
+        "{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{listed}{header}Options:{header:#}\n{{options}}"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn every_command_is_in_one_group_of_the_help() {
+        let grouped: Vec<&str> = GROUPS
+            .iter()
+            .flat_map(|(_, names)| names.iter().copied())
+            .collect();
+        let mut once = grouped.clone();
+        once.sort_unstable();
+        once.dedup();
+        assert_eq!(once.len(), grouped.len(), "a command is in two groups");
+        let command = Cli::command();
+        for sub in command.get_subcommands() {
+            assert!(
+                grouped.contains(&sub.get_name()),
+                "{} is in no group of the help: add it to GROUPS",
+                sub.get_name()
+            );
+        }
+        for name in grouped {
+            assert!(
+                name == "help" || command.find_subcommand(name).is_some(),
+                "{name} is in the help and is no command"
+            );
+        }
+    }
+}

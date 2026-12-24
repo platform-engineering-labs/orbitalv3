@@ -80,8 +80,8 @@ impl log::Log for Logger {
 }
 
 fn main() -> ExitCode {
-    use clap::{CommandFactory, FromArgMatches, parser::ValueSource};
-    let matches = cli::Cli::command().get_matches();
+    use clap::{FromArgMatches, parser::ValueSource};
+    let matches = cli::command().get_matches();
     let mut cli = match cli::Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(error) => error.exit(),
