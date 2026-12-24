@@ -316,8 +316,11 @@ fn a_repository_in_a_bucket() {
     );
     assert_eq!(store.list(&p("linux-arm64/")).unwrap().len(), 1);
 
-    // initialising a repository that is there empties it
-    repo.init().unwrap();
+    // a repository that is there is not made again, and nothing of it is
+    // deleted to make one: emptying it is asked for by its name
+    assert_eq!(repo.init().unwrap_err().code(), "repository-exists");
+    assert!(store.list(&p("")).unwrap().len() > 1);
+    repo.reset().unwrap();
     assert_eq!(store.list(&p("")).unwrap().len(), 1);
     empty(&store);
 }
