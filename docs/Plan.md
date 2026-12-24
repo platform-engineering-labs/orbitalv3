@@ -92,9 +92,11 @@ API may change in a minor release. Every release is cut by a workflow that is st
 Layers 1 and 4 do no I/O. Layer 2 comes after layer 1 because the bootstrap record describes the
 signature action, which layer 1 defines.
 
-**Releases.** orbital: v0.1.0 and v0.2.0 on 2026-12-23, and v0.3.0, v0.4.0, v0.5.0, v0.5.1 and
-v0.5.2 on 2026-12-24. orbital-go: v0.4.0 on 2026-12-24, its first, numbered to match orbital;
-it has no v0.5.x, since no library code changed after v0.4.0. opki: v0.3.0 on 2026-12-23, and
+**Releases.** orbital: v0.1.0 and v0.2.0 on 2026-12-23, and v0.3.0, v0.4.0, v0.5.0, v0.5.1,
+v0.5.2 and v0.6.0 on 2026-12-24. orbital-go: v0.4.0 on 2026-12-24, its first, numbered to match
+orbital; no v0.5.x, since no library code changed in those; v0.6.0, with orbital's; and v0.7.0
+the same day, which changed only how the Go module is built and has no orbital beside it, so
+the two are numbered apart from there. opki: v0.3.0 on 2026-12-23, and
 v0.4.0 and v0.4.1 on 2026-12-24. pelz: v0.1.0 on 2026-12-21 and v0.2.0 on 2026-12-24. What each
 release of orbital changed is in [Changelog.md](../Changelog.md).
 
@@ -576,7 +578,15 @@ Work in opki and opki-go, not in orbital (change 4).
   - One candidate for an id: the first repository's, then the one for the more particular
     platform, then the one given first.
   - An installed package that no repository has is of none, and gives way under `updated` to a
-    repository's package of its name, even an older one, unless it is frozen.
+    repository's package of its name, even an older one, unless it is frozen. Superseded
+    2026-12-24 (v0.6.0): see the next point.
+  - **Nothing moves a package back but its version being named** (decided 2026-12-24, v0.6.0).
+    What is older than the installed package of a name is worse than all that is not, the
+    installed one among it, under either policy. So an update keeps a package where all there
+    is of it is older: where no repository has the installed build, and where a repository
+    that comes first has only older ones. Among what is not older, the order of the
+    repositories holds as before. An install that names an older version installs it. The
+    cases are in `solve.json`, which has 80.
 - **A requirement is met by a package of its own name before one that provides it,** and of
   those that provide it, by the first by name (decided 2026-12-22). The first draft of the rule
   had this the wrong way round: the name that is ranked last is the one chosen.
@@ -1282,6 +1292,36 @@ Work in opki and opki-go, not in orbital (change 4).
 
   Credentials, layer 8, are given to the first of these afterwards. Until then a repository
   is read with what the machine has.
+- **For a program that embeds the library** (decided and built 2026-12-24, v0.6.0, in Rust and
+  in Go). It was looked at how formae embeds the Go orbital, which is with code of its own to
+  take the builds of a version together, to say which is newer, to tell a plugin from another
+  package, to find that a refresh failed, and to say what an install did. Most of that the
+  engine already made needless: a refresh reports its failures, errors have codes, a tree
+  reads several channels, and a tree that is not there is one error. What was missing is
+  added to `Orbital`, as plain values and not as a second type beside it:
+  - **The releases of a package,** `releases`: the builds of one release taken together, each
+    with its preferred build, which is the one an install would take and not the one built
+    last; how each stands to what is installed; the newest; what an update would move to; a
+    release by a version that was typed; and the newest that is at least a version. The cases
+    are in `releases.json`, which has 18. `ops status` is this.
+  - **Packages by what they are,** `Query` with `search` and `installed_matching`: by the
+    metadata of a header and by text. What a plugin is stays the program's to say.
+  - **Whose a file is,** `owner_of`, and `own_package` for the program that is running, so
+    that a program updates itself without its own name written into it.
+  - **What a change does to each package,** `changes` on a proposal and on what was applied:
+    the version it had and the version it has.
+  - **A configuration that is given,** `config` when opening: `tree.pkl` is not evaluated. So
+    all a program gives is values, as the Go orbital's embedding was.
+  - **Channels for one instance,** `channels` when opening: every repository is read in
+    them, and nothing is written to the tree. What a repository has is kept for every
+    channel, so nothing is fetched again.
+  - **A version that is named is installed,** newer or older, and an update names none: a
+    separate way to move a package to a release was written into the plan of this and taken
+    out, since install is that.
+  - **Not tried by a test:** `own_package` giving a package, which needs a program that is
+    installed in a tree. `owner_of` is, with a file a package installed.
+  - **Not done:** formae itself is not moved to this. That is a project of its own, and waits
+    for formae and its plugins to be published in the new format: layer 10.
 
 ### Layer 8: credentials
 
@@ -1322,7 +1362,7 @@ for S3 uses what the machine has, or nothing.
   counterpart. Retiring pel-manager and moving what exists from v2 were here, and were moved to
   a layer of their own, the last, on 2026-12-23: they are serious work, and are done once
   `ops` is.
-- **Status on 2026-12-24: built and released,** as v0.1.0 to v0.5.2. The notes below are in
+- **Status on 2026-12-24: built and released,** as v0.1.0 to v0.6.0. The notes below are in
   the order they were written, and where a later one changed an earlier one, the earlier one
   says so. What the command line is now:
   - **The commands:** `install`, `remove`, `update`, `freeze`, `thaw`, `plan`, `apply`,
@@ -1335,8 +1375,8 @@ for S3 uses what the machine has, or nothing.
     technical English, in Rust and in Go. Error codes, JSON and exit codes are as they were.
     The text form of a file conflict changed, and the `state.json` vectors with it.
     `ops status <package>` lists every version of a package and marks the one that is
-    installed or frozen, and needs a package. `ops` calls itself the Orbital Package System
-    (v0.5.0).
+    installed or frozen, and needs a package. Since v0.6.0 it lists one row to a release, and
+    every build with `--builds`. `ops` calls itself the Orbital Package System (v0.5.0).
   - **`ops apply` is how a tree is bootstrapped** (v0.5.0). It creates the tree if there is
     none, sets its repositories to the Treefile's, refreshes, and installs and removes until
     the tree matches exactly. `ops apply -` reads the Treefile from standard input. A tree it
@@ -1607,6 +1647,17 @@ not started.
 - **Last step:** archive pelx and pel-manager once the migration is complete.
 
 ## Pkl in one place
+
+**Changed 2026-12-24** (orbital-go v0.7.0): what a program embeds has no Pkl in it. In Go,
+`tree` and `engine` imported `schema`, so every program that used them was built with libpkl
+and cgo, though it evaluated nothing. Now they evaluate no Pkl and import nothing that does:
+a tree is opened with its configuration given, or with a loader that reads it, and the new
+package `treefile` is where a Treefile and a `tree.pkl` are evaluated. `treefile`, `opkgfile`
+and `schema` are built with libpkl as before. A job builds and tests the rest with no libpkl,
+no tags and no cgo, and fails where Pkl is among what `tree` or `engine` is built with. It was
+tried with a program that imports the engine alone, built with cgo off, on a tree with `ops`
+in it. Rust needs no such change: `pklr` is Rust, and is behind a feature. What follows is as
+it was written, and holds for the packages that evaluate Pkl.
 
 Decided 2026-12-22. Each implementation uses Pkl in one module, `schema`, which has the Pkl
 modules and evaluates a file against them. Reading an Opkgfile and reading a `tree.pkl` both go

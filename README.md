@@ -223,9 +223,35 @@ for operation in proposal.operations() {
 orbital.apply(&proposal)?;
 ```
 
+For a program that manages its own installation, such as one that updates itself or installs
+its own plugins, the engine answers the questions directly, so the program needs no version
+arithmetic and no knowledge of builds:
+
+```rust
+let orbital = Orbital::of_program().open()?;      // the tree this program is installed in
+
+// which package am I, and is there a newer release of me?
+if let Some(me) = orbital.own_package()? {
+    let releases = orbital.releases(&me.clone().into())?;
+    if let Some(newer) = releases.update() {
+        println!("{} is available", newer.version());
+    }
+}
+
+// packages by what their headers say they are
+let plugins = Query::new().metadata("display", "kind", &["plugin"]);
+for package in orbital.installed_matching(&plugins)? {
+    println!("{}", package.id());
+}
+```
+
+An update never moves a package to an older version; to go back, install the version by name.
+After any change, `applied.changes()` says what happened to each package: the version it had and
+the version it has.
+
 ```toml
 [dependencies]
-orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.5.2", features = ["dns"] }
+orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.6.0", features = ["dns"] }
 ```
 
 Building needs a C compiler and CMake, for the cryptography library.
@@ -250,7 +276,8 @@ up, where repositories are stored, how a file is fetched) and keep the standard 
 rest. `orbital::engine` documents this.
 
 The Go library, [orbital-go](https://github.com/platform-engineering-labs/orbital-go), has the
-same API in Go's shape. Both are held to the same rules and the same test vectors.
+same API in Go's shape. Both are held to the same rules and the same test vectors. A Go program
+that gives its tree's configuration as a value builds as pure Go, with no cgo and no Pkl.
 
 ## How it works
 
