@@ -90,7 +90,7 @@ pub mod foundation {
     pub use super::obtain::Archives;
     pub use super::obtain::{Obtained, obtain, obtain_with};
     #[cfg(unix)]
-    pub use super::orbital::{NO_BANNER, SUDO_PLACES, find_sudo, sudo_command};
+    pub use super::orbital::{NO_BANNER, SUDO_PLACES, find_sudo, on_behalf, sudo_command};
     #[cfg(unix)]
     pub use super::read::{available, contents, info, status};
 }

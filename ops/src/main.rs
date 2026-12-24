@@ -10,7 +10,6 @@ mod out;
 mod progress;
 mod prompt;
 
-use clap::Parser;
 use std::process::ExitCode;
 
 /// What went wrong, as a command says it.
@@ -81,7 +80,13 @@ impl log::Log for Logger {
 }
 
 fn main() -> ExitCode {
-    let cli = cli::Cli::parse();
+    use clap::{CommandFactory, FromArgMatches, parser::ValueSource};
+    let matches = cli::Cli::command().get_matches();
+    let mut cli = match cli::Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
+    };
+    cli.tree_was_said = matches.value_source("tree") == Some(ValueSource::CommandLine);
     let level = match cli.verbose {
         0 => log::LevelFilter::Warn,
         1 => log::LevelFilter::Info,

@@ -1090,31 +1090,59 @@ written as it is built.
   - `trees.db`: a SQLite database made with the statements in `sql/trees.sql`, with the
     application id 1330795602 and the user version 1. It has a row for each tree: a `name`,
     which follows the rules of a package's name, and a `path`.
-  - `current`: a symlink to the tree that commands act on.
-- **The symlink is the one record of which tree is current.** The current tree is the one in the
-  registry whose path the symlink points at. With no symlink, no tree is current. A symlink
-  that points where the registry has no tree is `no-such-tree`. The symlink is made under
-  another name and renamed, so that it is never half made.
+  - `current`: a symlink to the current tree.
+- **The symlink is the one record of which tree is current,** and it is what puts a tree's
+  programs in the user's reach: the user has `current/bin`, in that directory, on their `PATH`.
+  So making another tree current changes every program the user runs by its name, `ops` among
+  them. The current tree is the one in the registry whose path the symlink points at. With no
+  symlink, no tree is current. A symlink that points where the registry has no tree is
+  `no-such-tree`. The symlink is made under another name and renamed, so that it is never half
+  made.
+  - **The user is told to put it on their `PATH`** where it is not there: when a tree is made,
+    when one is made current, and by `setup.sh`. What is said is the line to add.
+  - **A tree with no `ops` in it can be made current,** and that is said when it is: `ops` is
+    then no longer run by its name, and is run by its path to make another tree current.
 - **A path is kept as the one path of its directory:** from the root, with symlinks followed. So
   a tree is registered once however its path is written. A path where nothing is, is kept from
   the root as it is written.
 - **A name is in the registry once, and so is a path.** Another tree under a name that is taken,
   or the same tree under another name, is `tree-exists`. What is not a tree is not registered:
   `invalid-tree`.
-- **The first run adopts the tree the program is in.** A program is in a tree when its own file,
-  with symlinks followed, is `<root>/bin/<name>` and `<root>` is a tree. When a program is run
-  and there is no registry:
-  - If the program is in a tree, a registry is made with that tree in it, named `default`, and
-    it is made the current tree.
-  - If it is not, that is `no-tree`. No tree is made, and no registry.
+- **A program is in a tree** when its own file, with symlinks followed, is `<root>/bin/<name>`
+  and `<root>` is a tree: a directory that only looks like one, with a `bin` and no
+  configuration, is not.
+- **The tree a command acts on** is found in this order, and the first that there is, is it:
+  1. **The one that is named,** to the command or in the environment. It is named by its path,
+     or to what manages the registry by its name: what has a `/` in it is a path.
+  2. **The tree the program is in.** This needs no registry and no symlink, and is the same
+     whoever runs the program: the user, another user, or root.
+  3. **The current tree,** for a program that is in no tree: one that was built and not
+     installed, or was fetched to set a tree up.
+  4. Otherwise that is `no-tree`.
 
-  Where the program is, is looked at for this and for nothing else. Run from a tree that a
-  registry does not have, a program does not take that tree in and does not act on it.
-- **The tree a command acts on** is the one that is named, or the current tree when none is.
-  - One is named by its name, or by its path: what has a `/` in it is a path.
-  - None named and none current is `no-tree`.
+  So the symlink does not say which tree `ops` acts on: it says which `ops` is run, and `ops`
+  acts on the tree it is in. They are the same tree where `ops` is run by its name. An `ops`
+  that is run by its own path acts on its own tree, whatever tree is current.
   - A name or a path that the registry does not have is `no-such-tree`, though a tree is there.
   - A tree that is gone from its path is `invalid-tree`.
+- **The first time the registry is asked for, it adopts the tree the program is in.** Where
+  there is no registry and the program is in a tree, one is made with that tree in it, named
+  `default`, and it is made the current tree. Where the program is in no tree, no registry is
+  made. Acting on the tree a program is in does not ask for the registry, so it adopts nothing.
+- **The registry is of who asked.** A tree that root owns is changed by running the program
+  again under `sudo`: see below. What is run again does not read the registry of whoever asked,
+  nor root's, and writes neither: it is run by the program's own file, so it is in the same
+  tree, or it is told the tree.
+  - **It is told the tree,** where the program says how a tree is named to it: the tree's
+    path is put before what the program was asked, as `ops` says `--tree` and the path. So what
+    runs as root is what could have been typed, and it looks for no tree. Where the tree was
+    named to the command already, that is passed as it was and nothing is put before it.
+  - **What `sudo` runs for somebody** is told from anything else by its being root and by
+    `sudo`'s own record of who asked. It asks no registry and writes none: making a tree
+    registers nothing, and destroying one forgets nothing.
+  - **A tree that root destroys is left in the registry of whoever asked,** as a tree that is
+    gone: it is listed as missing, and the symlink that pointed at it points at nothing.
+    Another tree is made current, or it is forgotten, by the user.
 - **Registering a tree** does not make it current. **Making a tree current** needs it to be at
   its path: a tree that is gone is `invalid-tree`. **Forgetting a tree** takes it out of the
   registry and leaves its files.
@@ -2024,8 +2052,10 @@ has what is said above as calls of one thing, and it is where a tree is found, m
     by what is asked.
 - **Switching user** is of a tree that is opened to be changed, and comes before it is opened.
   - **A user on a tree that root owns:** the program is run again as
-    `sudo PEL_NO_BANNER=true <the program> <the arguments it was run with>`, in the place of the
-    one that asked, with no shell between. What follows the opening runs once, as root.
+    `sudo PEL_NO_BANNER=true <the program> <the tree, as the program names one> <the arguments
+    it was run with>`, in the place of the one that asked, with no shell between. The program
+    is its own file, with symlinks followed. What follows the opening runs once, as root. See
+    "The registry of trees" for what is run again and the registry.
     - `sudo` is looked for in `/usr/bin`, `/bin`, `/usr/local/bin`, `/opt/homebrew/bin` and
       `/run/wrappers/bin`, and not on `PATH`, or is the one that was named. Where there is none,
       it is `privileged`.
@@ -2050,9 +2080,10 @@ has what is said above as calls of one thing, and it is where a tree is found, m
 a program which embeds the library does not carry what a terminal needs. It decides nothing the
 engine does not: what it is asked is parsed, done by the engine, and said back.
 
-- **Which tree.** The current tree of the user's registry, unless `--tree` says a path, or
-  `OPS_TREE` does. A command that changes a tree opens it to be changed, as whoever it is changed
-  by: on a tree that root owns, it runs again under `sudo`.
+- **Which tree.** The one `--tree` says, or `OPS_TREE`; or the tree `ops` is in; or, for an `ops`
+  that is in no tree, the current tree of the user's registry: see "The registry of trees". A
+  command that changes a tree opens it to be changed, as whoever it is changed by: on a tree that
+  root owns, it runs again under `sudo`, by its own file, and so in the same tree.
 - **What is said, to whom.** What a command found or did goes to standard output: as text for a
   person, or with `--json` as one JSON value, on one line, for a program. What is said along the
   way, progress and warnings and what is logged, goes to standard error, so that standard

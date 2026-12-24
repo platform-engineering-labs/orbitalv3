@@ -61,9 +61,17 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
 /// How the tree that was asked for is opened: the one `--tree` says, or the
 /// current one.
 fn tree(cli: &Cli, out: &Out) -> Open {
+    // the tree that is named, or the one ops is in, or for an ops in no tree
+    // the current one
     let open = match &cli.tree {
         Some(path) => Orbital::at(path),
-        None => Orbital::current(),
+        None => Orbital::for_program(),
+    };
+    // where ops runs again under sudo it is told the tree, unless the tree
+    // was named to the command, which is passed as it was
+    let open = match cli.tree_was_said {
+        true => open,
+        false => open.name_tree_with(|root| vec!["--tree".into(), root.into()]),
     };
     let open = open.chooser(Ask {
         interactive: out.is_interactive(),

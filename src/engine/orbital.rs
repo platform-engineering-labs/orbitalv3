@@ -60,7 +60,14 @@ enum Which {
     /// The tree the program that is running is in: its file is
     /// `<root>/bin/<name>`.
     OfProgram,
+    /// The tree a program acts on when none is named: the one it is in, or
+    /// for a program that is in no tree, the current one.
+    ForProgram,
 }
+
+/// How a program names a tree before what it was asked: the arguments that
+/// say the tree at a path, as `ops` says `--tree <path>`.
+type Naming = Box<dyn Fn(&Path) -> Vec<OsString>>;
 
 /// How a tree is opened. Nothing is on unless it is asked for: a tree is
 /// opened to read, its trust list is left as it is, and nobody is switched
@@ -73,6 +80,7 @@ pub struct Open {
     force: bool,
     registry: Option<PathBuf>,
     sudo: Option<PathBuf>,
+    naming: Option<Naming>,
     chooser: RefCell<Option<Box<dyn Chooser>>>,
     progress: Option<Box<dyn Progress>>,
     remote: Option<Box<dyn Remote>>,
@@ -105,6 +113,7 @@ impl Open {
             force: false,
             registry: None,
             sudo: None,
+            naming: None,
             chooser: RefCell::new(None),
             progress: None,
             remote: None,
@@ -177,6 +186,19 @@ impl Open {
         self
     }
 
+    /// How the program names a tree before what it was asked, for when it
+    /// is run again under `sudo`: what is run again is then told the tree,
+    /// and does not look for it. `ops` gives `--tree` and the path.
+    ///
+    /// It is not given where the tree was named to the program already, in
+    /// what it was asked: that is passed as it was. Without it, what is run
+    /// again finds the tree as the program did, which is the same tree only
+    /// where that is the tree the program is in.
+    pub fn name_tree_with(mut self, naming: impl Fn(&Path) -> Vec<OsString> + 'static) -> Open {
+        self.naming = Some(Box::new(naming));
+        self
+    }
+
     /// Who chooses when a name without a publisher is more than one
     /// package.
     pub fn chooser(mut self, chooser: impl Chooser + 'static) -> Open {
@@ -221,6 +243,28 @@ impl Open {
                 let program = std::env::current_exe()?;
                 tree_of(&program)
                     .ok_or_else(|| Error::NoTree(format!("{} is in no tree", program.display())))
+            }
+            Which::ForProgram => {
+                // the tree the program is in, which is the same whoever runs
+                // it and asks nothing of a registry
+                if let Some(own) = std::env::current_exe().ok().and_then(|at| tree_of(&at)) {
+                    return Ok(own);
+                }
+                // and for a program in no tree, the current one. What sudo
+                // runs for somebody has no registry to ask: the registry is
+                // of who asked
+                let current = match on_behalf() {
+                    true => None,
+                    false => match Registry::open(&registry_dir(&self.registry)?)? {
+                        Some(registry) => registry.current()?,
+                        None => None,
+                    },
+                };
+                current.map(|tree| tree.path).ok_or_else(|| {
+                    Error::NoTree(
+                        "the program is in no tree, and none is current: name one".to_string(),
+                    )
+                })
             }
         }
     }
@@ -384,11 +428,32 @@ impl Open {
                 root.display()
             ));
         };
-        let program = match std::env::current_exe() {
+        // its own file, with symlinks followed: what is run by its name
+        // through the current tree's symlink is run again as what it is
+        let program = match std::env::current_exe().and_then(std::fs::canonicalize) {
             Ok(program) => program,
             Err(error) => return error.into(),
         };
-        let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+        // where sudo will ask for a password, why it asks is said first
+        let ready = Command::new(&sudo)
+            .args(["-n", "true"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if !ready {
+            log::warn!(
+                "{} is root's: changing it needs root, which sudo asks for",
+                root.display()
+            );
+        }
+        // what is run again is told the tree, where the program says how
+        let mut arguments: Vec<OsString> = match &self.naming {
+            Some(naming) => naming(root),
+            None => Vec::new(),
+        };
+        arguments.extend(std::env::args_os().skip(1));
         sudo_command(&sudo, &program, &arguments).exec().into()
     }
 
@@ -418,6 +483,15 @@ pub fn find_sudo(named: Option<&Path>) -> Option<PathBuf> {
             .map(PathBuf::from)
             .find(|place| place.is_file()),
     }
+}
+
+/// Whether this was run by `sudo` for somebody: it is root, and `sudo` says
+/// who asked. The registry of trees is of who asked, so what is run for them
+/// neither reads one nor writes one.
+pub fn on_behalf() -> bool {
+    // SAFETY: geteuid takes nothing, changes nothing and cannot fail.
+    let root = unsafe { libc::geteuid() } == 0;
+    root && std::env::var_os("SUDO_UID").is_some_and(|uid| uid != "0")
 }
 
 /// The command that runs `program` again under `sudo` with the arguments it
@@ -477,6 +551,13 @@ impl Orbital {
     /// `<root>/bin/<name>`.
     pub fn of_program() -> Open {
         Open::new(Which::OfProgram)
+    }
+
+    /// To open the tree a program acts on when none is named to it: the
+    /// tree it is in, and for a program that is in no tree, the current
+    /// tree of the user's registry. This is what `ops` opens.
+    pub fn for_program() -> Open {
+        Open::new(Which::ForProgram)
     }
 
     /// The tree.
@@ -839,6 +920,11 @@ fn registry_dir(said: &Option<PathBuf>) -> Result<PathBuf> {
 /// The registry, and the name it has the tree at `root` under, where it has
 /// it and may forget it.
 fn registered(said: &Option<PathBuf>, root: &Path) -> Result<Option<(Registry, crate::Name)>> {
+    // the registry is of who asked: what sudo runs for them leaves it, and
+    // the tree is then listed there as one that is gone
+    if on_behalf() && said.is_none() {
+        return Ok(None);
+    }
     let Some(registry) = Registry::open(&registry_dir(said)?)? else {
         return Ok(None);
     };

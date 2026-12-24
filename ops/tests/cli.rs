@@ -425,3 +425,146 @@ fn a_program_is_placed_by_what_it_is_for() {
     assert!(refused(&with(&["--version", "1.4.0", program])).contains("keypair import"));
     assert!(!home.path().join("get").exists());
 }
+
+#[test]
+fn ops_acts_on_the_tree_it_is_in() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |program: &Path, args: &[&str]| {
+        let output = Command::new(program)
+            .args(args)
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join(".config"))
+            .env_remove("OPS_TREE")
+            .env("NO_COLOR", "1")
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        Ran {
+            code: output.status.code().unwrap(),
+            out: String::from_utf8(output.stdout).unwrap(),
+            err: String::from_utf8(output.stderr).unwrap(),
+        }
+    };
+    let built = Path::new(env!("CARGO_BIN_EXE_ops"));
+    let (one, two) = (home.path().join("one"), home.path().join("two"));
+    // two trees, made by naming each, with an ops put in the first: nothing
+    // is registered for this, so that what follows has no registry to ask
+    for tree in [&one, &two] {
+        let made = run(built, &["--tree", tree.to_str().unwrap(), "tree", "config"]);
+        assert_eq!(made.code, 1, "there is no tree yet");
+        std::fs::create_dir_all(tree).unwrap();
+    }
+    let registry = home.path().join(".config/orbital");
+    assert!(
+        run(
+            built,
+            &[
+                "tree",
+                "init",
+                "one",
+                one.to_str().unwrap(),
+                "--os",
+                "linux",
+                "--arch",
+                "arm64"
+            ]
+        )
+        .code
+            == 0
+    );
+    assert!(
+        run(
+            built,
+            &[
+                "tree",
+                "init",
+                "two",
+                two.to_str().unwrap(),
+                "--os",
+                "linux",
+                "--arch",
+                "x8664"
+            ]
+        )
+        .code
+            == 0
+    );
+    std::fs::remove_dir_all(&registry).unwrap();
+    std::fs::create_dir_all(one.join("bin")).unwrap();
+    let inside = one.join("bin/ops");
+    std::fs::copy(built, &inside).unwrap();
+
+    // an ops that is in no tree, with none current and none named, has none
+    let none = run(built, &["--json", "tree", "config"]);
+    assert_eq!(json(&none)["error"]["code"], "no-tree");
+    // the one in a tree acts on that tree, with no registry and no symlink
+    let own = json(&run(&inside, &["--json", "tree", "config"]));
+    assert_eq!(own["platform"], "linux-arm64");
+    assert!(!registry.exists());
+    // and on the tree that is named, where one is
+    let named = json(&run(
+        &inside,
+        &["--json", "--tree", two.to_str().unwrap(), "tree", "config"],
+    ));
+    assert_eq!(named["platform"], "linux-x8664");
+    // a directory with a bin and no tree is not one it is in
+    let stray = home.path().join("stray/bin/ops");
+    std::fs::create_dir_all(stray.parent().unwrap()).unwrap();
+    std::fs::copy(built, &stray).unwrap();
+    assert_eq!(
+        json(&run(&stray, &["--json", "tree", "config"]))["error"]["code"],
+        "no-tree"
+    );
+
+    // the first time the registry is asked for, it adopts the tree ops is in
+    let listed = json(&run(&inside, &["--json", "tree", "list"]));
+    assert_eq!(listed["trees"][0]["name"], "default");
+    assert_eq!(listed["trees"][0]["current"], true);
+    let current = registry.join("current");
+    assert_eq!(
+        std::fs::canonicalize(&current).unwrap(),
+        std::fs::canonicalize(&one).unwrap()
+    );
+
+    // what is run by its name is the current tree's: through the symlink,
+    // ops is the first tree's, and acts on it
+    let by_name = current.join("bin/ops");
+    assert_eq!(
+        json(&run(&by_name, &["--json", "tree", "config"]))["platform"],
+        "linux-arm64"
+    );
+    // an ops in no tree acts on the current tree
+    assert_eq!(
+        json(&run(built, &["--json", "tree", "config"]))["platform"],
+        "linux-arm64"
+    );
+
+    // making a tree with no ops in it current is said, with the line for the PATH
+    assert_eq!(
+        run(&inside, &["tree", "add", "two", two.to_str().unwrap()]).code,
+        0
+    );
+    let switched = run(&inside, &["tree", "switch", two.to_str().unwrap()]);
+    assert_eq!(switched.code, 0, "{}", switched.err);
+    assert!(
+        switched.err.contains("has no ops in it"),
+        "{}",
+        switched.err
+    );
+    assert!(switched.err.contains("export PATH="), "{}", switched.err);
+    assert!(switched.err.contains("current/bin"), "{}", switched.err);
+    // the ops in the first tree still acts on the first tree, whatever is current
+    assert_eq!(
+        json(&run(&inside, &["--json", "tree", "config"]))["platform"],
+        "linux-arm64"
+    );
+    // and one in no tree now acts on the second
+    assert_eq!(
+        json(&run(built, &["--json", "tree", "config"]))["platform"],
+        "linux-x8664"
+    );
+    // back, by its name: nothing is said of ops, which the first tree has
+    let back = run(&inside, &["tree", "switch", "default"]);
+    assert!(!back.err.contains("has no ops"), "{}", back.err);
+}

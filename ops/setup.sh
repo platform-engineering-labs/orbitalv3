@@ -15,7 +15,9 @@
 #      differ.
 #   5. Makes a tree with it, asking where, gives the tree the publisher's
 #      repository, and installs the `ops` package of that version into the
-#      tree: the program that was fetched is only what does that.
+#      tree: the program that was fetched is only what does that. A tree
+#      where only root may make one, as /opt/pel is, is made with sudo.
+#   6. Makes it the user's current tree, and says what to add to PATH.
 #
 # It checks a digest, and not a signature: the digest is in the publisher's
 # zone, which DNSSEC signs. `ops` checks itself again, with the signature.
@@ -33,7 +35,7 @@ RESOLVERS="${OPS_SETUP_RESOLVERS:-https://cloudflare-dns.com/dns-query https://d
 PACKAGE="${OPS_PACKAGE:-$AUTHORITY/orbital}"
 REPOSITORY="${OPS_REPOSITORY:-https://hub.platform.engineering/ops/platform.engineering/pel}"
 CHANNEL="${OPS_CHANNEL:-stable}"
-NAME="main"
+NAME="default"
 TREE=""
 YES=""
 
@@ -163,7 +165,7 @@ say "it is ops $VERSION: its SHA-512 is the record's"
 
 # Where the tree is made: what was said, or what is answered. Run as
 # `curl … | sh`, there is no terminal on the input, so the terminal is asked.
-DEFAULT="$HOME/.pel"
+DEFAULT="/opt/pel"
 if [ -z "$TREE" ]; then
   if [ -n "$YES" ]; then
     TREE="$DEFAULT"
@@ -176,12 +178,32 @@ if [ -z "$TREE" ]; then
   fi
 fi
 
-"$WORK/ops" tree init "$NAME" "$TREE"
+# Where the tree is to be is somebody's to make it in: the user's, or root's.
+# What is root's is made with sudo, which asks for a password. What sudo runs
+# makes the tree and registers nothing: the registry is the user's.
+AS=""
+above="$TREE"
+while [ ! -e "$above" ]; do above="$(dirname "$above")"; done
+if [ ! -w "$above" ] && [ "$(id -u)" -ne 0 ]; then
+  command -v sudo >/dev/null 2>&1 || die "$above is not yours to make a tree in, and there is no sudo: say --path"
+  say "$above is root's: the tree is made with sudo"
+  AS="sudo"
+fi
+
+$AS "$WORK/ops" tree init "$NAME" "$TREE"
 # The tree is given the repository, and `ops` is installed into it as the
 # package it is, of the version that was fetched: what is in the tree is the
 # tree's own, and is updated as any package is.
-"$WORK/ops" --tree "$TREE" repo add "$REPOSITORY" --channel "$CHANNEL"
-"$WORK/ops" --tree "$TREE" refresh
-"$WORK/ops" --tree "$TREE" --yes install "$PACKAGE@$VERSION"
+$AS "$WORK/ops" --tree "$TREE" repo add "$REPOSITORY" --channel "$CHANNEL"
+$AS "$WORK/ops" --tree "$TREE" refresh
+$AS "$WORK/ops" --tree "$TREE" --yes install "$PACKAGE@$VERSION"
 [ -x "$TREE/bin/ops" ] || die "the package $PACKAGE@$VERSION did not put ops at $TREE/bin/ops"
-say "ops $VERSION is at $TREE/bin/ops: put $TREE/bin on your PATH"
+say "ops $VERSION is at $TREE/bin/ops"
+
+# The tree is made the user's current one, by the ops that is now in it, as
+# the user: the first time the registry is asked for it takes the tree in.
+# That says the line for the PATH, where it is not on it.
+if [ "$(id -u)" -ne 0 ]; then
+  "$TREE/bin/ops" tree add "$NAME" "$TREE" >/dev/null 2>&1 || true
+  "$TREE/bin/ops" tree switch "$TREE"
+fi

@@ -21,6 +21,10 @@ pub struct Cli {
     pub verbose: u8,
     #[command(subcommand)]
     pub command: Command,
+    /// Whether the tree was named to the command, and not in the environment
+    /// or not at all: it is then passed on as it was where ops runs again.
+    #[arg(skip)]
+    pub tree_was_said: bool,
 }
 
 #[derive(Debug, Subcommand)]

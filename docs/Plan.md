@@ -1308,7 +1308,8 @@ for S3 uses what the machine has, or nothing.
       is temporary: read at `https://hub.platform.engineering/ops/platform.engineering/pel`,
       and published to at `s3://hub.platform.engineering/ops/platform.engineering/pel`.
       `--repo` or `OPS_REPOSITORY` says another. Its channel is `stable`.
-    - **Where it makes the tree,** without being told, is `~/.pel`.
+    - **Where it makes the tree,** without being told, is `/opt/pel` (said 2026-12-23), which
+      is root's: it is made with `sudo`, and then made the user's current tree by the user.
   - **`setup.sh` does not follow delegation:** it reads the records under the publisher's own
     name, which is said to it and is `platform.engineering` otherwise.
   - **Not run:** `setup.sh` against real DNS and a real download, and its installing of the
@@ -1340,6 +1341,15 @@ for S3 uses what the machine has, or nothing.
     which the next release does.
   - opki is now v0.3.0 in the library too. opki-go is as it was: nothing the library uses
     changed.
+- **Which tree a program acts on, and `sudo`** (decided and built 2026-12-24). The tree that
+  is named; or the tree the program is in; or, for a program in no tree, the current one. The
+  symlink to the current tree is what puts a tree's programs on the user's `PATH`, and so says
+  which `ops` is run: `ops` acts on the tree it is in. What is run again under `sudo` is the
+  program's own file, told the tree, and asks no registry and writes none. The rules are in
+  `Design.md`, under "The registry of trees". In Rust and in Go.
+  - **Not tried:** any of it as root, or under `sudo`: a tree that root owns, what is run
+    again, and `setup.sh` making `/opt/pel`. What `sudo` is run with is not looked at by a
+    test.
 - **What a release that `setup.sh` can install took:**
   - **The program alone and its signature records** (written 2026-12-23, not run). The
     workflow puts each platform's program at

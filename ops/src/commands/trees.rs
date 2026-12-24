@@ -9,13 +9,44 @@ use crate::{
 };
 use orbital::{
     Name, Platform,
-    engine::Orbital,
-    tree::{Registry, Security, TreeConfig, user_dir},
+    engine::{Orbital, foundation::on_behalf},
+    tree::{CURRENT, Registry, Security, TreeConfig, tree_of, user_dir},
 };
 use serde_json::json;
+use std::path::PathBuf;
 
+/// The user's registry. The first time it is asked for, it adopts the tree
+/// ops is in, where it is in one: that tree is in it, as `default`, and is
+/// the current tree.
 fn registry() -> Result<Registry> {
-    Ok(Registry::open_or_create(&user_dir()?)?)
+    let dir = user_dir()?;
+    let made = Registry::open(&dir)?.is_none();
+    let program = std::env::current_exe().ok();
+    let registry = match made && program.as_deref().and_then(tree_of).is_some() {
+        true => Registry::open_or_adopt(&dir, program.as_deref())?,
+        false => Registry::open_or_create(&dir)?,
+    };
+    Ok(registry)
+}
+
+/// Where the current tree's programs are, for the user's `PATH`.
+fn bin_of_current() -> Result<PathBuf> {
+    Ok(user_dir()?.join(CURRENT).join("bin"))
+}
+
+/// Say the line to add to a `PATH` that the current tree's programs are not
+/// on. It is said on standard error, and not to a program.
+fn say_path(out: &Out) {
+    let Ok(bin) = bin_of_current() else { return };
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir == bin));
+    if !on_path && !out.is_json() {
+        eprintln!(
+            "{} the programs of the current tree are not on your PATH. Add this to your shell's profile:\n  export PATH=\"{}:$PATH\"",
+            out.note("note:"),
+            bin.display()
+        );
+    }
 }
 
 pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
@@ -66,13 +97,18 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             let orbital = open.init(&config)?;
             let root = orbital.path().to_path_buf();
             drop(orbital);
-            let mut registry = registry()?;
-            // one that was there under the name, and was made over, is the same
-            if registry.find(&root)?.is_none() {
-                registry.add(&name, &root)?;
-            }
-            if registry.current()?.is_none() {
-                registry.switch(&name)?;
+            // the registry is of who asked: what sudo runs for them makes the
+            // tree, and registers nothing
+            if !on_behalf() {
+                let mut registry = registry()?;
+                // one that was there under the name, and was made over, is the same
+                if registry.find(&root)?.is_none() {
+                    registry.add(&name, &root)?;
+                }
+                if registry.current()?.is_none() {
+                    registry.switch(&name)?;
+                }
+                say_path(out);
             }
             out.say(
                 json!({"name": name.to_string(), "path": root.display().to_string(), "platform": platform.to_string()}),
@@ -128,11 +164,29 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             Ok(())
         }
         cli::Tree::Switch { name } => {
-            let name: Name = parse(name)?;
-            registry()?.switch(&name)?;
-            out.say(json!({"current": name.to_string()}), |out| {
-                format!("{} is the current tree", out.name(name.as_str()))
-            });
+            // by its name, or by its path
+            let mut registry = registry()?;
+            let tree = registry.resolve(Some(name))?;
+            registry.switch(&tree.name)?;
+            // what is run by its name is then this tree's, and ops may not
+            // be among it
+            let program = std::env::current_exe()
+                .ok()
+                .and_then(|at| at.file_name().map(|name| name.to_os_string()))
+                .unwrap_or_else(|| "ops".into());
+            if !tree.path.join("bin").join(&program).is_file() && !out.is_json() {
+                eprintln!(
+                    "{} {} has no {} in it: it is no longer run by its name. Run it by its path to make another tree current, or install it there.",
+                    out.note("warning:"),
+                    tree.name,
+                    program.to_string_lossy()
+                );
+            }
+            say_path(out);
+            out.say(
+                json!({"current": tree.name.to_string(), "path": tree.path.display().to_string()}),
+                |out| format!("{} is the current tree", out.name(tree.name.as_str())),
+            );
             Ok(())
         }
         cli::Tree::Forget { name } => {
@@ -151,11 +205,38 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             Ok(())
         }
         cli::Tree::Destroy { name, nuke } => {
+            // What sudo runs for somebody is told the tree, and asks no
+            // registry which it is: the registry is of who asked.
+            // So is a tree that was named by where it is.
+            if on_behalf() || cli.tree.is_some() {
+                let orbital = super::tree(cli, out).writable().switch_user().open()?;
+                let path = orbital.path().to_path_buf();
+                confirm(
+                    out,
+                    cli.yes,
+                    &format!("The tree at {} is destroyed.", path.display()),
+                )?;
+                match nuke {
+                    true => orbital.nuke()?,
+                    false => orbital.destroy()?,
+                }
+                out.say(json!({"destroyed": path.display().to_string()}), |_| {
+                    format!("destroyed the tree at {}", path.display())
+                });
+                return Ok(());
+            }
             let registered = registry()?.resolve(name.as_deref())?;
             let what = match nuke {
                 true => "and everything in its directory is deleted",
                 false => "is destroyed: what packages put in it, and what Orbital keeps of it",
             };
+            // opened first: where the tree is root's, ops runs again here,
+            // and it is what runs again that asks
+            let orbital = Orbital::at(&registered.path)
+                .name_tree_with(|root| vec!["--tree".into(), root.into()])
+                .writable()
+                .switch_user()
+                .open()?;
             confirm(
                 out,
                 cli.yes,
@@ -165,10 +246,6 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                     registered.path.display()
                 ),
             )?;
-            let orbital = Orbital::at(&registered.path)
-                .writable()
-                .switch_user()
-                .open()?;
             match nuke {
                 true => orbital.nuke()?,
                 false => orbital.destroy()?,
