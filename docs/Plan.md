@@ -585,8 +585,13 @@ Work in opki and opki-go, not in orbital (change 4).
     installed one among it, under either policy. So an update keeps a package where all there
     is of it is older: where no repository has the installed build, and where a repository
     that comes first has only older ones. Among what is not older, the order of the
-    repositories holds as before. An install that names an older version installs it. The
-    cases are in `solve.json`, which has 80.
+    repositories holds as before. An install that names an older version installs it.
+  - **An update does not pass the first repository that has the name** (decided 2026-12-26,
+    v0.6.1). Where that repository has nothing newer than the installed package, the package
+    stays, whatever a later repository has: otherwise a later repository would get past the
+    one put first, which is what the order is there to prevent. v0.6.0 took the later
+    repository's newer one. The order is still a preference and not a filter: the later
+    one's is chosen where something needs it. The cases are in `solve.json`, which has 82.
 - **A requirement is met by a package of its own name before one that provides it,** and of
   those that provide it, by the first by name (decided 2026-12-22). The first draft of the rule
   had this the wrong way round: the name that is ranked last is the one chosen.
@@ -1411,12 +1416,13 @@ for S3 uses what the machine has, or nothing.
     Treefile at a path, or from a list of `packages`, adds `<tree>/bin` to the `PATH`, sets
     `OPS_TREE`, and registers nothing. A daily workflow there takes `setup.sh` from orbital's
     newest release, by pull request. The release workflows of opki and of opkg-pkl use it.
-- **TODO: registering a tree that is created, in the library** (asked for 2026-12-24). A tree
-  that `ops apply` or `ops tree init` creates is registered, made current where none is, and
-  the line for the `PATH` is said. That is done in `ops`, so a program that embeds the library,
-  as formae will, gets the tree, its repositories and its packages from `apply_treefile`
-  (`ApplyTreefile` in Go) and has to register the tree itself. It could move into the library
-  in both languages. Not until an embedder needs it.
+- **Registering a tree that is created stays in `ops`** (asked 2026-12-24, decided
+  2026-12-26: not to be done in the library). A tree that `ops apply` or `ops tree init`
+  creates is registered, made current where none is, and the line for the `PATH` is said. A
+  program that embeds the library gets the tree, its repositories and its packages from
+  `apply_treefile` (`ApplyTreefile` in Go), and no registration. That is as it should be: an
+  embedding program acts on one tree for each instance, which it is given, and has no use for
+  a registry of names.
 - **TODO: a new tree's repositories** (to look at again, 2026-12-23). `ops tree init` makes a
   tree with no repository, and `setup.sh` adds the default one after. To decide: whether
   `tree init` gives a new tree the default repository itself, or takes a flag that says which

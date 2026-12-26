@@ -316,9 +316,10 @@ fn cases() -> Vec<Case> {
         },
     );
     // the first repository has only what is older, and a later one has what
-    // is newer: the update is the newer, since the older is passed over
+    // is newer: there is no update, since a later repository does not pass
+    // the first
     add(
-        "what-is-older-is-passed-over-for-an-update",
+        "no-update-where-the-first-repository-has-only-what-is-older",
         held("2.0.0", T1),
         ids(&[("1.0.0", T1), ("3.0.0", T1), ("2.0.0", T1)]),
         Outcome {
@@ -329,8 +330,8 @@ fn cases() -> Vec<Case> {
             ],
             installed: some("2.0.0"),
             newest: some("3.0.0"),
-            update: some("3.0.0"),
-            update_build: Some(id("3.0.0", T1)),
+            update: None,
+            update_build: None,
             find: vec![],
             newest_at_least: vec![],
         },

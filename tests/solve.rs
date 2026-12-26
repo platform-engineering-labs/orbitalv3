@@ -1230,10 +1230,10 @@ fn cases() -> Vec<Case> {
         vec![upgrade()],
         Outcome::ok(&["app@2.5.0"], &["app@2.0.0"]),
     );
-    // where the first has only what is older, what is newer in a later
-    // repository is the update
+    // where the first has only what is older, the package stays: what is
+    // newer in a later repository does not pass the first
     from(
-        "updated-passes-over-what-is-older-in-the-first-repository",
+        "updated-stays-where-the-first-repository-has-only-what-is-older",
         "updated",
         vec![
             first(package("app@1.0.0", &[])),
@@ -1242,7 +1242,32 @@ fn cases() -> Vec<Case> {
         ],
         vec![asked_for(package("app@2.0.0", &[]))],
         vec![upgrade()],
-        Outcome::ok(&["app@3.0.0"], &["app@2.0.0"]),
+        Outcome::ok(&[], &[]),
+    );
+    from(
+        "an-update-by-name-stays-where-the-first-repository-has-only-what-is-older",
+        "installed",
+        vec![
+            first(package("app@1.0.0", &[])),
+            later(1, package("app@3.0.0", &[])),
+        ],
+        vec![asked_for(package("app@2.0.0", &[]))],
+        vec![update("app")],
+        Outcome::ok(&[], &[]),
+    );
+    // the repositories are still an order of preference: what is newer in a
+    // later one is taken where something needs it
+    from(
+        "what-is-newer-in-a-later-repository-is-taken-where-it-is-needed",
+        "updated",
+        vec![
+            first(package("app@1.0.0", &[])),
+            later(1, package("app@3.0.0", &[])),
+            first(package("tool@1.0.0", &["depends app GTE 3.0.0"])),
+        ],
+        vec![asked_for(package("app@2.0.0", &[]))],
+        vec![install("tool")],
+        Outcome::ok(&["app@3.0.0", "tool@1.0.0"], &["app@2.0.0"]),
     );
     from(
         "installed-keeps-what-is-from-a-later-repository",

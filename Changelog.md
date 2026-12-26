@@ -3,6 +3,18 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.6.1 - 2026-12-26
+
+Changed:
+
+- **An update does not pass the first repository that has a package.** Where that repository has
+  nothing newer than what is installed, the package stays, whatever a later repository has, and
+  `ops status` and `Releases::update` say there is no update. v0.6.0 moved to the later
+  repository's newer version, which let a later repository get past one that was put first. A
+  later repository's version is still installed when it is named, and when something needs it.
+  This is a rule of the solver, and the `solve.json` and `releases.json` vectors changed with
+  it.
+
 ## v0.6.0 - 2026-12-24
 
 For a program that embeds the library, so that it needs no arithmetic on versions:

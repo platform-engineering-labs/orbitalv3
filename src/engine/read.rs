@@ -40,13 +40,14 @@ fn status_in(
     if held.is_none() && candidates.is_empty() {
         return Ok(None);
     }
-    // the best there is that is not older than what is installed: an update
-    // does not move a package back
+    // the best of the first repository that has the name, where it is newer
+    // than what is installed: an update does not move a package back, and a
+    // later repository does not pass the first
     let update = match held {
         Some(held) if !held.frozen => {
             let version = &held.header.version;
-            match candidates.iter().find(|one| one.version >= *version) {
-                Some(best) if best.version != *version => Some(best.id()?),
+            match candidates.first() {
+                Some(best) if best.version > *version => Some(best.id()?),
                 _ => None,
             }
         }

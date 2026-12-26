@@ -115,11 +115,12 @@ impl Releases {
     ///   not the same.
     /// - **The installed build** is a build of its release whether or not it
     ///   is among `candidates`. One that is among them is listed once.
-    /// - **What an update would move to** is the first of `candidates` that
-    ///   is not older than the installed build, where it is not that build
-    ///   and the installed package is not frozen. An update does not move a
-    ///   package back: where there are only older builds to install, there
-    ///   is no update.
+    /// - **What an update would move to** is the first of `candidates`,
+    ///   where it is newer than the installed build and the installed
+    ///   package is not frozen. The first is the best of the first
+    ///   repository that has the name: where that has nothing newer there is
+    ///   no update, whatever a later repository has, and an update does not
+    ///   move a package back.
     ///
     /// # Errors
     ///
@@ -171,12 +172,12 @@ impl Releases {
                 standing,
             });
         }
-        // the best there is that is not older than what is installed
+        // the best there is, where it is newer than what is installed
         let update = match installed {
             Some(held) if !held.frozen => {
                 let version = &held.header().version;
-                match candidates.iter().find(|one| one.version >= *version) {
-                    Some(best) if best.version != *version => Some(best.id()?),
+                match candidates.first() {
+                    Some(best) if best.version > *version => Some(best.id()?),
                     _ => None,
                 }
             }
@@ -237,8 +238,8 @@ impl Releases {
     }
 
     /// The build an update would try to put in the place of the one that is
-    /// installed: the best there is to install that is not older than it,
-    /// where it is another build and the installed one is not frozen. Another
+    /// installed: the best there is to install, where it is newer than it
+    /// and the installed one is not frozen. Another
     /// build of the installed release is an update, as another release is.
     /// With nothing installed there is none. Whether what it needs can be
     /// had is what proposing the change says.

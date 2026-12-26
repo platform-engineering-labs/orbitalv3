@@ -602,15 +602,29 @@ pub fn solve(
         });
         // What is older than the installed package of the name is worse than
         // everything that is not, the installed one among it: so nothing
-        // moves a package back that was not asked to by its version.
+        // moves a package back that was not asked to by its version. And of
+        // what is not older, only the first repository that has the name is
+        // better than the installed package: where that repository has
+        // nothing newer, the package stays, whatever a later one has.
         if let Some(held) = versions
             .iter()
             .find(|candidate| candidate.installed)
             .map(|candidate| candidate.id.version.clone())
         {
-            let (older, rest): (Vec<_>, Vec<_>) = versions
+            let first = versions.iter().map(|candidate| candidate.priority).min();
+            let (older, mut rest): (Vec<_>, Vec<_>) = versions
                 .into_iter()
                 .partition(|candidate| candidate.id.version < held);
+            if let Some(place) = rest.iter().position(|candidate| candidate.installed)
+                && Some(rest[place].priority) != first
+            {
+                let installed = rest.remove(place);
+                let below = rest
+                    .iter()
+                    .position(|candidate| Some(candidate.priority) == first)
+                    .unwrap_or(rest.len());
+                rest.insert(below, installed);
+            }
             versions = older;
             versions.extend(rest);
         }

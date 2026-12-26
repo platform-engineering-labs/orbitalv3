@@ -686,6 +686,10 @@ that provide it, by the first by name.
   either policy, the installed package among what is not. Among themselves the older ones are as
   for `updated`. So nothing moves a package back to an older version but a job that names that
   version.
+- **Of what is not older, only the first repository that has the name is better than the
+  installed package,** under either policy. The installed package comes next, before what a
+  later repository has, however new. Where the installed package is of that first repository,
+  the order is as for `updated`.
 - `installed`: the installed version is best, and the rest are as for `updated`. For the name of
   an `update` job, and for every name when there is an `upgrade` job, all are as for `updated`.
 
@@ -693,10 +697,12 @@ So the repositories are an order of preference, and not a filter. A package of t
 repository is chosen before a newer one of the second, and the second's is chosen when the
 first's cannot be installed. A repository that is put first holds its versions against newer ones
 elsewhere, which is how a version is held back or a build of one's own put in the place of
-another. That holds among what is not older than the installed package: a package that is
-installed from a later repository is not given up for an older one of the first, and where the
-first has only what is older, a newer one of a later repository is the update. An installed
-package that no repository has any more stays where all there is of its name is older, and gives
+another. A package that is installed from a later repository is not given up for an older one
+of the first. Nor is it given up for a newer one of a later repository: where the first
+repository that has the name has nothing newer than the installed package, the package stays,
+and a later repository's newer one is chosen only when something needs it. An installed
+package that no repository has any more stays where all the first repository that has its name
+has is older, and gives
 way under `updated` to a repository's package that is newer, unless it is frozen.
 
 **What is given to osat** is, for each name in rank order, each of its candidates from the worst
@@ -1650,7 +1656,9 @@ there is one way to work out a change, and installing, removing and updating all
 - **An update names no version.** It moves a package to the best there is to install of it, and
   is never how a version is chosen. It does not move a package to an older version: where all
   there is to install of a package is older than what is installed, the package stays as it
-  is, as under Which answer is best.
+  is. Nor does it move a package past the first repository that has it: where that repository
+  has nothing newer, the package stays, whatever a later repository has. Both are as under
+  Which answer is best.
 - **The order of the operations.** What is installed comes first, each package after what it
   needs, and then what is removed, each package before what it needs. Otherwise they are in the
   order of their names, and so are packages that need each other.
@@ -1721,9 +1729,10 @@ brought.
   the best first; and the update, if there is one.
   - **The best** is as the policy `updated` has it: one of a repository that comes first in the
     trust list, and of those of one repository a newer version.
-  - **The update** is the best candidate that is not older than the installed package, where it
-    is another version than the one installed and the installed one is not frozen. Where there
-    are only older ones, there is none. It is what an update would try: whether what it needs can
+  - **The update** is the best candidate, where it is newer than the installed package and the
+    installed one is not frozen. The best is of the first repository that has the name: where
+    that repository has nothing newer, there is no update, whatever a later one has. It is what
+    an update would try: whether what it needs can
     be had is what proposing the update says.
   - A name that nothing is installed of and no repository has a package of is `no-such-package`.
 - **Every name** that is installed, or that there is a package to install of, is listed in the
@@ -1744,9 +1753,9 @@ brought.
     and it is listed because a build of it is installed, it is that build.
   - **How a release stands** to what is installed is `installed`, for the release the installed
     build is of, `newer` or `older`. Where nothing of the name is installed, it stands no way.
-  - **The update** is as for how a name stands: the best there is to install that is not older
-    than the installed build, where its version with its build time is not the installed one's
-    and the installed package is not frozen. So
+  - **The update** is as for how a name stands: the best there is to install, where its
+    version with its build time is newer than the installed one's and the installed package is
+    not frozen. So
     another build of the installed release is an update, and the release an update would move
     to is then the installed one. With nothing installed there is none.
   - **A release is found by a version that was typed.** One without a build time names the
