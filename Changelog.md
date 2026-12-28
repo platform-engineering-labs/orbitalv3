@@ -3,6 +3,18 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.7.0 - 2026-12-28
+
+Changed:
+
+- **`ops repo reset` is gone: `ops repo init --force` (`-f`) empties a repository that already
+  exists.** It asks first, and it works by address as well as by a tree's repository name.
+  Without `--force`, a repository that exists is left alone, as before. A store that holds
+  something other than a repository is never emptied, forced or not. The library keeps
+  `init` and `reset` as two functions.
+- **`ops tree destroy --nuke` is now `--purge`**, and the library's `Orbital::nuke` and
+  `Tree::nuke` are `purge`.
+
 ## v0.6.1 - 2026-12-26
 
 Changed:

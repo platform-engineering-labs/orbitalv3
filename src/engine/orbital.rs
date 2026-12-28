@@ -973,14 +973,14 @@ impl Orbital {
     }
 
     /// Destroy the tree and everything in its directory: see
-    /// [`Tree::nuke`]. It is forgotten in the registry as
+    /// [`Tree::purge`]. It is forgotten in the registry as
     /// [`Orbital::destroy`] forgets it.
-    pub fn nuke(self) -> Result<()> {
+    pub fn purge(self) -> Result<()> {
         // whether the tree may be destroyed, and forgotten, is said before
         // anything is deleted
-        self.tree.nukeable()?;
+        self.tree.purgeable()?;
         let registered = registered(&self.registry, self.tree.root())?;
-        self.tree.nuke()?;
+        self.tree.purge()?;
         forget(registered)
     }
 

@@ -217,7 +217,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             );
             Ok(())
         }
-        cli::Tree::Destroy { name, nuke } => {
+        cli::Tree::Destroy { name, purge } => {
             // What sudo runs for somebody is told the tree, and asks no
             // registry which it is: the registry is of who asked.
             // So is a tree that was named by where it is.
@@ -229,8 +229,8 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                     cli.yes,
                     &format!("Destroy the tree at {}?", path.display()),
                 )?;
-                match nuke {
-                    true => orbital.nuke()?,
+                match purge {
+                    true => orbital.purge()?,
                     false => orbital.destroy()?,
                 }
                 out.say(json!({"destroyed": path.display().to_string()}), |_| {
@@ -239,7 +239,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 return Ok(());
             }
             let registered = registry()?.resolve(name.as_deref())?;
-            let what = match nuke {
+            let what = match purge {
                 true => "and delete everything in its directory",
                 false => "(its installed packages and Orbital's own data)",
             };
@@ -259,8 +259,8 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                     registered.path.display()
                 ),
             )?;
-            match nuke {
-                true => orbital.nuke()?,
+            match purge {
+                true => orbital.purge()?,
                 false => orbital.destroy()?,
             }
             out.say(

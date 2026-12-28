@@ -365,8 +365,8 @@ impl Tree {
     /// [`Error::InvalidRequest`] for a tree whose directory is `/`, which
     /// is never deleted: with nothing deleted.
     #[cfg(unix)]
-    pub fn nuke(self) -> Result<()> {
-        let real = self.nukeable()?;
+    pub fn purge(self) -> Result<()> {
+        let real = self.purgeable()?;
         fs::remove_dir_all(&real).map_err(io_at(&real))?;
         log::info!(
             "destroyed tree at {} and everything in it",
@@ -379,7 +379,7 @@ impl Tree {
     /// opened to be changed, and its directory is not `/`. Gives the
     /// directory that would be deleted.
     #[cfg(unix)]
-    pub(crate) fn nukeable(&self) -> Result<PathBuf> {
+    pub(crate) fn purgeable(&self) -> Result<PathBuf> {
         self.writable()?;
         let real = fs::canonicalize(&self.root).map_err(io_at(&self.root))?;
         if real.parent().is_none() {

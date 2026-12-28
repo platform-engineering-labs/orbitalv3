@@ -2030,7 +2030,7 @@ mod obtaining {
         // put there goes too
         let orbital = open().init(&config).unwrap();
         assert!(root.join("bin/mine").is_file());
-        orbital.nuke().unwrap();
+        orbital.purge().unwrap();
         assert!(!root.exists());
 
         // a tree that the registry has is forgotten there when it is
@@ -2075,7 +2075,7 @@ mod obtaining {
         for whole in [false, true] {
             let orbital = open().registry(&kept).writable().open().unwrap();
             match whole {
-                true => orbital.nuke().unwrap(),
+                true => orbital.purge().unwrap(),
                 false => orbital.destroy().unwrap(),
             }
             assert!(!open().ready());
@@ -2091,12 +2091,12 @@ mod obtaining {
             registry.switch(&name).unwrap();
         }
         drop(registry);
-        open().writable().open().unwrap().nuke().unwrap();
+        open().writable().open().unwrap().purge().unwrap();
 
         // one that was opened to read is not destroyed
         drop(open().init(&config).unwrap());
         assert_eq!(
-            open().open().unwrap().nuke().unwrap_err().code(),
+            open().open().unwrap().purge().unwrap_err().code(),
             "read-only"
         );
         assert_eq!(
@@ -2138,7 +2138,7 @@ mod obtaining {
             for whole in [false, true] {
                 let reader = open(which).open().unwrap();
                 let refused = match whole {
-                    true => reader.nuke(),
+                    true => reader.purge(),
                     false => reader.destroy(),
                 };
                 assert_eq!(refused.unwrap_err().code(), "read-only");

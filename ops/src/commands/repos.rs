@@ -287,43 +287,55 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
         // by where it is to be: no tree is needed to make a repository
         cli::Repo::Init {
             name: Some(address),
+            force,
         } if address.contains("://") => {
             let address: orbital::repository::Address = parse(address)?;
             let entry = TrustEntry::new(address, Default::default());
             let online = orbital::engine::Online::new()?;
-            orbital::engine::Backends::operations(&online, &entry)?.init()?;
+            let operations = orbital::engine::Backends::operations(&online, &entry)?;
+            let name = entry.repository().to_string();
+            let emptied = init(
+                cli,
+                out,
+                &name,
+                *force,
+                || operations.init(),
+                || operations.reset(),
+            )?;
+            let key = if emptied { "emptied" } else { "made" };
             out.say(
-                json!({"made": entry.repository().to_string(), "address": entry.address.to_string()}),
+                json!({key: name, "address": entry.address.to_string()}),
                 |out| {
                     format!(
-                        "Created repository {} at {}",
-                        out.name(&entry.repository().to_string()),
+                        "{} repository {} at {}",
+                        if emptied { "Emptied" } else { "Created" },
+                        out.name(&name),
                         entry.address
                     )
                 },
             );
             Ok(())
         }
-        cli::Repo::Init { name } => {
+        cli::Repo::Init { name, force } => {
             let orbital = reading(cli, out)?;
             let name = named(&orbital, name.as_deref())?;
-            orbital.repository(&name)?.init()?;
-            out.say(json!({"made": name.to_string()}), |out| {
-                format!("Created repository {}", out.name(&name.to_string()))
-            });
-            Ok(())
-        }
-        cli::Repo::Reset { name } => {
-            let orbital = reading(cli, out)?;
-            let name = named(&orbital, name.as_deref())?;
-            confirm(
+            let repository = orbital.repository(&name)?;
+            let name = name.to_string();
+            let emptied = init(
+                cli,
                 out,
-                cli.yes,
-                &format!("Delete everything in repository {name}?"),
+                &name,
+                *force,
+                || repository.init(),
+                || repository.reset(),
             )?;
-            orbital.repository(&name)?.reset()?;
-            out.say(json!({"emptied": name.to_string()}), |out| {
-                format!("Emptied repository {}", out.name(&name.to_string()))
+            let key = if emptied { "emptied" } else { "made" };
+            out.say(json!({key: name}), |out| {
+                format!(
+                    "{} repository {}",
+                    if emptied { "Emptied" } else { "Created" },
+                    out.name(&name)
+                )
             });
             Ok(())
         }
@@ -393,5 +405,35 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             });
             Ok(())
         }
+    }
+}
+
+/// Make a repository, or with `force` empty the one that is there, after
+/// asking. Says whether one was emptied. Nothing is deleted from a store that
+/// is not a repository, forced or not.
+fn init(
+    cli: &Cli,
+    out: &Out,
+    name: &str,
+    force: bool,
+    make: impl FnOnce() -> orbital::Result<()>,
+    empty: impl FnOnce() -> orbital::Result<()>,
+) -> Result<bool> {
+    match make() {
+        Ok(()) => Ok(false),
+        Err(orbital::Error::RepositoryExists(_)) if force => {
+            confirm(
+                out,
+                cli.yes,
+                &format!("Repository {name} already exists. Delete everything in it?"),
+            )?;
+            empty()?;
+            Ok(true)
+        }
+        Err(orbital::Error::RepositoryExists(said)) => Err(orbital::Error::RepositoryExists(
+            format!("{said}: use --force to delete everything in it"),
+        )
+        .into()),
+        Err(other) => Err(other.into()),
     }
 }

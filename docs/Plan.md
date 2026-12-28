@@ -93,10 +93,10 @@ Layers 1 and 4 do no I/O. Layer 2 comes after layer 1 because the bootstrap reco
 signature action, which layer 1 defines.
 
 **Releases.** orbital: v0.1.0 and v0.2.0 on 2026-12-23, and v0.3.0, v0.4.0, v0.5.0, v0.5.1,
-v0.5.2 and v0.6.0 on 2026-12-24. orbital-go: v0.4.0 on 2026-12-24, its first, numbered to match
+v0.5.2 and v0.6.0 on 2026-12-24, and v0.6.1 on 2026-12-26. orbital-go: v0.4.0 on 2026-12-24, its first, numbered to match
 orbital; no v0.5.x, since no library code changed in those; v0.6.0, with orbital's; and v0.7.0
 the same day, which changed only how the Go module is built and has no orbital beside it, so
-the two are numbered apart from there. opki: v0.3.0 on 2026-12-23, and
+the two are numbered apart from there; and v0.7.1 on 2026-12-26, with orbital v0.6.1. opki: v0.3.0 on 2026-12-23, and
 v0.4.0 and v0.4.1 on 2026-12-24. pelz: v0.1.0 on 2026-12-21 and v0.2.0 on 2026-12-24. What each
 release of orbital changed is in [Changelog.md](../Changelog.md).
 

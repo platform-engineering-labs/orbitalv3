@@ -2228,6 +2228,10 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
 - **A repository is made by where it is to be,** with `repo init` and an address, which needs no
   tree: a repository is somebody's before it is any tree's. It is made by its name too, for one
   of a tree's, where the tree's entry says it is published to.
+  - One that is there already is `repository-exists`, and is left as it is. With `--force` it
+    is emptied instead, after asking: everything in it is deleted, and it is a repository with
+    nothing in it. This is the only command that empties a repository.
+  - What is in a store that is no repository is never deleted, forced or not.
 - **What makes a tree** registers it under a name, and makes it the current tree where there is
   none. A new tree has no repositories until one is added.
 - **Signing keys** are the user's, in the user's key store, and never a tree's. An archive is
@@ -2276,7 +2280,7 @@ The commands:
 | transactions | `transaction list`, `show`, `retry`, `abandon`, `reverse` |
 | the cache | `cache clean`, `clear` |
 | a tree's repositories | `repo add`, `remove`, `list`, `contents` |
-| a repository | `repo init`, `reset`, `prune`, `check`, `repair`, `gc`, and `publish`, `yank`, `channel add`, `channel remove` |
+| a repository | `repo init`, `prune`, `check`, `repair`, `gc`, and `publish`, `yank`, `channel add`, `channel remove` |
 | archives | `opkg build`, `sign`, `info`, `contents`, `extract`, `validate` |
 | signing keys | `keypair import`, `list`, `remove` |
 | programs fetched before there is an `ops` | `bootstrap publish`, `list`, `remove` |

@@ -307,7 +307,7 @@ pub enum Tree {
         name: Option<String>,
         /// Delete the whole directory, including files Orbital did not install.
         #[arg(long)]
-        nuke: bool,
+        purge: bool,
     },
     /// Show or change the tree's configuration.
     Config {
@@ -416,18 +416,18 @@ pub enum Repo {
     ///
     /// or give the name of one of the tree's repositories to create it at that repository's
     /// publish address.
+    ///
+    /// A repository that already exists is left alone unless --force is given, which deletes
+    /// everything in it and leaves it empty.
     #[command(verbatim_doc_comment)]
     Init {
         /// Address to create the repository at (s3:// or file://, ending in publisher/name),
         /// or one of the tree's repositories as publisher/name [default: the tree's only repository].
         #[arg(value_name = "ADDRESS | PUBLISHER/NAME")]
         name: Option<String>,
-    },
-    /// Delete everything in a repository, leaving it empty.
-    Reset {
-        /// Repository, as publisher/name [default: the tree's only repository].
-        #[arg(value_name = "PUBLISHER/NAME")]
-        name: Option<String>,
+        /// If the repository already exists, delete everything in it.
+        #[arg(short, long)]
+        force: bool,
     },
     /// Delete old package versions, keeping as many as the repository's prune setting.
     Prune(OfRepository),

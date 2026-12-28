@@ -316,6 +316,38 @@ fn a_package_is_built_signed_and_published() {
         json(&ops(home.path(), &["--json", "repo", "init", &elsewhere]))["error"]["code"],
         "repository-exists"
     );
+    // one that is there is emptied where that is forced, after asking
+    let asked = ops(home.path(), &["repo", "init", &elsewhere, "--force"]);
+    assert_ne!(asked.code, 0);
+    std::fs::write(home.path().join("made/a.example/other/kept"), "").unwrap();
+    let emptied = json(&ops(
+        home.path(),
+        &["--yes", "--json", "repo", "init", &elsewhere, "-f"],
+    ));
+    assert_eq!(emptied["emptied"], "a.example/other");
+    assert!(home.path().join("made/a.example/other/.ops").exists());
+    assert!(!home.path().join("made/a.example/other/kept").exists());
+    // forced or not, one that is not there is made
+    let forced = format!("file://{}", at("made/a.example/forced"));
+    assert_eq!(
+        json(&ops(
+            home.path(),
+            &["--json", "repo", "init", &forced, "--force"]
+        ))["made"],
+        "a.example/forced"
+    );
+    // and what is in a store that is no repository is never deleted
+    std::fs::create_dir_all(home.path().join("made/a.example/theirs")).unwrap();
+    std::fs::write(home.path().join("made/a.example/theirs/file"), "").unwrap();
+    let theirs = format!("file://{}", at("made/a.example/theirs"));
+    assert_eq!(
+        json(&ops(
+            home.path(),
+            &["--yes", "--json", "repo", "init", &theirs, "--force"]
+        ))["error"]["code"],
+        "invalid-repository"
+    );
+    assert!(home.path().join("made/a.example/theirs/file").exists());
     // a web server is read and not published to: none is made there
     let web = ops(
         home.path(),
