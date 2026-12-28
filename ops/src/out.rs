@@ -174,3 +174,80 @@ pub fn bytes(count: u64) -> String {
         _ => format!("{value:.1} {}", UNITS[unit]),
     }
 }
+
+/// JSON that was written with no whitespace, laid out for a person: a field
+/// or an element to a line, two spaces in for each object or array it is
+/// within. Nothing is read into a value, so every field stays where it was
+/// written.
+pub fn indented(json: &str) -> String {
+    let mut out = String::with_capacity(json.len() * 2);
+    let mut depth = 0usize;
+    let (mut in_string, mut escaped) = (false, false);
+    let mut chars = json.chars().peekable();
+    let line = |out: &mut String, depth: usize| {
+        out.push('\n');
+        out.push_str(&"  ".repeat(depth));
+    };
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                out.push(c);
+            }
+            '{' | '[' => {
+                out.push(c);
+                // one with nothing in it stays on its line
+                match chars.peek() {
+                    Some('}' | ']') => out.push(chars.next().unwrap_or(c)),
+                    _ => {
+                        depth += 1;
+                        line(&mut out, depth);
+                    }
+                }
+            }
+            '}' | ']' => {
+                depth = depth.saturating_sub(1);
+                line(&mut out, depth);
+                out.push(c);
+            }
+            ',' => {
+                out.push(c);
+                line(&mut out, depth);
+            }
+            ':' => out.push_str(": "),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::indented;
+
+    #[test]
+    fn json_is_laid_out_with_its_fields_where_they_were() {
+        let written = r#"{"v":1,"name":"a","s":"x:{[,\"]}","none":{},"list":[1,[],{"k":"v"}]}"#;
+        let laid_out = indented(written);
+        assert_eq!(
+            laid_out,
+            "{\n  \"v\": 1,\n  \"name\": \"a\",\n  \"s\": \"x:{[,\\\"]}\",\n  \"none\": {},\n  \"list\": [\n    1,\n    [],\n    {\n      \"k\": \"v\"\n    }\n  ]\n}"
+        );
+        // it says what was written, and nothing else
+        let (a, b): (serde_json::Value, serde_json::Value) = (
+            serde_json::from_str(written).unwrap(),
+            serde_json::from_str(&laid_out).unwrap(),
+        );
+        assert_eq!(a, b);
+    }
+}

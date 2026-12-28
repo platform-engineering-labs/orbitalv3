@@ -188,10 +188,11 @@ fn show(out: &Out, proposal: &Proposal) {
 /// Show a proposal, ask, and apply it.
 fn carry_out(cli: &Cli, out: &Out, orbital: &mut Orbital, proposal: &Proposal) -> Result<()> {
     if proposal.is_noop() {
-        out.say(
-            json!({"transaction": null, "operations": [], "marked": []}),
-            |_| "Nothing to do".to_string(),
-        );
+        // as a change that was applied is said, with nothing in it
+        let mut value = proposal_json(proposal);
+        value["transaction"] = Value::Null;
+        value["marked"] = json!([]);
+        out.say(value, |_| "Nothing to do".to_string());
         return Ok(());
     }
     if !out.is_json() {
@@ -321,12 +322,14 @@ fn contents_json(manifest: &orbital::Manifest) -> Value {
         .filter_map(|action| {
             let path = action.path()?.to_string();
             Some(match action {
-                orbital::Action::Dir(_) => json!({"kind": "dir", "path": path}),
+                orbital::Action::Dir(_) => {
+                    json!({"kind": "dir", "path": path, "size": null, "target": null})
+                }
                 orbital::Action::File(file) => {
-                    json!({"kind": "file", "path": path, "size": file.size})
+                    json!({"kind": "file", "path": path, "size": file.size, "target": null})
                 }
                 orbital::Action::SymLink(link) => {
-                    json!({"kind": "symlink", "path": path, "target": link.target.to_string()})
+                    json!({"kind": "symlink", "path": path, "size": null, "target": link.target.to_string()})
                 }
                 orbital::Action::Signature(_) => return None,
             })

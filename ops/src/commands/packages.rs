@@ -300,6 +300,8 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                 .iter()
                 .flat_map(|release| release.builds())
                 .collect();
+            // only where every build was asked for, and null otherwise
+            value["versions"] = Value::Null;
             if *builds {
                 value["versions"] = every
                     .iter()

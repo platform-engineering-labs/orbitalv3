@@ -313,15 +313,17 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
                 let uri = place.uri(&key);
                 builds.push((platform, file, key, uri));
             }
-            let said = |did: &str| {
-                json!({ did: builds.iter().map(|(platform, file, _, uri)| json!({
+            // the same whether it was published or would be: a dry run says
+            // that it is one
+            let said = |dry_run: bool| {
+                json!({ "published": builds.iter().map(|(platform, file, _, uri)| json!({
                     "platform": platform.to_string(),
                     "file": file.display().to_string(),
                     "uri": uri,
-                })).collect::<Vec<_>>(), "name": name, "version": version })
+                })).collect::<Vec<_>>(), "name": name, "version": version, "dry_run": dry_run, "withdrawn": [] })
             };
             if *dry_run {
-                out.say(said("would_publish"), |_| {
+                out.say(said(true), |_| {
                     builds
                         .iter()
                         .map(|(platform, file, _, uri)| {
@@ -374,7 +376,7 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
                 }
             })?;
             delete(&place, &withdrawn)?;
-            let mut value = said("published");
+            let mut value = said(false);
             value["withdrawn"] = json!(withdrawn.iter().map(|(v, _)| v).collect::<Vec<_>>());
             out.say(value, |out| {
                 let mut lines = vec![format!(

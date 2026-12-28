@@ -249,9 +249,11 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                     true => orbital.purge()?,
                     false => orbital.destroy()?,
                 }
-                out.say(json!({"destroyed": path.display().to_string()}), |_| {
-                    format!("Destroyed the tree at {}", path.display())
-                });
+                // no name: the registry was not asked which tree this is
+                out.say(
+                    json!({"name": null, "path": path.display().to_string()}),
+                    |_| format!("Destroyed the tree at {}", path.display()),
+                );
                 return Ok(());
             }
             let registered = registry()?.resolve(name.as_deref())?;
@@ -276,7 +278,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 false => orbital.destroy()?,
             }
             out.say(
-                json!({"destroyed": registered.name.to_string(), "path": registered.path.display().to_string()}),
+                json!({"name": registered.name.to_string(), "path": registered.path.display().to_string()}),
                 |out| format!("Destroyed tree {}", out.name(registered.name.as_str())),
             );
             Ok(())

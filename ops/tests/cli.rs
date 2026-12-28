@@ -427,7 +427,9 @@ fn a_package_is_built_signed_and_published() {
     // one is made by where it is to be, too, which needs no tree
     let elsewhere = format!("file://{}", at("made/a.example/other"));
     let made = json(&ops(home.path(), &["--json", "repo", "init", &elsewhere]));
-    assert_eq!(made["made"], "a.example/other");
+    assert_eq!(made["repository"], "a.example/other");
+    assert_eq!(made["emptied"], false);
+    assert_eq!(made["address"], elsewhere);
     assert!(home.path().join("made/a.example/other/.ops").exists());
     assert_eq!(
         json(&ops(home.path(), &["--json", "repo", "init", &elsewhere]))["error"]["code"],
@@ -441,7 +443,8 @@ fn a_package_is_built_signed_and_published() {
         home.path(),
         &["--yes", "--json", "repo", "init", &elsewhere, "-f"],
     ));
-    assert_eq!(emptied["emptied"], "a.example/other");
+    assert_eq!(emptied["repository"], "a.example/other");
+    assert_eq!(emptied["emptied"], true);
     assert!(home.path().join("made/a.example/other/.ops").exists());
     assert!(!home.path().join("made/a.example/other/kept").exists());
     // forced or not, one that is not there is made
@@ -450,7 +453,7 @@ fn a_package_is_built_signed_and_published() {
         json(&ops(
             home.path(),
             &["--json", "repo", "init", &forced, "--force"]
-        ))["made"],
+        ))["repository"],
         "a.example/forced"
     );
     // and what is in a store that is no repository is never deleted
@@ -682,9 +685,11 @@ fn a_program_is_placed_by_what_it_is_for() {
     );
     let said: Value = serde_json::from_slice(&said.stdout).unwrap();
     assert_eq!(said["version"], "1.4.0");
-    assert_eq!(said["would_publish"][0]["platform"], format!("{os}-{arch}"));
+    assert_eq!(said["dry_run"], true);
+    assert!(said["withdrawn"].as_array().unwrap().is_empty());
+    assert_eq!(said["published"][0]["platform"], format!("{os}-{arch}"));
     assert_eq!(
-        said["would_publish"][0]["uri"],
+        said["published"][0]["uri"],
         format!("https://hub.example/get/{os}-{arch}/ops@1.4.0")
     );
     assert!(!home.path().join("get").exists());

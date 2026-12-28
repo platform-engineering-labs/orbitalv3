@@ -305,9 +305,8 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                 || operations.init(),
                 || operations.reset(),
             )?;
-            let key = if emptied { "emptied" } else { "made" };
             out.say(
-                json!({key: name, "address": entry.address.to_string()}),
+                json!({"repository": name, "address": entry.address.to_string(), "emptied": emptied}),
                 |out| {
                     format!(
                         "{} repository {} at {}",
@@ -323,6 +322,9 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             let orbital = reading(cli, out)?;
             let name = named(&orbital, name.as_deref())?;
             let repository = orbital.repository(&name)?;
+            // where it is published to, which is where it is made
+            let entry = repository.entry();
+            let address = entry.publish.as_ref().unwrap_or(&entry.address).to_string();
             let name = name.to_string();
             let emptied = init(
                 cli,
@@ -332,14 +334,16 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                 || repository.init(),
                 || repository.reset(),
             )?;
-            let key = if emptied { "emptied" } else { "made" };
-            out.say(json!({key: name}), |out| {
-                format!(
-                    "{} repository {}",
-                    if emptied { "Emptied" } else { "Created" },
-                    out.name(&name)
-                )
-            });
+            out.say(
+                json!({"repository": name, "address": address, "emptied": emptied}),
+                |out| {
+                    format!(
+                        "{} repository {}",
+                        if emptied { "Emptied" } else { "Created" },
+                        out.name(&name)
+                    )
+                },
+            );
             Ok(())
         }
         cli::Repo::Clean { of, keep } => {

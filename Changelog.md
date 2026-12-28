@@ -3,6 +3,31 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.8.0 - 2026-12-28
+
+Changed, in what `ops --json` says. A command now says the same keys every time: a value there
+is none of is `null`, an empty list is `[]`, and no key is left out or named for what happened.
+Most commands did so already. These did not, and changed:
+
+- `ops repo init` says `repository`, `address` and `emptied` (true or false). It said `made`
+  or `emptied`, with the repository's name under whichever it was, and `address` only where
+  one was given.
+- `ops tree destroy` says `name` and `path`, the name `null` where the tree was given by
+  `--tree`. It said `destroyed`, which was the name in one case and the path in the other.
+- `ops bootstrap publish` says `published`, `dry_run` and `withdrawn` always. A dry run said
+  `would_publish` in the place of `published`, and no `withdrawn`.
+- `ops status` says `versions` always: `null` without `--builds`.
+- `ops contents` and `ops opkg contents` say `size` and `target` for every entry, `null` where
+  an entry has none.
+- A change that had nothing to do says `fetch` and `marks`, empty, as one that was applied
+  does.
+
+Fixed:
+
+- `ops opkg dump` printed the manifest's fields in alphabetical order. It prints them in the
+  order they are written in: the header's fields, ending with `requirements` and `metadata`,
+  and then `actions`, each action beginning with its `type`.
+
 ## v0.7.0 - 2026-12-28
 
 Added:

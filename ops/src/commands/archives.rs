@@ -149,12 +149,13 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
         }
         cli::Opkg::Dump { archive } => {
             let manifest = opened(archive)?.manifest().clone();
-            // as the archive has it, laid out for reading
-            let stored: serde_json::Value = serde_json::from_str(&manifest.to_json())
-                .map_err(|error| Failure::Usage(format!("{}: {error}", archive.display())))?;
-            out.say(stored.clone(), |_| {
-                serde_json::to_string_pretty(&stored).unwrap_or_default()
-            });
+            // as the archive has it, its fields in the order they are
+            // written in: laid out for a person, and as it is for a program
+            let stored = manifest.to_json();
+            match out.is_json() {
+                true => println!("{stored}"),
+                false => println!("{}", crate::out::indented(&stored)),
+            }
             Ok(())
         }
         cli::Opkg::Contents { archive } => {

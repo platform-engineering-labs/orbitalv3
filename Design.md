@@ -2197,6 +2197,12 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
   person, or with `--json` as one JSON value, on one line, for a program. What is said along the
   way, progress and warnings and what is logged, goes to standard error, so that standard
   output is the answer and nothing else.
+  - **The JSON a command says has the same keys every time,** whatever it found. A value there
+    is none of is `null`, and a list or a map with nothing in it is `[]` or `{}`: no key is
+    left out, and no key is named for what happened. So a program reads a key without asking
+    first whether it is there. This is of what `ops` says, and not of what is stored: a
+    manifest leaves out a field that is absent, as "Writing" has it, since what is signed is
+    written one way.
   - **An error** is said on standard error as `error: ` and what the engine says of it. With
     `--json` it is said on standard output, as `{"error": {"code": …, "message": …}}`, where the
     code is the error's own, as the library has it.
