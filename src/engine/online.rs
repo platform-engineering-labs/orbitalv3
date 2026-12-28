@@ -166,6 +166,17 @@ impl<L> Online<L> {
                     "is an S3 address, but this build lacks the `s3` feature",
                 ));
             }
+            #[cfg(feature = "gcs")]
+            Some("gs") => Client::Write(Rc::new(crate::repository::GcsStore::new(
+                uri,
+                crate::repository::GcsCredentials::Ambient,
+            )?)),
+            #[cfg(not(feature = "gcs"))]
+            Some("gs") => {
+                return Err(bad(
+                    "is a Google Cloud Storage address, but this build lacks the `gcs` feature",
+                ));
+            }
             _ => return Err(bad("has an unsupported URL scheme")),
         };
         self.clients.borrow_mut().insert(key, client.clone());
@@ -198,14 +209,14 @@ impl<L: Lookup> Fetcher for Online<L> {
         let (base, key) = parted(url)?;
         let key = &crate::repository::ObjectKey::new(key)?;
         let found = match url.split_once("://").map(|(scheme, _)| scheme) {
-            Some("https" | "http" | "s3") => match self.client(base)? {
+            Some("https" | "http" | "s3" | "gs") => match self.client(base)? {
                 Client::Read(source) => source.read(key, to)?,
                 Client::Write(store) => store.read(key, to)?,
             },
             _ => {
                 return Err(Error::InvalidRequest(
                     url.to_string(),
-                    "unsupported URL scheme: packages can be fetched from https, http and s3 URLs",
+                    "unsupported URL scheme: packages can be fetched from https, http, s3 and gs URLs",
                 ));
             }
         };

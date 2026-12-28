@@ -10,6 +10,8 @@
 //! The rules are in `Design.md`, under Repositories.
 
 mod address;
+#[cfg(feature = "gcs")]
+mod gcs;
 #[cfg(feature = "https")]
 mod https;
 mod key;
@@ -20,6 +22,8 @@ mod s3;
 mod store;
 
 pub use address::{Address, Kind, Named, RepositoryName, find};
+#[cfg(feature = "gcs")]
+pub use gcs::{GcsCredentials, GcsStore};
 #[cfg(feature = "https")]
 pub use https::{HttpAuth, HttpSource};
 pub use key::{MARKER, METADATA_FILE, ObjectKey, Prefix};

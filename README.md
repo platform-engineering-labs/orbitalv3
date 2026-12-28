@@ -22,8 +22,8 @@ ops update               # bring everything up to date
   package is named with its publisher, `platform.engineering/pkl`, and the publisher is a domain.
   Its keys are published in that domain's DNS, protected by DNSSEC, so there is no keyring to
   distribute and no central authority to trust.
-- **A repository is just files.** Host one in an S3 bucket, behind any HTTPS server, or in a
-  directory. There is no server to run.
+- **A repository is just files.** Host one in an S3 or Google Cloud Storage bucket, behind any
+  HTTPS server, or in a directory. There is no server to run.
 - **Trees keep installations apart.** A tree is a directory that packages are installed into. Have
   one for the machine in `/opt/pel`, one per project, or one per CI job, each with its own
   repositories and packages.
@@ -261,7 +261,7 @@ orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag 
 
 Building needs a C compiler and CMake, for the cryptography library.
 
-Features choose what is compiled. All are on by default except `s3` and `dns`. With none, the
+Features choose what is compiled. All are on by default except `s3`, `gcs` and `dns`. With none, the
 crate is the data model alone and does no I/O.
 
 | Feature | Adds |
@@ -272,6 +272,7 @@ crate is the data model alone and does no I/O.
 | `repository` | Repositories in a directory: metadata, channels, fetch and publish |
 | `https` | Reading a repository over HTTPS |
 | `s3` | A repository in an S3 bucket. Off by default: it brings the AWS client |
+| `gcs` | A repository in a Google Cloud Storage bucket (`gs://`). Off by default: it brings Google's client |
 | `tree` | Trees: what is installed, trust, the cache, transactions |
 | `engine` | The embedding API shown above |
 | `dns` | Looking publishers up in DNS. Off by default: it brings a resolver |

@@ -18,6 +18,8 @@ pub enum Kind {
     Https,
     /// A bucket: `s3://bucket/repos/a.example/main`.
     S3,
+    /// A bucket of Google Cloud Storage: `gs://bucket/repos/a.example/main`.
+    Gcs,
 }
 
 /// Which repository: whose it is, and its name. It is written
@@ -151,19 +153,20 @@ impl FromStr for Address {
         let kind = match scheme {
             "file" if matches!(authority, "" | "localhost") => Kind::File,
             "file" => return Err(bad("refers to another host: a file URI must be local")),
-            "https" | "s3" if authority.is_empty() => return Err(bad("has no host")),
+            "https" | "s3" | "gs" if authority.is_empty() => return Err(bad("has no host")),
             "https" => Kind::Https,
             "http" if matches!(host, "localhost" | "127.0.0.1" | "::1") => Kind::Https,
             "http" => {
                 return Err(bad("must use https: http is allowed only for localhost"));
             }
             "s3" => Kind::S3,
+            "gs" => Kind::Gcs,
             "ops" => {
                 return Err(bad(
                     "is a repository server URI, which is not supported yet",
                 ));
             }
-            _ => return Err(bad("is not a file, https or s3 URI")),
+            _ => return Err(bad("is not a file, https, s3 or gs URI")),
         };
         let uri = text.trim_end_matches('/');
         let mut parts = uri[scheme.len() + 3 + authority.len()..].rsplit('/');

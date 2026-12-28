@@ -15,7 +15,7 @@ use opki::{
 };
 use orbital::{
     Arch, Os, Platform,
-    repository::{FsStore, ObjectKey, S3Credentials, S3Store, Store},
+    repository::{FsStore, GcsCredentials, GcsStore, ObjectKey, S3Credentials, S3Store, Store},
     tree::{KeyStore, user_dir},
 };
 use serde_json::json;
@@ -107,13 +107,17 @@ impl Place {
                 Box::new(S3Store::new(to, S3Credentials::Ambient)?),
                 format!("https://{rest}"),
             ),
+            Some(("gs", rest)) => (
+                Box::new(GcsStore::new(to, GcsCredentials::Ambient)?),
+                format!("https://{rest}"),
+            ),
             Some(("file", rest)) => (
                 Box::new(FsStore::new(rest.strip_prefix("localhost").unwrap_or(rest))),
                 to.to_string(),
             ),
             _ => {
                 return Err(usage(format!(
-                    "invalid destination {to}: expected an s3:// or file:// address"
+                    "invalid destination {to}: expected an s3://, gs:// or file:// address"
                 )));
             }
         };

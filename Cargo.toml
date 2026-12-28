@@ -1,6 +1,6 @@
 [package]
 name = "orbital"
-version = "0.10.1"
+version = "0.11.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "A developer-friendly packaging system: signed archives and metadata, bucket repositories, and public keys distributed through DNS"
@@ -23,6 +23,17 @@ s3 = [
     "dep:aws-config",
     "dep:aws-credential-types",
     "dep:aws-sdk-s3",
+    "dep:tokio",
+]
+# A repository in a Google Cloud Storage bucket. This brings Google's own
+# client, which is large and runs on tokio, so it is not on unless it is
+# asked for.
+gcs = [
+    "https",
+    "dep:google-cloud-storage",
+    "dep:google-cloud-auth",
+    "dep:google-cloud-gax",
+    "dep:serde_json",
     "dep:tokio",
 ]
 # The engine: what makes the rest one thing, for a program that embeds the
@@ -79,8 +90,13 @@ rustls-native-certs = { version = "0.8", optional = true }
 # profiles, SSO and roles.
 aws-config = { version = "1.15.0", features = ["behavior-version-latest"], optional = true }
 aws-sdk-s3 = { version = "1.166.0", optional = true }
-tokio = { version = "1.55.0", default-features = false, features = ["rt"], optional = true }
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "time"], optional = true }
 aws-credential-types = { version = "1.4.0", optional = true }
+# Google's client for Cloud Storage, with its whole chain of credentials: a
+# key file, what `gcloud` set up, a workload identity, and a machine's own.
+google-cloud-storage = { version = "1.23.0", optional = true }
+google-cloud-auth = { version = "1.20.0", optional = true }
+google-cloud-gax = { version = "1", optional = true }
 # The ids of transactions: KSUIDs to 4 ms, in this crate's layout, which the
 # Go implementation writes to match.
 svix-ksuid = { version = "0.11", default-features = false, optional = true }

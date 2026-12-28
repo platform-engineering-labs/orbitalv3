@@ -1,6 +1,6 @@
 [package]
 name = "ops"
-version = "0.10.1"
+version = "0.11.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "The command line of Orbital: a developer-friendly packaging system"
@@ -28,7 +28,7 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 dialoguer = "0.12.1"
 indicatif = "0.18.6"
 log = { version = "0.4.35", features = ["std"] }
-orbital = { path = "..", features = ["dns", "s3"] }
+orbital = { path = "..", features = ["dns", "gcs", "s3"] }
 # The error-code convention, for what is said of an error to a program.
 pelz = { git = "https://github.com/platform-engineering-labs/pelz", tag = "v0.2.0" }
 serde = { version = "1.0.230", features = ["derive"] }

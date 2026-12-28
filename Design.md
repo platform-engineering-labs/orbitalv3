@@ -737,7 +737,7 @@ A repository is where a publisher keeps packages for others to install. It holds
 one publisher, and says which of them are in which channel.
 
 This section has the rules for what a repository holds and for how it is changed and read, in a
-directory, over HTTPS and in an S3 bucket.
+directory, over HTTPS, in an S3 bucket and in a bucket of Google Cloud Storage.
 
 ### Names and layout
 
@@ -768,7 +768,8 @@ directory, over HTTPS and in an S3 bucket.
   - `file://`, with no host or `localhost`: a directory.
   - `https://`: a server, which is read. `http://` is taken for `localhost`, `127.0.0.1` and
     `::1` alone.
-  - `s3://`: a bucket.
+  - `s3://`: a bucket of S3.
+  - `gs://`: a bucket of Google Cloud Storage, written as Google's own tools write one.
 - **Anything else is `invalid-repository`:** another scheme, no host or bucket, a directory on
   another machine, a user, a query, a fragment, a space or a control character, or a path that
   does not end in a publisher and a name. So is `ops://`, a repository server's, which cannot be
@@ -968,6 +969,36 @@ A repository can be kept in a bucket of AWS's S3, and read and written there.
   is aborted.
 - **For whatever serves the bucket,** metadata and the `.ops` file are written with
   `Cache-Control: no-cache`, and an archive with `public, max-age=31536000, immutable`.
+
+### In a bucket of Google Cloud Storage
+
+A repository can be kept in a bucket of Google Cloud Storage, and read and written there: it is
+the store an S3 bucket is, with the same objects under the same keys.
+
+- **The URL** of a repository is `gs://`, the bucket and a path, which is the repository's root.
+  A URL with a user, a query or a fragment is `invalid-repository`, and so is `gcs://`: the
+  scheme is the one Google's tools write. Nothing about the bucket is configured, and where it
+  is is not asked.
+- **Credentials** are what the machine has, or the key of a service account, and are given to
+  what uses the bucket. What the machine has is what Google's tools find: the file
+  `GOOGLE_APPLICATION_CREDENTIALS` names, what `gcloud` set up for applications, a workload
+  identity, or the account of a machine that runs at Google.
+  - A machine with none reads as anybody may, and writing is `access-denied`. One has none
+    where no file says who is asking and nothing answers for an account of the machine's own.
+  - A machine with credentials that cannot be used is `access-denied`. They are not taken for
+    none.
+- **The version of metadata** is its generation, the number Cloud Storage gives each version
+  of an object, written as a decimal number. Metadata is written on the condition that there
+  is no object, where there was none, and that the object is the generation that was read,
+  where there was one, and Cloud Storage refuses the write if that does not hold. A version
+  that is no number is one the object is not.
+- **What Cloud Storage answers:** not found is no object. Denied is no object to a reader with
+  no credentials, and `access-denied` to one with credentials.
+- **What may be needed:** to read, getting objects and listing them. To publish, also creating
+  and deleting objects.
+- **An archive that is large** is sent in parts by Google's client, which takes up where it
+  was if a part fails.
+- **For whatever serves the bucket,** the `Cache-Control` of each object is as in S3.
 
 ### Changing a repository
 
@@ -1874,7 +1905,7 @@ found, and what it cannot be installed beside is said.
 - **Bringing a file** reads its header, and nothing more.
   - A path, and a `file://` URL, are the file where it is.
   - Any other URL is fetched first, by what reaches outside the tree, to a place that is kept
-    while Orbital is open on the tree. Over `https://`, and from a bucket with `s3://`, it is
+    while Orbital is open on the tree. Over `https://`, and from a bucket with `s3://` or `gs://`, it is
     read as an object of a repository is. A URL that has nothing is `no-such-package`.
   - What is not an archive is `invalid-archive`.
 - **Proposing with files.** Each file's header joins what there is to install, ahead of every
@@ -2339,7 +2370,8 @@ where a script can find it and check it. `ops bootstrap` publishes such a progra
   `major.minor.patch`, with or without a `v` before it, so that a script can compare versions as
   three numbers.
 - **Where it is fetched from** is said, or follows from where it is put: a bucket that is named
-  for the host that serves it, `s3://hub.example/get`, is fetched from `https://hub.example/get`.
+  for the host that serves it, `s3://hub.example/get` or `gs://hub.example/get`, is fetched from
+  `https://hub.example/get`.
   What was taken for it is said before anything is published.
 - **Its signature** is made with the publisher's key in the user's key store, the key packages
   are signed with, and published at `<name>._sig._opki.<publisher>` with opki, with where the

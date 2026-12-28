@@ -37,7 +37,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets -- -D warnings
       # S3 is not on unless it is asked for: its tests that reach a bucket are in live.yml
-      - run: cargo clippy --all-targets --features s3 -- -D warnings
+      - run: cargo clippy --all-targets --features s3,gcs -- -D warnings
       # nor is looking a publisher up in DNS, which brings a resolver
       - run: cargo clippy --all-targets --features dns -- -D warnings
       # the command line, which is a crate of its own

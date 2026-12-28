@@ -3,6 +3,16 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.11.0 - unreleased
+
+Added:
+
+- **A repository in a Google Cloud Storage bucket**, at `gs://bucket/path`, wherever an
+  `s3://` one is taken: read, published to, made with `ops repo init`, and where
+  `ops bootstrap publish` puts programs. It uses the credentials Google's own tools find, and
+  with none a bucket is read as anybody may read it. In the library it is behind the `gcs`
+  feature, which is off unless asked for, as `GcsStore`.
+
 ## v0.10.1 - 2026-12-28
 
 Changed:
