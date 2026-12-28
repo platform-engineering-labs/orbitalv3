@@ -76,6 +76,28 @@ fn a_tree_is_made_listed_switched_to_and_destroyed() {
         &["--json", "tree", "config", "--reversible", "2"],
     ));
     assert_eq!(changed["reversible"], 2);
+    // how keys are checked is said for one run, and the tree says what it
+    // said: only `tree config` changes what the tree says
+    let run = ops(home.path(), &["--security", "offline", "list"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(run.err.contains("--security offline"), "{}", run.err);
+    let config = json(&ops(home.path(), &["--json", "tree", "config"]));
+    assert_eq!(config["security"], "default");
+    let changed = json(&ops(
+        home.path(),
+        &["--json", "tree", "config", "--security", "offline"],
+    ));
+    assert_eq!(changed["security"], "offline");
+    let config = json(&ops(
+        home.path(),
+        &["--json", "--security", "default", "tree", "list"],
+    ));
+    assert!(config["trees"].is_array());
+    let changed = json(&ops(
+        home.path(),
+        &["--json", "tree", "config", "--security", "default"],
+    ));
+    assert_eq!(changed["security"], "default");
 
     // what would ask, with nobody to ask, says which flag goes on
     let asked = ops(home.path(), &["tree", "destroy", "one"]);

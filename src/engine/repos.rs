@@ -33,7 +33,7 @@ pub(crate) fn trust_to_read(
     now: OffsetDateTime,
 ) -> Result<DomainTrust> {
     let held = tree.state()?.trust(publisher)?;
-    let offline = tree.config().security == crate::tree::Security::Offline;
+    let offline = tree.security() == crate::tree::Security::Offline;
     match held {
         Some(held) if offline || now <= held.expires_at => Ok(held),
         None if offline => Err(Error::NoTrust(publisher.to_string())),
@@ -52,7 +52,7 @@ pub(crate) fn fresh(
     trust: &mut DomainTrust,
     policy: &VerifyPolicy,
 ) -> Result<Vec<(Platform, PathBuf)>> {
-    let offline = tree.config().security == crate::tree::Security::Offline;
+    let offline = tree.security() == crate::tree::Security::Offline;
     let source = remote.source(entry)?;
     let (publisher, name) = (entry.address.publisher(), entry.address.name());
     let repository = Repository::new(&*source, entry.repository());

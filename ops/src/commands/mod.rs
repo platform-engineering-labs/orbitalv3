@@ -17,7 +17,7 @@ use crate::{
 };
 use orbital::{
     engine::{Applied, Open, Orbital, Proposal},
-    tree::Change,
+    tree::{Change, Security},
 };
 use serde_json::{Value, json};
 
@@ -73,6 +73,18 @@ fn tree(cli: &Cli, out: &Out) -> Open {
         true => open,
         false => open.name_tree_with(|root| vec!["--tree".into(), root.into()]),
     };
+    let open = match (cli.security, &cli.command) {
+        // for `tree config` it is what the tree is to say
+        (
+            _,
+            Command::Tree {
+                command: crate::cli::Tree::Config { .. },
+            },
+        )
+        | (None, _) => open,
+        (Some(crate::cli::SecurityArg::Offline), _) => open.security(Security::Offline),
+        (Some(crate::cli::SecurityArg::Default), _) => open.security(Security::Default),
+    };
     let open = open.chooser(Ask {
         interactive: out.is_interactive(),
     });
@@ -84,12 +96,24 @@ fn tree(cli: &Cli, out: &Out) -> Open {
 
 /// The tree, to read.
 fn reading(cli: &Cli, out: &Out) -> Result<Orbital> {
-    Ok(tree(cli, out).open()?)
+    Ok(loosened(tree(cli, out).open()?))
+}
+
+/// Say so where this run checks publishers' keys less than the tree asks.
+fn loosened(orbital: Orbital) -> Orbital {
+    let tree = orbital.tree();
+    if tree.security() == Security::Offline && tree.config().security == Security::Default {
+        log::warn!(
+            "--security offline: using the publisher keys stored in the tree, without checking \
+             for expired or withdrawn keys"
+        );
+    }
+    orbital
 }
 
 /// The tree, to change: as whoever it is changed by.
 fn changing(cli: &Cli, out: &Out) -> Result<Orbital> {
-    Ok(tree(cli, out).writable().switch_user().open()?)
+    Ok(loosened(tree(cli, out).writable().switch_user().open()?))
 }
 
 /// A proposal, as a program reads it.

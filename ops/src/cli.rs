@@ -19,6 +19,11 @@ pub struct Cli {
     /// Increase log verbosity (-v for info, -vv for debug).
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
+    /// Check publisher keys this way for this run, whatever the tree's configuration says:
+    /// `offline` uses the keys the tree has stored and looks nothing up. With `tree config`,
+    /// it changes the tree's setting instead.
+    #[arg(long, global = true, value_enum, value_name = "MODE")]
+    pub security: Option<SecurityArg>,
     #[command(subcommand)]
     pub command: Command,
     /// Whether the tree was named to the command, and not in the environment
@@ -310,17 +315,17 @@ pub enum Tree {
         purge: bool,
     },
     /// Show or change the tree's configuration.
+    ///
+    /// --security sets how publisher keys are checked when verifying packages: `default`
+    /// looks up keys that have expired or are missing, `offline` uses the stored ones.
     Config {
-        /// How publisher keys are checked when verifying packages.
-        #[arg(long, value_enum)]
-        security: Option<SecurityArg>,
         /// Number of transactions kept for reversal.
         #[arg(long)]
         reversible: Option<u16>,
     },
 }
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum SecurityArg {
     Default,
     Offline,

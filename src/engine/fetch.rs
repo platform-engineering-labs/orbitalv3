@@ -93,7 +93,7 @@ pub fn fetch(
 ) -> Result<Vec<PathBuf>> {
     let mut entries = tree.state()?.repositories()?;
     entries.retain(|entry| entry.enabled);
-    let offline = tree.config().security == Security::Offline;
+    let offline = tree.security() == Security::Offline;
     let policy = tree.verify_policy(now);
     let scratch = tempfile::tempdir()?;
     let mut trusts: BTreeMap<opki::Domain, DomainTrust> = BTreeMap::new();

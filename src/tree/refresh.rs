@@ -385,7 +385,7 @@ impl Tree {
     /// one the tree has, however old it is.
     pub fn verify_policy(&self, now: OffsetDateTime) -> VerifyPolicy {
         let mut policy = VerifyPolicy::at(now);
-        if self.config().security == Security::Offline {
+        if self.security() == Security::Offline {
             policy.max_trust_age = Some(Duration::MAX);
         }
         policy
@@ -401,7 +401,7 @@ impl Tree {
         now: OffsetDateTime,
     ) -> Result<DomainTrust> {
         let held = state.trust(publisher)?;
-        if self.config().security == Security::Offline {
+        if self.security() == Security::Offline {
             return held.ok_or_else(|| Error::NoTrust(publisher.to_string()));
         }
         if let Some(held) = &held
@@ -425,7 +425,7 @@ impl Tree {
         trust: &DomainTrust,
         signers: &BTreeSet<KeyId>,
     ) -> Result<Option<DomainTrust>> {
-        if self.config().security == Security::Offline {
+        if self.security() == Security::Offline {
             return Ok(None);
         }
         let more = covering(remote, trust, signers)?;

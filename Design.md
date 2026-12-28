@@ -2212,6 +2212,15 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
     taken for a yes.
   - **A name that is more than one package** is asked about the same way: with nobody to ask,
     it is the engine's error, which lists them.
+- **How keys are checked, for one run.** `--security`, on every command, is `default` or
+  `offline`, and is how publishers' keys are checked for that run in the place of what the
+  tree's configuration says. Nothing is written.
+  - `offline` for a tree that is `default` uses the trust the tree has, however old it is, and
+    is warned of each time: keys that have run out or were withdrawn are not found out.
+  - There is no environment variable for it: it is said each time, so that it is never left on
+    without being seen.
+  - With `tree config` it is what the tree is to say from then on, and is written.
+  - In the library it is said for what is opened, as the channels are.
 - **How it ends.** With 0 where what was asked was done; with 1 where it was not; and with 2
   where the user was asked and said no, or the command was not one `ops` takes.
 - **`status`** lists the releases of a package, a row for each, the newest first: the release,

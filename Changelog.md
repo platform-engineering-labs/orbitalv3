@@ -11,6 +11,15 @@ Added:
   directory, file and link with its owner, mode, digest and place in the archive, and the
   signatures. It is JSON, indented for reading, or on one line with `--json`.
 
+- **`--security default|offline`, on every command**, says how publisher keys are checked for
+  that run, whatever the tree's configuration says. `offline` uses the keys the tree has
+  stored and looks nothing up, which is the way through when a lookup fails and the stored
+  keys have expired; it warns each time, since withdrawn keys are not found out. Nothing is
+  written, and there is no environment variable for it. `ops tree config --security` sets the
+  tree's own setting, as before.
+- `Open::security` says the same for a tree a program opens, with `Tree::set_security` and
+  `Tree::security`.
+
 Changed:
 
 - **`ops repo reset` is gone: `ops repo init --force` (`-f`) empties a repository that already

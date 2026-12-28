@@ -83,6 +83,7 @@ pub struct Open {
     repositories: Option<Vec<TrustEntry>>,
     config: Option<TreeConfig>,
     channels: Option<Vec<Channel>>,
+    security: Option<crate::tree::Security>,
     switch_user: bool,
     force: bool,
     registry: Option<PathBuf>,
@@ -102,6 +103,7 @@ impl std::fmt::Debug for Open {
             .field("repositories", &self.repositories)
             .field("config", &self.config)
             .field("channels", &self.channels)
+            .field("security", &self.security)
             .field("switch_user", &self.switch_user)
             .field("force", &self.force)
             .field("registry", &self.registry)
@@ -120,6 +122,7 @@ impl Open {
             repositories: None,
             config: None,
             channels: None,
+            security: None,
             switch_user: false,
             force: false,
             registry: None,
@@ -200,6 +203,18 @@ impl Open {
     /// keeps is of every channel.
     pub fn channels(mut self, channels: &[Channel]) -> Open {
         self.channels = Some(channels.to_vec());
+        self
+    }
+
+    /// How publishers' keys are checked, in the place of what the tree's
+    /// configuration says: `offline` to look nothing up and use the trust
+    /// the tree has, however old it is, or `default` to look up what has
+    /// run out for a tree that is `offline`.
+    ///
+    /// It is of what is opened and not of the tree: nothing is written, and
+    /// the configuration says what it said.
+    pub fn security(mut self, security: crate::tree::Security) -> Open {
+        self.security = Some(security);
         self
     }
 
@@ -542,6 +557,7 @@ impl Open {
 
     fn orbital(self, mut tree: Tree) -> Orbital {
         tree.set_progress(self.progress);
+        tree.set_security(self.security);
         if let Some(channels) = self.channels
             && !channels.is_empty()
         {

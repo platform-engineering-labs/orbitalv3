@@ -476,6 +476,39 @@ fn offline_nothing_is_looked_up() {
 }
 
 #[test]
+fn how_keys_are_checked_is_said_for_what_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut outside = Outside::default();
+    outside.publisher("a.example");
+    outside.publish("a.example", "lib@1.0.0", "linux-arm64");
+    let mut tree = tree(dir.path(), Security::Default, &["a.example"]);
+    let publisher: Domain = "a.example".parse().unwrap();
+    let mut old = outside.trusts["a.example"].clone();
+    (old.fetched_at, old.expires_at) = (NOW - Span::days(90), NOW - Span::days(89));
+    tree.state().unwrap().set_trust(&old).unwrap();
+
+    // offline for a tree that is not: nothing is looked up, the snapshot
+    // that has run out is used, and the configuration says what it said
+    tree.set_security(Some(Security::Offline));
+    assert_eq!(tree.security(), Security::Offline);
+    assert_eq!(tree.config().security, Security::Default);
+    let refreshed = tree.refresh(&outside, NOW).unwrap();
+    assert_eq!(
+        said(&refreshed),
+        ["a.example/main: linux-arm64 changed, linux-all absent, all-all absent"]
+    );
+    assert!(outside.lookups.borrow().is_empty());
+    assert_eq!(tree.snapshot(&publisher, NOW).unwrap().unwrap().trust, old);
+
+    // and as the configuration says again: what has run out is looked up
+    tree.set_security(None);
+    assert_eq!(tree.security(), Security::Default);
+    tree.refresh(&outside, NOW).unwrap();
+    assert_eq!(*outside.lookups.borrow(), ["a.example"]);
+    assert_ne!(tree.snapshot(&publisher, NOW).unwrap().unwrap().trust, old);
+}
+
+#[test]
 fn a_tree_that_was_opened_to_read_is_not_refreshed() {
     let dir = tempfile::tempdir().unwrap();
     let mut outside = Outside::default();

@@ -142,6 +142,9 @@ pub struct Tree {
     /// The channels every repository is read in, where they are not those
     /// of its entry in the trust list.
     channels: Option<BTreeSet<Channel>>,
+    /// How publishers' keys are checked, where it is not as the
+    /// configuration says.
+    security: Option<crate::tree::Security>,
     /// What listens to what is done to the tree.
     listener: Listener,
     /// The lock, which is held for as long as this is.
@@ -286,6 +289,7 @@ impl Tree {
             config,
             access,
             channels: None,
+            security: None,
             listener: Listener::default(),
             _lock: lock,
         })
@@ -419,6 +423,19 @@ impl Tree {
         }
         self.channels = channels;
         Ok(())
+    }
+
+    /// Check publishers' keys as `security` says and not as the tree's
+    /// configuration does, or as it does again for `None`. It is of what is
+    /// opened: nothing is written, and the configuration says what it said.
+    pub fn set_security(&mut self, security: Option<crate::tree::Security>) {
+        self.security = security;
+    }
+
+    /// How publishers' keys are checked: as was said for what is opened,
+    /// or where nothing was, as the tree's configuration says.
+    pub fn security(&self) -> crate::tree::Security {
+        self.security.unwrap_or(self.config.security)
     }
 
     /// The channels a repository of the trust list is read in: those that

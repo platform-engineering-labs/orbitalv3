@@ -269,10 +269,10 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             );
             Ok(())
         }
-        cli::Tree::Config {
-            security,
-            reversible,
-        } => {
+        cli::Tree::Config { reversible } => {
+            // here the switch is what the tree is to say, and not how this
+            // run goes
+            let security = &cli.security;
             let config = match (security, reversible) {
                 (None, None) => *reading(cli, out)?.tree().config(),
                 _ => {

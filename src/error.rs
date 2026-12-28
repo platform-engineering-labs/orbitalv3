@@ -184,8 +184,8 @@ pub enum Error {
     NoTrust(String),
     /// A publisher's trust could not be looked up.
     #[error(
-        "failed to look up trust data for {0}: {1}. Set the tree's security to `offline` \
-         to use the cached copy"
+        "failed to look up trust data for {0}: {1}. To use the copy the tree has, set \
+         its security to `offline`"
     )]
     TrustLookup(String, String),
     /// A name without a publisher is the name of more than one package, and
