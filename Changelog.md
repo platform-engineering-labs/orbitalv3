@@ -20,8 +20,41 @@ Added:
 - `Open::security` says the same for a tree a program opens, with `Tree::set_security` and
   `Tree::security`.
 
+- **`ops repo set`** changes the settings of one of the tree's repositories: its channels,
+  publish address, priority, how many versions are kept, and whether it is used.
+- **`ops update --refresh`**, as `install` and `fetch` have. **`ops plan apply -`** reads the
+  Treefile from standard input, as `apply` does.
+- `ops transaction list` says when each transaction started, and `transaction show` says that
+  and what it was asked to do. `ops contents` says the size of each file, and both it and
+  `ops opkg contents` say what a link points to.
+
+Fixed (from a review of the command line, issue 4):
+
+- **`ops tree destroy NAME` with `OPS_TREE` set destroyed the tree `OPS_TREE` named** and not
+  the one that was typed. A name that is typed is now the tree; a name and `--tree` together
+  are refused; and the prompt says what `--purge` deletes however the tree was named.
+- `ops --json repo check` printed two JSON values when a repository was not sound. It now
+  prints one, and ends with 1.
+- `ops freeze` and `ops thaw` with no package did nothing and ended with 0. A package is now
+  required.
+- `ops plan install --refresh` was accepted and ignored. A preview takes no `--refresh`.
+- `ops opkg sign`, and `opkg build --sign`, left the archive readable only by its owner. It
+  keeps the permissions it had.
+- `ops` built without the `bootstrap` feature listed `bootstrap` in its help.
+- A progress bar was left on the screen when a download failed.
+- `ops keypair remove` now asks before it deletes a key, and `ops tree init --force` asks only
+  where there is a tree to destroy.
+
 Changed:
 
+- **Help:** the options every command takes are under "Global Options"; `--os` and `--arch`
+  list what they may be, and a value that is none of them is refused by the command line
+  (exit 2) and no longer as `invalid-platform`; the exit statuses are in `ops --help`; several
+  descriptions were corrected.
+- **`ops opkg build --output-path` is `-o, --output`**, as `fetch` and `opkg extract` have.
+  `--output-path` still works.
+- `ops status` says the package once, above the table, and no longer in every row.
+- `ops --json freeze` and `thaw` say each package as `publisher/name`.
 - **`ops repo reset` is gone: `ops repo init --force` (`-f`) empties a repository that already
   exists.** It asks first, and it works by address as well as by a tree's repository name.
   Without `--force`, a repository that exists is left alone, as before. A store that holds

@@ -1,14 +1,15 @@
 //! The commands that are about a package's file, and the keys one is signed
 //! with.
 
-use super::{header_json, header_tables, parse};
+use super::{contents_json, contents_text, header_json, header_tables, parse};
 use crate::{
     Failure, Result,
     cli::{self, Cli},
-    out::{Out, bytes},
+    out::Out,
+    prompt::confirm,
 };
 use orbital::{
-    Action, BuildTime, Platform,
+    BuildTime, Platform,
     archive::Archive,
     build::{Builder, Defaults, Undeclared},
     engine::{Online, foundation::validate},
@@ -47,6 +48,12 @@ fn sign(path: &Path) -> Result<()> {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     let mut staged = tempfile::NamedTempFile::new_in(dir.unwrap_or(Path::new(".")))?;
     archive.sign(&key, OffsetDateTime::now_utc(), staged.as_file_mut())?;
+    // as the archive was: what is staged is the user's alone until it is
+    // given the permissions of the one it takes the place of
+    staged
+        .as_file()
+        .set_permissions(std::fs::metadata(path)?.permissions())?;
+    staged.as_file().sync_all()?;
     staged
         .persist(path)
         .map_err(|error| Failure::from(error.error))?;
@@ -152,30 +159,9 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
         }
         cli::Opkg::Contents { archive } => {
             let manifest = opened(archive)?.manifest().clone();
-            let rows: Vec<(&str, String, u64)> = manifest
-                .contents()
-                .filter_map(|action| {
-                    let (kind, size) = match action {
-                        Action::Dir(_) => ("dir", 0),
-                        Action::File(file) => ("file", file.size),
-                        Action::SymLink(_) => ("symlink", 0),
-                        Action::Signature(_) => return None,
-                    };
-                    Some((kind, action.path()?.to_string(), size))
-                })
-                .collect();
-            out.say(
-                json!({"package": manifest.id().to_string(), "contents": rows.iter().map(|(kind, path, size)| json!({"kind": kind, "path": path, "size": size})).collect::<Vec<_>>()}),
-                |out| {
-                    rows.iter()
-                        .map(|(kind, path, size)| match *kind {
-                            "file" => format!("{} {path} {}", out.faint(&format!("{kind:<7}")), out.faint(&bytes(*size))),
-                            _ => format!("{} {path}", out.faint(&format!("{kind:<7}"))),
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                },
-            );
+            out.say(contents_json(&manifest), |out| {
+                contents_text(out, &manifest)
+            });
             Ok(())
         }
         cli::Opkg::Extract { archive, output } => {
@@ -208,7 +194,7 @@ fn given(text: &str, env: bool) -> Result<String> {
     }
 }
 
-pub fn keypair(_: &Cli, out: &Out, command: &cli::Keypair) -> Result<()> {
+pub fn keypair(cli: &Cli, out: &Out, command: &cli::Keypair) -> Result<()> {
     match command {
         cli::Keypair::Import {
             certificate,
@@ -275,7 +261,19 @@ pub fn keypair(_: &Cli, out: &Out, command: &cli::Keypair) -> Result<()> {
                 .parse()
                 .map_err(|error: orbital::opki::Error| Failure::Usage(error.to_string()))?;
             match KeyStore::open(&user_dir()?)? {
-                Some(mut store) => store.remove(&publisher)?,
+                // asked only where there is a key to delete
+                Some(mut store) => {
+                    if store.list()?.iter().any(|one| one.publisher == publisher) {
+                        confirm(
+                            out,
+                            cli.yes,
+                            &format!(
+                                "Delete the signing key for {publisher}? It cannot be recovered."
+                            ),
+                        )?;
+                    }
+                    store.remove(&publisher)?
+                }
                 None => {
                     return Err(Failure::Usage(format!(
                         "no signing key found for {publisher}"

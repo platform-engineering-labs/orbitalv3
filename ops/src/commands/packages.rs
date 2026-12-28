@@ -1,13 +1,16 @@
 //! The commands that are about a tree's packages.
 
-use super::{carry_out, changing, header_json, header_tables, parse, reading, show};
+use super::{
+    carry_out, changing, contents_json, contents_text, header_json, header_tables, parse, reading,
+    show,
+};
 use crate::{
     Result,
     cli::{self, Cli, Command, Plan},
     out::{Out, bytes},
 };
 use orbital::{
-    Action, Platform, Reference, Request,
+    Platform, Reference, Request,
     engine::{Dependents, InstallTarget, Orbital, Proposal, Treefile, foundation::on_behalf},
 };
 use serde_json::{Value, json};
@@ -38,6 +41,20 @@ fn refreshed(out: &Out, orbital: &mut Orbital) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The Treefile at `file`, or the one on standard input for `-`.
+fn treefile(file: &std::path::Path) -> Result<Treefile> {
+    if file.as_os_str() != "-" {
+        return Ok(Treefile::load(file)?);
+    }
+    // it is kept as a file for as long as it is read
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+    let kept = tempfile::tempdir()?;
+    let path = kept.path().join("Treefile");
+    std::fs::write(&path, text)?;
+    Ok(Treefile::load(&path)?)
 }
 
 /// Register a tree that was just created, under the name that was given or
@@ -93,23 +110,14 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Command::Update(update) => {
             let mut orbital = changing(cli, out)?;
+            if update.refresh {
+                refreshed(out, &mut orbital)?;
+            }
             let proposal = orbital.propose_update(&names(&update.packages)?)?;
             carry_out(cli, out, &mut orbital, &proposal)
         }
         Command::Apply { file, name } => {
-            // from standard input, it is kept as a file for as long as it is read
-            let kept;
-            let file = match file.as_os_str() == "-" {
-                true => {
-                    let mut text = String::new();
-                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
-                    kept = tempfile::tempdir()?;
-                    let path = kept.path().join("Treefile");
-                    std::fs::write(&path, text)?;
-                    Treefile::load(&path)?
-                }
-                false => Treefile::load(file)?,
-            };
+            let file = treefile(file)?;
             let open = super::tree(cli, out);
             let created = !open.ready();
             let mut orbital = open.writable().switch_user().with_treefile(&file)?;
@@ -131,7 +139,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     orbital.propose_remove(&names(&remove.packages)?, dependents(remove))?
                 }
                 Plan::Update(update) => orbital.propose_update(&names(&update.packages)?)?,
-                Plan::Apply { file } => orbital.propose_treefile(&Treefile::load(file)?)?,
+                Plan::Apply { file } => orbital.propose_treefile(&treefile(file)?)?,
                 Plan::Reverse { id } => orbital.propose_reversal(&parse(id)?)?,
             };
             show(out, &proposal);
@@ -176,10 +184,32 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                 true => "frozen",
                 false => "thawed",
             };
+            // each by its whole name, as every other command says a package:
+            // one that was named without its publisher is the installed one
+            // of that name, where there is one such
+            let installed = orbital.installed()?;
+            let names: Vec<String> = names
+                .iter()
+                .map(|name| {
+                    let mut of_name = installed
+                        .iter()
+                        .map(|package| package.header().package_name())
+                        .filter(|package| match &name.publisher {
+                            Some(publisher) => {
+                                package.publisher == *publisher && package.name == name.name
+                            }
+                            None => package.name == name.name,
+                        });
+                    match (of_name.next(), of_name.next()) {
+                        (Some(one), None) => one.to_string(),
+                        _ => name.to_string(),
+                    }
+                })
+                .collect();
             let rows: Vec<Value> = names
                 .iter()
                 .zip(&changed)
-                .map(|(name, changed)| json!({"package": name.to_string(), "changed": changed}))
+                .map(|(name, changed)| json!({"package": name, "changed": changed}))
                 .collect();
             out.say(json!({ did: rows }), |_| {
                 names
@@ -290,7 +320,6 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                         .iter()
                         .map(|header| {
                             vec![
-                                out.name(&name),
                                 header.version.to_string(),
                                 header.summary.clone(),
                                 match (is_held(header), frozen) {
@@ -317,7 +346,6 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                                 }));
                             }
                             vec![
-                                out.name(&name),
                                 release.version().to_string(),
                                 release.preferred().summary.clone(),
                                 how.join(", "),
@@ -329,7 +357,12 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     true => "version",
                     false => "release",
                 };
-                out.table(&["package", version, "summary", "status"], rows)
+                // the package once, above what there is of it
+                format!(
+                    "{}\n{}",
+                    out.name(&name),
+                    out.table(&[version, "summary", "status"], rows)
+                )
             });
             Ok(())
         }
@@ -342,27 +375,9 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Command::Contents { package } => {
             let manifest = reading(cli, out)?.contents(&parse(package)?)?;
-            let rows: Vec<(String, String)> = manifest
-                .contents()
-                .filter_map(|action| {
-                    let kind = match action {
-                        Action::Dir(_) => "dir",
-                        Action::File(_) => "file",
-                        Action::SymLink(_) => "symlink",
-                        Action::Signature(_) => return None,
-                    };
-                    Some((kind.to_string(), action.path()?.to_string()))
-                })
-                .collect();
-            out.say(
-                json!({"package": manifest.id().to_string(), "contents": rows.iter().map(|(kind, path)| json!({"kind": kind, "path": path})).collect::<Vec<_>>()}),
-                |out| {
-                    rows.iter()
-                        .map(|(kind, path)| format!("{} {path}", out.faint(&format!("{kind:<7}"))))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                },
-            );
+            out.say(contents_json(&manifest), |out| {
+                contents_text(out, &manifest)
+            });
             Ok(())
         }
         Command::Refresh => {

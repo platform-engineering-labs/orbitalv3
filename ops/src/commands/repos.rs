@@ -416,16 +416,67 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                     }
                     match found.is_empty() {
                         true => out.good("The index matches the stored archives"),
-                        false => lines.join("\n"),
+                        false => {
+                            lines.push(format!(
+                                "{} the repository's index does not match its stored archives: run `ops repo repair` and `ops repo clean`",
+                                out.bad("error:")
+                            ));
+                            lines.join("\n")
+                        }
                     }
                 },
             );
+            // what was found is said once, as what the command found
             match found.is_empty() {
                 true => Ok(()),
-                false => Err(Failure::Usage(
-                    "the repository's index does not match its stored archives: run `ops repo repair` and `ops repo clean`".to_string(),
-                )),
+                false => Err(Failure::Found),
             }
+        }
+        cli::Repo::Set {
+            name,
+            channel,
+            publish,
+            no_publish,
+            priority,
+            keep,
+            enable,
+            disable,
+        } => {
+            let mut orbital = changing(cli, out)?;
+            let name = named(&orbital, name.as_deref())?;
+            let mut entry = orbital.repository(&name)?.entry().clone();
+            if !channel.is_empty() {
+                entry.channels = channel
+                    .iter()
+                    .map(|text| parse(text))
+                    .collect::<Result<_>>()?;
+            }
+            if let Some(publish) = publish {
+                entry.publish = Some(parse(publish)?);
+            }
+            if *no_publish {
+                entry.publish = None;
+            }
+            if let Some(priority) = priority {
+                entry.priority = *priority;
+            }
+            if let Some(keep) = keep {
+                entry.prune = *keep;
+            }
+            if *enable {
+                entry.enabled = true;
+            }
+            if *disable {
+                entry.enabled = false;
+            }
+            orbital.update_repository(&entry)?;
+            out.say(entry_json(&entry), |out| {
+                format!(
+                    "Updated repository {}",
+                    out.name(&entry.repository().to_string())
+                )
+            });
+            Ok(())
         }
     }
 }

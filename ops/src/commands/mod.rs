@@ -312,3 +312,48 @@ fn header_tables(out: &Out, header: &orbital::Header, more: Vec<(&str, String)>)
     }
     out.stack(tables)
 }
+
+/// What a package has, for JSON: each directory, file and link, a file with
+/// its size and a link with what it points to.
+fn contents_json(manifest: &orbital::Manifest) -> Value {
+    let contents: Vec<Value> = manifest
+        .contents()
+        .filter_map(|action| {
+            let path = action.path()?.to_string();
+            Some(match action {
+                orbital::Action::Dir(_) => json!({"kind": "dir", "path": path}),
+                orbital::Action::File(file) => {
+                    json!({"kind": "file", "path": path, "size": file.size})
+                }
+                orbital::Action::SymLink(link) => {
+                    json!({"kind": "symlink", "path": path, "target": link.target.to_string()})
+                }
+                orbital::Action::Signature(_) => return None,
+            })
+        })
+        .collect();
+    json!({"package": manifest.id().to_string(), "contents": contents})
+}
+
+/// What a package has, a line each: a file with its size, and a link with
+/// what it points to.
+fn contents_text(out: &Out, manifest: &orbital::Manifest) -> String {
+    manifest
+        .contents()
+        .filter_map(|action| {
+            let path = action.path()?;
+            let kind = |kind: &str| out.faint(&format!("{kind:<7}"));
+            Some(match action {
+                orbital::Action::Dir(_) => format!("{} {path}", kind("dir")),
+                orbital::Action::File(file) => {
+                    format!("{} {path} {}", kind("file"), out.faint(&bytes(file.size)))
+                }
+                orbital::Action::SymLink(link) => {
+                    format!("{} {path} -> {}", kind("symlink"), link.target)
+                }
+                orbital::Action::Signature(_) => return None,
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}

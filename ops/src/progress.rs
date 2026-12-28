@@ -29,6 +29,16 @@ impl Shown {
     }
 }
 
+impl Drop for Shown {
+    /// A bar that was not finished, since what it showed failed, is taken
+    /// away before the error is said.
+    fn drop(&mut self) {
+        if let Some(bar) = self.bar.take() {
+            bar.finish_and_clear();
+        }
+    }
+}
+
 impl Progress for Shown {
     fn event(&mut self, event: &Event<'_>) {
         match event {

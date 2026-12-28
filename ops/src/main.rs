@@ -21,6 +21,9 @@ pub enum Failure {
     Usage(String),
     /// The user was asked, and said no.
     Declined,
+    /// What a command looked for is not as it should be, and the command
+    /// has said what it found: nothing more is said.
+    Found,
 }
 
 impl From<orbital::Error> for Failure {
@@ -42,6 +45,7 @@ impl Failure {
             Failure::Orbital(error) => pelz::Code::code(error),
             Failure::Usage(_) => "usage",
             Failure::Declined => "declined",
+            Failure::Found => "found",
         }
     }
 }
@@ -52,6 +56,7 @@ impl std::fmt::Display for Failure {
             Failure::Orbital(error) => error.fmt(f),
             Failure::Usage(why) => f.write_str(why),
             Failure::Declined => f.write_str("cancelled: no changes were made"),
+            Failure::Found => Ok(()),
         }
     }
 }
@@ -102,6 +107,8 @@ fn main() -> ExitCode {
             out.failed(&Failure::Declined);
             ExitCode::from(2)
         }
+        // what was found was said by the command, as it says what it finds
+        Err(Failure::Found) => ExitCode::FAILURE,
         Err(failure) => {
             out.failed(&failure);
             ExitCode::FAILURE

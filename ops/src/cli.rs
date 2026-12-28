@@ -5,24 +5,35 @@ use std::path::PathBuf;
 
 /// The Orbital Package System.
 #[derive(Debug, Parser)]
-#[command(name = "ops")]
+#[command(name = "ops", after_help = EXIT_STATUS)]
 pub struct Cli {
     /// Path of the tree to operate on [default: the tree ops is installed in, or the current tree].
-    #[arg(long, global = true, value_name = "PATH", env = "OPS_TREE")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        env = "OPS_TREE",
+        hide_env_values = true,
+        help_heading = "Global Options"
+    )]
     pub tree: Option<PathBuf>,
     /// Print output as JSON and never prompt.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "Global Options")]
     pub json: bool,
     /// Assume yes for all confirmation prompts.
-    #[arg(short, long, global = true)]
+    #[arg(short, long, global = true, help_heading = "Global Options")]
     pub yes: bool,
     /// Increase log verbosity (-v for info, -vv for debug).
-    #[arg(short, long, global = true, action = clap::ArgAction::Count)]
+    #[arg(short, long, global = true, action = clap::ArgAction::Count, help_heading = "Global Options")]
     pub verbose: u8,
-    /// Check publisher keys this way for this run, whatever the tree's configuration says:
-    /// `offline` uses the keys the tree has stored and looks nothing up. With `tree config`,
-    /// it changes the tree's setting instead.
-    #[arg(long, global = true, value_enum, value_name = "MODE")]
+    /// How publisher keys are checked for this run; offline uses stored keys only [default: the tree's setting].
+    #[arg(
+        long,
+        global = true,
+        value_enum,
+        value_name = "MODE",
+        help_heading = "Global Options"
+    )]
     pub security: Option<SecurityArg>,
     #[command(subcommand)]
     pub command: Command,
@@ -39,7 +50,7 @@ pub enum Command {
     /// Remove installed packages.
     Remove(Remove),
     /// Update the named packages, or all installed packages.
-    Update(Names),
+    Update(Update),
     /// Preview a change without applying it.
     Plan {
         #[command(subcommand)]
@@ -61,9 +72,9 @@ pub enum Command {
     /// Download package archives to a directory without installing them.
     Fetch(Fetch),
     /// Pin installed packages at their current version.
-    Freeze(Names),
+    Freeze(Named),
     /// Unpin frozen packages so they can be updated or removed.
-    Thaw(Names),
+    Thaw(Named),
     /// List installed packages.
     List,
     /// Show the available releases of a package and which one is installed.
@@ -155,7 +166,7 @@ pub enum Bootstrap {
         #[arg(long)]
         name: String,
         /// Version to publish, as major.minor.patch (a leading v is allowed).
-        #[arg(long, env = "VERSION")]
+        #[arg(long, env = "VERSION", hide_env_values = true)]
         version: String,
         /// Destination to upload to: an s3:// or file:// address.
         #[arg(long, value_name = "ADDRESS")]
@@ -213,9 +224,33 @@ pub struct Packages {
     pub refresh: bool,
 }
 
+/// Packages to install, for a preview: nothing is refreshed, since a preview changes nothing.
+#[derive(Debug, Args)]
+pub struct PlanInstall {
+    /// Packages to install: name or publisher/name (optionally @version), a .opkg file, or a URL.
+    #[arg(required = true)]
+    pub packages: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct Update {
+    /// Packages to update, as name or publisher/name [default: all installed packages].
+    pub packages: Vec<String>,
+    /// Refresh repository metadata first.
+    #[arg(long)]
+    pub refresh: bool,
+}
+
 #[derive(Debug, Args)]
 pub struct Names {
+    /// Packages to update, as name or publisher/name [default: all installed packages].
+    pub packages: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct Named {
     /// Packages to act on, as name or publisher/name.
+    #[arg(required = true)]
     pub packages: Vec<String>,
 }
 
@@ -232,14 +267,14 @@ pub struct Remove {
 #[derive(Debug, Subcommand)]
 pub enum Plan {
     /// Preview an install.
-    Install(Packages),
+    Install(PlanInstall),
     /// Preview a removal.
     Remove(Remove),
     /// Preview an update.
     Update(Names),
     /// Preview applying a Treefile.
     Apply {
-        /// Path to the Treefile.
+        /// Path to the Treefile, or - to read it from standard input.
         #[arg(default_value = "Treefile")]
         file: PathBuf,
     },
@@ -259,10 +294,10 @@ pub struct Fetch {
     #[arg(long, short, default_value = ".", value_name = "DIR")]
     pub output: PathBuf,
     /// Operating system to fetch for [default: the tree's].
-    #[arg(long)]
+    #[arg(long, value_parser = OS)]
     pub os: Option<String>,
     /// Architecture to fetch for [default: the tree's].
-    #[arg(long)]
+    #[arg(long, value_parser = ARCH)]
     pub arch: Option<String>,
     /// Refresh repository metadata first.
     #[arg(long)]
@@ -278,10 +313,10 @@ pub enum Tree {
         /// Directory to create the tree in.
         path: PathBuf,
         /// Operating system the tree's packages are for [default: this machine's].
-        #[arg(long)]
+        #[arg(long, value_parser = TREE_OS)]
         os: Option<String>,
         /// Architecture the tree's packages are for [default: this machine's].
-        #[arg(long)]
+        #[arg(long, value_parser = TREE_ARCH)]
         arch: Option<String>,
         /// Destroy any existing tree at the path and create a new one.
         #[arg(long, short)]
@@ -316,8 +351,11 @@ pub enum Tree {
     },
     /// Show or change the tree's configuration.
     ///
-    /// --security sets how publisher keys are checked when verifying packages: `default`
-    /// looks up keys that have expired or are missing, `offline` uses the stored ones.
+    /// With no options, prints the current configuration.
+    ///
+    /// Here --security changes the tree's own setting, rather than applying to one run. It is
+    /// how publisher keys are checked when verifying packages: `default` looks up keys that
+    /// have expired or are missing, `offline` uses the stored ones.
     Config {
         /// Number of transactions kept for reversal.
         #[arg(long)]
@@ -371,7 +409,7 @@ pub struct OfRepository {
     /// Repository, as publisher/name [default: the tree's only repository].
     #[arg(long, value_name = "PUBLISHER/NAME")]
     pub repo: Option<String>,
-    /// Platforms to act on [default: every platform that has the package].
+    /// Platforms to act on [default: every platform]. May be given more than once.
     #[arg(long, value_name = "OS-ARCH")]
     pub platform: Vec<String>,
 }
@@ -451,8 +489,39 @@ pub enum Repo {
     },
     /// Verify that a repository's index matches its stored archives.
     Check(OfRepository),
-    /// Rebuild a repository's index from its stored archives.
+    /// Remove index entries whose archives are missing or the wrong size.
+    ///
+    /// Archives the index does not list are not added back: `ops repo clean` deletes them.
     Repair(OfRepository),
+    /// Change the settings of one of the tree's repositories.
+    ///
+    /// Only the settings that are given change.
+    Set {
+        /// Repository, as publisher/name [default: the tree's only repository].
+        #[arg(value_name = "PUBLISHER/NAME")]
+        name: Option<String>,
+        /// Channels to install from, replacing the current ones.
+        #[arg(long, short)]
+        channel: Vec<String>,
+        /// Address to publish to.
+        #[arg(long, value_name = "ADDRESS", conflicts_with = "no_publish")]
+        publish: Option<String>,
+        /// Publish to the address the repository is read from.
+        #[arg(long)]
+        no_publish: bool,
+        /// Priority among the tree's repositories; lower numbers are preferred.
+        #[arg(long)]
+        priority: Option<u32>,
+        /// Number of versions of each package to keep in each channel (0 keeps all).
+        #[arg(long, value_name = "COUNT")]
+        keep: Option<u32>,
+        /// Use the repository again.
+        #[arg(long, conflicts_with = "disable")]
+        enable: bool,
+        /// Stop using the repository without removing it.
+        #[arg(long)]
+        disable: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -509,13 +578,19 @@ pub enum Opkg {
         #[arg(long, value_name = "DIR")]
         target_path: Option<PathBuf>,
         /// Directory to write the archive to.
-        #[arg(long, default_value = ".", value_name = "DIR")]
+        #[arg(
+            long = "output",
+            short,
+            alias = "output-path",
+            default_value = ".",
+            value_name = "DIR"
+        )]
         output_path: PathBuf,
         /// Operating system the package is for [default: this machine's].
-        #[arg(long)]
+        #[arg(long, value_parser = OS)]
         os: Option<String>,
         /// Architecture the package is for [default: this machine's].
-        #[arg(long)]
+        #[arg(long, value_parser = ARCH)]
         arch: Option<String>,
         /// Package only the files the Opkgfile declares, ignoring anything else in the directory.
         #[arg(long)]
@@ -539,8 +614,10 @@ pub enum Opkg {
         /// Path to the .opkg archive.
         archive: PathBuf,
     },
-    /// Print an archive's manifest: its header, every file with its digest and where its
-    /// contents are in the archive, and the signatures.
+    /// Print an archive's manifest as JSON.
+    ///
+    /// The manifest is the header, every directory, file and link with its owner, mode,
+    /// digest and place in the archive, and the signatures.
     Dump {
         /// Path to the .opkg archive.
         archive: PathBuf,
@@ -584,6 +661,19 @@ pub enum Keypair {
     },
 }
 
+/// How `ops` ends, as its help says it.
+const EXIT_STATUS: &str = "Exit status:
+  0  the command succeeded
+  1  the command failed
+  2  a confirmation prompt was declined, or the command line was not valid";
+
+// What an operating system and an architecture may be: a tree is of one, and
+// a package may also be for all.
+const OS: [&str; 3] = ["linux", "darwin", "all"];
+const ARCH: [&str; 3] = ["x8664", "arm64", "all"];
+const TREE_OS: [&str; 2] = ["linux", "darwin"];
+const TREE_ARCH: [&str; 2] = ["x8664", "arm64"];
+
 /// The commands of `ops` as its help lists them: under what each is for.
 /// clap lists commands under one heading, so the list is written here, and
 /// what each command is said to do is still taken from the command.
@@ -606,10 +696,18 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("Query packages", &["list", "status", "info", "contents"]),
     ("Trees", &["tree"]),
     (
-        "Repositories and publishing/fetching",
+        "Repositories, publishing and fetching",
         &["repo", "publish", "yank", "channel", "fetch"],
     ),
-    ("Build and sign", &["opkg", "keypair", "bootstrap"]),
+    (
+        "Build and sign",
+        &[
+            "opkg",
+            "keypair",
+            #[cfg(feature = "bootstrap")]
+            "bootstrap",
+        ],
+    ),
     ("Other", &["version", "help"]),
 ];
 
@@ -647,7 +745,7 @@ pub fn command() -> clap::Command {
         listed.push('\n');
     }
     command.help_template(format!(
-        "{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{listed}{header}Options:{header:#}\n{{options}}"
+        "{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{listed}{header}Options:{header:#}\n{{options}}{{after-help}}"
     ))
 }
 

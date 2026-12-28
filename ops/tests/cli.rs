@@ -104,6 +104,56 @@ fn a_tree_is_made_listed_switched_to_and_destroyed() {
     assert_eq!(asked.code, 1);
     assert!(asked.err.contains("--yes"), "{}", asked.err);
     assert!(Path::new(one).join(".ops").exists());
+    // and what would be deleted, by a name and by where the tree is
+    let asked = ops(home.path(), &["tree", "destroy", "one", "--purge"]);
+    assert!(
+        asked.err.contains("everything in its directory"),
+        "{}",
+        asked.err
+    );
+    let asked = ops(home.path(), &["--tree", one, "tree", "destroy", "--purge"]);
+    assert!(
+        asked.err.contains("everything in its directory"),
+        "{}",
+        asked.err
+    );
+    // a tree is said one way, and not two
+    let both = ops(
+        home.path(),
+        &["--yes", "--tree", two, "tree", "destroy", "one"],
+    );
+    assert_eq!(both.code, 1);
+    assert!(Path::new(one).join(".ops").exists() && Path::new(two).join(".ops").exists());
+    // the name that was typed is the tree, whatever the environment says
+    let third = home.path().join("third");
+    assert_eq!(
+        ops(
+            home.path(),
+            &[
+                "tree",
+                "init",
+                "third",
+                third.to_str().unwrap(),
+                "--os",
+                "linux",
+                "--arch",
+                "arm64"
+            ]
+        )
+        .code,
+        0
+    );
+    let named = Command::new(env!("CARGO_BIN_EXE_ops"))
+        .args(["--yes", "tree", "destroy", "third"])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env("OPS_TREE", two)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(named.status.success());
+    assert!(!third.join(".ops").exists());
+    assert!(Path::new(two).join(".ops").exists());
     assert_eq!(
         ops(home.path(), &["--yes", "tree", "destroy", "one"]).code,
         0
@@ -208,7 +258,7 @@ fn what_goes_wrong_is_said_with_its_code() {
     assert!(!root.join("x").exists());
     // what clap refuses ends as clap ends it
     assert_eq!(ops(home.path(), &["install"]).code, 2);
-    // the version is a command, and no flag of every command
+    // the version is a command, and no flag
     let version = ops(home.path(), &["version"]);
     assert_eq!(
         version.out.trim(),
@@ -219,7 +269,17 @@ fn what_goes_wrong_is_said_with_its_code() {
         env!("CARGO_PKG_VERSION")
     );
     assert_eq!(ops(home.path(), &["--version"]).code, 2);
+    assert_eq!(ops(home.path(), &["-V"]).code, 2);
     assert_eq!(ops(home.path(), &["list", "--version"]).code, 2);
+    // a command that is given nothing to act on says so, and does nothing
+    for nothing in [&["freeze"][..], &["thaw"], &["plan", "install"]] {
+        assert_eq!(ops(home.path(), nothing).code, 2, "{nothing:?}");
+    }
+    // a preview refreshes nothing, and does not take the flag
+    assert_eq!(
+        ops(home.path(), &["plan", "install", "lib", "--refresh"]).code,
+        2
+    );
 }
 
 #[test]
@@ -285,6 +345,14 @@ fn a_package_is_built_signed_and_published() {
         built["package"].as_str().unwrap(),
     );
     assert!(id.starts_with("a.example/hello@1.0.0_"), "{id}");
+    // signing leaves the archive readable as it was built
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(archive).unwrap().permissions().mode() & 0o777;
+        assert_ne!(mode, 0o600, "{mode:o}");
+        assert_eq!(mode & 0o044, 0o044, "{mode:o}");
+    }
 
     let info = json(&ops(home.path(), &["--json", "opkg", "info", archive]));
     assert_eq!(info["platform"], "linux-arm64");
@@ -432,6 +500,34 @@ fn a_package_is_built_signed_and_published() {
         json(&ops(home.path(), &["--json", "repo", "check"]))["sound"],
         true
     );
+    // a repository's settings are changed where it is
+    let set = json(&ops(
+        home.path(),
+        &[
+            "--json",
+            "repo",
+            "set",
+            "--keep",
+            "4",
+            "--priority",
+            "7",
+            "-c",
+            "dev",
+            "-c",
+            "stable",
+        ],
+    ));
+    assert_eq!(
+        (&set["keep"], &set["priority"]),
+        (&serde_json::json!(4), &serde_json::json!(7))
+    );
+    assert_eq!(set["channels"], serde_json::json!(["dev", "stable"]));
+    let listed = json(&ops(home.path(), &["--json", "repo", "list"]));
+    assert_eq!(listed["repositories"][0]["keep"], 4);
+    assert_eq!(
+        json(&ops(home.path(), &["--json", "repo", "set", "--keep", "0"]))["priority"],
+        7
+    );
 
     // two more versions, and the repository is cleaned with one command to
     // the count that is said: the older one goes
@@ -517,6 +613,33 @@ fn a_package_is_built_signed_and_published() {
     assert_eq!(
         json(&ops(home.path(), &["--json", "repo", "list"]))["repositories"][0]["keep"],
         0
+    );
+
+    // a repository that is not sound is said to be so once, as one JSON
+    // value, and the command fails
+    fn archives(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true => archives(&path, found),
+                false if path.extension().is_some_and(|ext| ext == "opkg") => found.push(path),
+                false => {}
+            }
+        }
+    }
+    let mut stored = Vec::new();
+    archives(&home.path().join("repo"), &mut stored);
+    // every one: what is listed is among them
+    for archive in &stored {
+        std::fs::remove_file(archive).unwrap();
+    }
+    let checked = ops(home.path(), &["--json", "repo", "check"]);
+    assert_eq!(checked.code, 1);
+    let found = json(&checked);
+    assert_eq!(found["sound"], false);
+    assert_eq!(
+        found["platforms"][0]["missing"].as_array().unwrap().len(),
+        1
     );
 }
 

@@ -100,11 +100,14 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             }
             let mut open = Orbital::at(path).switch_user();
             if *force {
-                confirm(
-                    out,
-                    cli.yes,
-                    &format!("Destroy any existing tree at {} first?", path.display()),
-                )?;
+                // asked only where there is a tree to destroy
+                if open.ready() {
+                    confirm(
+                        out,
+                        cli.yes,
+                        &format!("Destroy the existing tree at {} first?", path.display()),
+                    )?;
+                }
                 open = open.force();
             }
             let orbital = open.init(&config)?;
@@ -221,13 +224,26 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             // What sudo runs for somebody is told the tree, and asks no
             // registry which it is: the registry is of who asked.
             // So is a tree that was named by where it is.
-            if on_behalf() || cli.tree.is_some() {
+            let what = match purge {
+                true => "and delete everything in its directory",
+                false => "(its installed packages and Orbital's own data)",
+            };
+            // A tree is said one way: by its name, or by where it is.
+            if name.is_some() && cli.tree_was_said && !on_behalf() {
+                return Err(crate::Failure::Usage(
+                    "give the tree to destroy by name or with `--tree`, not both".to_string(),
+                ));
+            }
+            // A name that is given is the tree, whatever `OPS_TREE` says:
+            // what is in the environment does not take the place of what was
+            // typed.
+            if on_behalf() || (cli.tree.is_some() && name.is_none()) {
                 let orbital = super::tree(cli, out).writable().switch_user().open()?;
                 let path = orbital.path().to_path_buf();
                 confirm(
                     out,
                     cli.yes,
-                    &format!("Destroy the tree at {}?", path.display()),
+                    &format!("Destroy the tree at {} {what}?", path.display()),
                 )?;
                 match purge {
                     true => orbital.purge()?,
@@ -239,10 +255,6 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 return Ok(());
             }
             let registered = registry()?.resolve(name.as_deref())?;
-            let what = match purge {
-                true => "and delete everything in its directory",
-                false => "(its installed packages and Orbital's own data)",
-            };
             // opened first: where the tree is root's, ops runs again here,
             // and it is what runs again that asks
             let orbital = Orbital::at(&registered.path)

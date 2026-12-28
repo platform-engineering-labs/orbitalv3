@@ -2222,9 +2222,22 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
   - With `tree config` it is what the tree is to say from then on, and is written.
   - In the library it is said for what is opened, as the channels are.
 - **How it ends.** With 0 where what was asked was done; with 1 where it was not; and with 2
-  where the user was asked and said no, or the command was not one `ops` takes.
-- **`status`** lists the releases of a package, a row for each, the newest first: the release,
-  the summary of its preferred build, whether it is installed, or frozen, and which one an
+  where the user was asked and said no, or the command was not one `ops` takes. The help of
+  `ops` says so.
+  - **A command that looks for what is wrong,** as `repo check` does, says what it found as its
+    answer, once, and ends with 1 where it found something: no error is said after it, so
+    that with `--json` standard output is still one value.
+- **A tree to destroy is said one way.** `tree destroy` takes a name, or the tree `--tree`
+  says, and both on one command line is refused. A name that is given is the tree, whatever
+  `OPS_TREE` says: what is in the environment never takes the place of what was typed. What
+  is asked before it is destroyed says what will be deleted, however the tree was said.
+- **What is asked is asked where there is something to lose:** `tree init --force` asks only
+  where a tree is there, and `keypair remove` asks before it deletes a key.
+- **A repository's entry is changed** with `repo set`: its channels, where it is published
+  to, its place among the repositories, how many versions are kept, and whether it is used.
+  What is not said stays as it was.
+- **`status`** says the package, once, and lists its releases under it, a row for each, the
+  newest first: the release, the summary of its preferred build, whether it is installed, or frozen, and which one an
   update would move to. With `--builds` it lists every build, each with its build time. With
   `--json` it says the releases, each with its preferred build, how it stands and its builds,
   with what is installed, whether it is frozen, and the update; and with `--builds`, every
