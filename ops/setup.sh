@@ -56,6 +56,27 @@ YES=""
 
 say() { printf '%s\n' "$*" >&2; }
 die() { say "error: $*"; exit 1; }
+# Run ops with a registry of its own, which is deleted with the rest of the
+# work directory, so that the user's is left untouched. What ops says along
+# the way is passed on as it says it, a line at a time, without what it says
+# of a PATH that is not the user's. What it answers goes where it went.
+unregistered() {
+  {
+    {
+      if env XDG_CONFIG_HOME="$WORK/config" "$@" 2>&1 1>&3 3>&-; then
+        echo 0 > "$WORK/status"
+      else
+        echo 1 > "$WORK/status"
+      fi
+    } | while IFS= read -r line; do
+      case "$line" in
+        *PATH*) ;;
+        *) printf '%s\n' "$line" >&2 ;;
+      esac
+    done
+  } 3>&1
+  [ "$(cat "$WORK/status")" -eq 0 ]
+}
 usage() {
   cat <<'USAGE'
 Install ops, the Orbital Package System, into a tree.
@@ -306,9 +327,7 @@ if [ -e "$TREE/.ops" ]; then
     if [ -n "$REGISTER" ]; then
       $AS "$WORK/ops" --tree "$TREE" --yes tree upgrade "$WORK/Treefile" --name "$NAME"
     else
-      XDG_CONFIG_HOME="$WORK/config" $AS "$WORK/ops" --tree "$TREE" --yes tree upgrade "$WORK/Treefile" 2>"$WORK/apply.err" ||
-        { cat "$WORK/apply.err" >&2; exit 1; }
-      grep -v 'PATH' "$WORK/apply.err" >&2 || true
+      unregistered $AS "$WORK/ops" --tree "$TREE" --yes tree upgrade "$WORK/Treefile" || exit 1
     fi
     EXISTS=1
     UPGRADED=1
@@ -328,12 +347,9 @@ elif [ -n "$SUPPLIED" ] || [ -z "$EXISTS" ]; then
   if [ -n "$REGISTER" ]; then
     $AS "$WORK/ops" --tree "$TREE" --yes apply "$WORK/Treefile" --name "$NAME"
   else
-    # `ops apply` registers a tree it creates. Given a registry of its own,
-    # which is deleted with the rest of the work directory, the user's is
-    # left untouched.
-    XDG_CONFIG_HOME="$WORK/config" $AS "$WORK/ops" --tree "$TREE" --yes apply "$WORK/Treefile" 2>"$WORK/apply.err" ||
-      { cat "$WORK/apply.err" >&2; exit 1; }
-    grep -v 'PATH' "$WORK/apply.err" >&2 || true
+    # `ops apply` registers a tree it creates: here it is given a registry of
+    # its own.
+    unregistered $AS "$WORK/ops" --tree "$TREE" --yes apply "$WORK/Treefile" || exit 1
   fi
 else
   # An existing tree and no Treefile: the tree may hold other packages by now,

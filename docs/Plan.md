@@ -88,7 +88,7 @@ API may change in a minor release. Every release is cut by a workflow that is st
 | 7 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` | Built in Rust and Go |
 | 8 | Credentials: **put off** (2026-12-23), see the TODO at the end of this plan | `orbital` | `orbital-go` | Put off |
 | 9 | CLI and bootstrap | `ops` binary | none | Built and released |
-| 10 | Cleanup: retiring pel-manager, and migration from v2 | `ops` binary | none | Designed 2026-12-28, not started |
+| 10 | Cleanup: retiring pel-manager, and migration from v2 | `ops` binary | none | Upgrading a tree is built and released (v0.9.0). The rest is not started |
 
 Layers 1 and 4 do no I/O. Layer 2 comes after layer 1 because the bootstrap record describes the
 signature action, which layer 1 defines.
@@ -1657,7 +1657,7 @@ not started.
   - **Repositories are not moved.** What is published is built and published again in the
     new format, by each package's own release, as opki and Pkl are already.
   - **Trees are upgraded where they are:** see below.
-- **Upgrading a v2 tree** (designed 2026-12-28, not built). A v2 tree is adopted as it stands,
+- **Upgrading a v2 tree** (designed and built 2026-12-28, released in v0.9.0). A v2 tree is adopted as it stands,
   and then updated by an ordinary transaction. No file of the tree is touched to adopt it, so
   it works with no network, keeps the versions it has, and is never half empty.
   - **What a v2 tree is.** Everything of it is in `.ops`, as in a v3 tree.
@@ -1802,9 +1802,10 @@ not started.
          moved `orbital` from 0.2.8 to 0.8.0 and `pkl` from 0.31.0 to 0.33.2 and fetched
          nothing. The `ops` it then had listed all 11, and the 9 that are not published in
          the new format stayed as they were.
-       - **Not done:** the old orbital's lock is not held while a tree is staged, so an old
-         `ops` that ran at that moment would not be kept out. And not tried: a tree that
-         root owns.
+       - **The old orbital's lock is held** from before the old state is read until the
+         tree is adopted (added 2026-12-28): the lock on `.ops/.lock`, which is the kind
+         the old orbital takes. A tree that an old `ops` is changing is not upgraded, and
+         is said to be in use.
     4. `ops tree upgrade`, and the update of step 5. **Built 2026-12-28.**
        - `ops tree upgrade [FILE]` takes a Treefile, as `apply` does, `-` for standard
          input. One with no repository is refused: the packages are updated from them. It
@@ -1845,6 +1846,16 @@ not started.
          released. A test runs the script on an old tree with the `ops` that was just
          built, as far as the upgrade refreshing its repository.
     6. Tried on a copy of a real v2 tree, as the user and as root.
+       - **As the user, 2026-12-28, with v0.9.0:** the setup script that is published, run
+         on a copy of a real tree that its user owns. With nobody to ask and no `--yes` it
+         stopped and changed nothing. With `--yes` it fetched `ops` 0.9.0, upgraded the
+         tree, kept 11 packages and updated two, and the tree's own `ops` listed them. With
+         `--no-register` the user's registry was not written.
+       - **As root, 2026-12-28, with v0.9.0:** the same script, run by the owner of the
+         machine on a copy of the real tree that root owns, under `sudo`. It went well.
+       - **Seen, and put right 2026-12-28:** with `--no-register` the script said what
+         `ops` printed along the way after what it printed at the end, since it kept the
+         one to take a line out of it. It now passes each line on as `ops` says it.
 - **Last step:** archive pelx and pel-manager once the migration is complete.
 
 ## Pkl in one place

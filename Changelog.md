@@ -3,6 +3,15 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.9.1 - unreleased
+
+Fixed:
+
+- `ops tree upgrade` holds the old Orbital's lock on the tree while it reads and adopts it, and
+  does not upgrade a tree that an old `ops` is changing.
+- The setup script, with `--no-register`, printed what `ops` said along the way after its
+  result. It is passed on as it is said.
+
 ## v0.9.0 - 2026-12-28
 
 Added:

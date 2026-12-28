@@ -103,10 +103,38 @@ pub fn platform(root: &Path) -> Result<Platform> {
     Platform::new(os, arch).map_err(|error| error.to_string())
 }
 
+/// Take the old orbital's lock on the tree at `root`: the lock on `.lock` in
+/// the tree's own directory that it takes to change a tree. It is not
+/// waited for: a tree that is being changed is not one to upgrade now.
+///
+/// The old orbital deletes the file when it is done, so it is made where it
+/// is not there. It is left where it is: once the tree is adopted it is in
+/// what is kept of the old orbital, with the rest.
+fn locked(root: &Path) -> Result<std::fs::File> {
+    let path = root.join(DATA).join(".lock");
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err("it is in use by another ops: upgrade it when that has finished".to_string())
+        }
+        Err(std::fs::TryLockError::Error(error)) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
 /// What a tree is to be, made beside what it is.
 #[derive(Debug)]
 pub struct Staged {
     root: PathBuf,
+    /// The old orbital's lock on the tree, which is held from before its
+    /// state is read until this is done with: an `ops` of the old orbital
+    /// that is run meanwhile waits, and changes nothing that was read.
+    _lock: std::fs::File,
     /// What was found on the way that the user is told.
     pub notes: Vec<String>,
     /// How many packages are recorded.
@@ -141,6 +169,7 @@ pub fn stage(
             "{KEPT} is there, from an upgrade that was begun before: move it away first"
         )));
     }
+    let lock = locked(root).map_err(at)?;
     let kept = Kept::read(&root.join(DATA).join("state.db"))?;
     let Adoption { packages, notes } = adopt(&kept, root).map_err(at)?;
     let mut config =
@@ -177,6 +206,7 @@ pub fn stage(
     }
     Ok(Staged {
         root: root.to_path_buf(),
+        _lock: lock,
         notes,
         packages: packages.len(),
     })
@@ -393,6 +423,29 @@ mod tests {
         std::fs::create_dir_all(root.join(STAGING).join("left")).unwrap();
         stage(root, &[], |_| {}).unwrap().adopt().unwrap();
         assert_eq!(found(root), Found::Current);
+    }
+
+    #[test]
+    fn a_tree_that_is_in_use_is_not_upgraded() {
+        let old = old_tree();
+        let root = old.path();
+        // as an ops of the old orbital holds it while it changes the tree
+        let held = std::fs::File::create(root.join(DATA).join(".lock")).unwrap();
+        held.lock().unwrap();
+        let why = stage(root, &[], |_| {}).unwrap_err();
+        assert!(why.contains("in use by another ops"), "{why}");
+        assert!(!root.join(STAGING).exists());
+        drop(held);
+
+        // and while it is being upgraded, it is held against the old orbital
+        let staged = stage(root, &[], |_| {}).unwrap();
+        let other = std::fs::File::open(root.join(DATA).join(".lock")).unwrap();
+        assert!(other.try_lock().is_err());
+        staged.adopt().unwrap();
+        // what was held is with what is kept of the old orbital, and the
+        // tree is this orbital's to lock
+        assert!(root.join(KEPT).join(".lock").is_file());
+        assert!(Orbital::at(root).writable().open().is_ok());
     }
 
     #[test]
