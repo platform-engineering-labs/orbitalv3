@@ -2,7 +2,8 @@
 
 Written on 2026-12-20, revised on 2026-12-21, and brought into line with what is built on
 2026-12-24. On that day layers 0 to 7 and 9 are built and released, layer 8 is put off, and
-layer 10 is not started: the table under "How the work is layered" has each.
+layer 10 is not started: the table under "How the work is layered" has each. Layer 10 was
+designed on 2026-12-28.
 
 The goal is to port [orbital](https://github.com/platform-engineering-labs/orbital) from Go to Rust
 and to finish it on the way: many ideas in the Go code base are started and not completed. The
@@ -87,7 +88,7 @@ API may change in a minor release. Every release is cut by a workflow that is st
 | 7 | Engine: the embedding API, name resolution, Treefile | `orbital` | `orbital-go` | Built in Rust and Go |
 | 8 | Credentials: **put off** (2026-12-23), see the TODO at the end of this plan | `orbital` | `orbital-go` | Put off |
 | 9 | CLI and bootstrap | `ops` binary | none | Built and released |
-| 10 | Cleanup: retiring pel-manager, and migration from v2 | `ops` binary | none | Not started |
+| 10 | Cleanup: retiring pel-manager, and migration from v2 | `ops` binary | none | Designed 2026-12-28, not started |
 
 Layers 1 and 4 do no I/O. Layer 2 comes after layer 1 because the bootstrap record describes the
 signature action, which layer 1 defines.
@@ -105,9 +106,12 @@ release of orbital changed is in [Changelog.md](../Changelog.md).
 These are decided.
 
 - **A clean break in formats.** v3 does not read v2 archives, repositories or trees. Packages are
-  rebuilt and republished. The last v2 release of `ops` gets an export command that writes a tree's
-  state as JSON, which v3 imports, so that no Rust code has to read bbolt. Neither the export
-  nor the import is built: migration is layer 10, which is not started and not designed.
+  rebuilt and republished. A tree is the exception, and only to be upgraded: `ops tree upgrade`
+  reads a v2 tree once, to make it a v3 one. See layer 10.
+  - Superseded 2026-12-28: the last v2 release of `ops` was to get an export command that
+    writes a tree's state as JSON, which v3 imports, so that no Rust code has to read bbolt.
+    That needs a new v2 release on every machine before it can be upgraded. `ops` reads the
+    bbolt file itself instead, to read and never to write.
 - **SQLite replaces storm and bbolt everywhere:** tree state, the tree registry, the trust store and
   repository metadata. One schema file is shared by Rust and Go, and vectors include databases
   written by one side and read by the other.
@@ -1645,11 +1649,104 @@ not started.
     `--yes`. There is no picker. pel-manager's own script downloads a binary that it does
     not verify.
 - **Migration from v2:** the trees that are installed, and the repositories and what is
-  published in them, neither of which this orbital reads as they are. It is not designed.
+  published in them, neither of which this orbital reads as they are.
   - **Known, and not done** (2026-12-24). A tree at `/opt/pel` on a machine with the old
     orbital, which is every machine with formae, is in the old format: the new `ops` cannot
     read it, and `setup.sh` refuses it. formae and its plugins are published only to the
     repositories of the old format.
+  - **Repositories are not moved.** What is published is built and published again in the
+    new format, by each package's own release, as opki and Pkl are already.
+  - **Trees are upgraded where they are:** see below.
+- **Upgrading a v2 tree** (designed 2026-12-28, not built). A v2 tree is adopted as it stands,
+  and then updated by an ordinary transaction. No file of the tree is touched to adopt it, so
+  it works with no network, keeps the versions it has, and is never half empty.
+  - **What a v2 tree is.** Everything of it is in `.ops`, as in a v3 tree.
+
+    | In `.ops` | Is | In the upgrade |
+    |---|---|---|
+    | `state.db` | a bbolt file, written with storm: the manifest of each installed package as JSON, which package has which path, what is frozen, and the transactions | read. The transactions are not kept |
+    | `tree.pkl` | the platform, and the repositories, each a URI with its channel after `#` and a priority | the platform is read. The repositories are not |
+    | `trust.db` | the publishers' keys the tree has | not kept: looked up again |
+    | `signing.db` | keys to sign with, which were a tree's | not moved: see below |
+    | `cache` | archives and metadata of the old format | not kept |
+
+    A v2 manifest has the fields a v3 one has: the header's, and for each file its path,
+    owner, group, mode, digest and size.
+  - **The command** is `ops tree upgrade`, on the tree `ops` is asked about as any other
+    command is. It changes a tree, so on one that root owns it runs again under `sudo`. A
+    tree that is a v3 one already is said to be, and nothing is done.
+  - **`setup.sh` upgrades a v2 tree it finds** where it now refuses it, after asking. This is
+    how a machine is moved: the user runs a setup script that is built on `ops`.
+  - **The steps:**
+    1. **A v2 tree is known** by its `.ops/state.db` being a bbolt file and not an SQLite one.
+    2. **It is read:** the installed manifests, what is frozen, and the platform.
+    3. **What the update needs is had first.** The repositories are refreshed and the
+       archives fetched and verified into a place of their own, before anything of the tree
+       changes. What fails here leaves the v2 tree as it was.
+    4. **It is adopted.** `.ops` is renamed `.ops-v2`. A new `.ops` is made, with every
+       package the v2 tree had recorded as installed: its manifest, and whether it is
+       frozen.
+    5. **It is updated,** by the transaction any update is. A package that was published
+       again in the new format was built later than the one adopted, so it is a newer build
+       and the update takes it, by the rule there is. Files are put in the place of the old
+       ones, and what only the old one had is taken out, as for any update.
+    6. **It is registered** in the user's registry, as a tree that `setup.sh` makes is.
+  - **Decided:**
+    - **`ops` reads bbolt, to read only.** A reader of the file format, and of what storm
+      keeps in it, is in `ops` and not in the library. Nothing writes the old format.
+    - **The repositories are overwritten.** A v2 tree's repositories are not carried over
+      or looked up: the upgraded tree is given the new ones, those of the Treefile that
+      `setup.sh` was given or has built in. An address of the old format is at another
+      place in the new one, and nothing says where.
+    - **What was asked for** is not in a v2 state. A package that no other installed
+      package depends on is taken to have been asked for, and the rest to be dependencies.
+    - **What is adopted is trusted as it stands.** The old `ops` verified it when it was
+      installed, and its files are in the tree already. It is verified by this `ops` when
+      it is updated, as any package is.
+    - **A package that is not published in the new format stays adopted,** and works, since
+      its files are where they were. It is updated when it is published. `ops list` has it
+      as any other.
+    - **An upgraded tree keeps what it had.** The upgrade is not an `apply`: where a
+      Treefile is given, its repositories are the tree's and its packages are installed
+      where they are missing, and nothing is removed for not being listed. So a plugin that
+      was installed into the tree as a package, and that the Treefile does not name, stays.
+    - **What is in a tree and in no manifest is left where it is.** None is expected: a tree
+      has what was installed into it as packages. The plugins a user of formae adds by hand
+      are in the user's home directory, which formae reads beside the tree, and the upgrade
+      has nothing to do with them.
+    - **The state has no mark for what was adopted,** so the schema is as it is and
+      orbital-go needs nothing. `.ops-v2` is the record of what the tree was.
+    - **Signing keys are not moved.** They were a tree's and are now the user's. The
+      upgrade says so where `signing.db` has any, and names `ops keypair import`. They stay
+      in `.ops-v2`.
+    - **Going back** is to delete `.ops` and rename `.ops-v2` back, and is whole only until
+      step 5 changes a file. After it the files are the new packages', and the old state no
+      longer says what is there. `.ops-v2` is left for the user to delete.
+    - **No Go counterpart.** A program that embeds the library is given a tree that was
+      upgraded, and upgrades none.
+  - **formae is moved by its setup script** (decided 2026-12-28). formae embeds the old
+    library and reads the tree itself, to update itself and for its plugins, so a formae of
+    the old library cannot read an upgraded tree. Nothing is built into formae for this. The
+    user runs a setup script built on `ops`, with a Treefile that names formae: it upgrades
+    the tree, and the update of step 5 puts a formae built on the new library in the place
+    of the old one. So before a tree with formae can be upgraded, formae and its plugins are
+    published in the new format, and that formae is built on orbital-go. Moving formae to
+    the new library is a project of its own, as said under layer 7.
+  - **To find out when it is built,** and not known on 2026-12-28:
+    - whether the digests of a v2 manifest are of the algorithm the v3 state takes, and
+      what is done if not;
+    - whether every v2 manifest keeps the rules a v3 one has to: a name, a version or a
+      requirement that v3 refuses has to be dealt with and not stop the upgrade;
+    - how the platform is read from the old `tree.pkl`, whose schema is not the one `ops`
+      has: by evaluating it against the old schema, or by reading the two fields plainly.
+  - **The order of the work:**
+    1. The bbolt reader and what storm keeps, tested against v2 state files kept in the
+       tests, the one of a real tree among them.
+    2. A v2 manifest as a v3 one, with what was asked for worked out.
+    3. Adopting: steps 3 and 4, and going back where step 3 fails.
+    4. `ops tree upgrade`, and the update of step 5.
+    5. `setup.sh` upgrades the tree it finds, and takes the Treefile for it.
+    6. Tried on a copy of a real v2 tree, as the user and as root.
 - **Last step:** archive pelx and pel-manager once the migration is complete.
 
 ## Pkl in one place
