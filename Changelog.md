@@ -12,6 +12,12 @@ Changed:
   Without `--force`, a repository that exists is left alone, as before. A store that holds
   something other than a repository is never emptied, forced or not. The library keeps
   `init` and `reset` as two functions.
+- **`ops repo prune` and `ops repo gc` are gone: `ops repo clean` does both.** It removes old
+  versions from the index and then deletes the archives nothing lists. `--keep COUNT` says how
+  many versions to keep for that run; without it the repository's own setting is used.
+- **`ops publish --keep COUNT`** overrides the repository's setting for one publish.
+- **`ops repo add --prune` is now `--keep`**, and `ops repo list --json` says `keep` where it
+  said `prune`. The field of a Treefile is still `prune`.
 - **`ops tree destroy --nuke` is now `--purge`**, and the library's `Orbital::nuke` and
   `Tree::nuke` are `purge`.
 

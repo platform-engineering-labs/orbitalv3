@@ -2232,6 +2232,12 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
     is emptied instead, after asking: everything in it is deleted, and it is a repository with
     nothing in it. This is the only command that empties a repository.
   - What is in a store that is no repository is never deleted, forced or not.
+- **A repository is cleaned with one command,** `repo clean`: each platform is pruned, and then
+  the archives that no metadata lists are deleted, those that were last written a day ago or
+  more. It is pruned to the count the tree's entry says, or to the one said with `--keep`,
+  where 0 keeps everything. `publish` takes `--keep` too, for that publish alone, and
+  `repo add` takes it for the count the entry is to say. The library has pruning and deleting
+  what is unlisted as two functions.
 - **What makes a tree** registers it under a name, and makes it the current tree where there is
   none. A new tree has no repositories until one is added.
 - **Signing keys** are the user's, in the user's key store, and never a tree's. An archive is
@@ -2280,7 +2286,7 @@ The commands:
 | transactions | `transaction list`, `show`, `retry`, `abandon`, `reverse` |
 | the cache | `cache clean`, `clear` |
 | a tree's repositories | `repo add`, `remove`, `list`, `contents` |
-| a repository | `repo init`, `prune`, `check`, `repair`, `gc`, and `publish`, `yank`, `channel add`, `channel remove` |
+| a repository | `repo init`, `clean`, `check`, `repair`, and `publish`, `yank`, `channel add`, `channel remove` |
 | archives | `opkg build`, `sign`, `info`, `contents`, `extract`, `validate` |
 | signing keys | `keypair import`, `list`, `remove` |
 | programs fetched before there is an `ops` | `bootstrap publish`, `list`, `remove` |

@@ -92,7 +92,10 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         Command::Repo { command } => repo(cli, out, command),
         Command::Publish(publish) => {
             let orbital = reading(cli, out)?;
-            let repository = orbital.repository(&named(&orbital, publish.repo.as_deref())?)?;
+            let mut repository = orbital.repository(&named(&orbital, publish.repo.as_deref())?)?;
+            if let Some(keep) = publish.keep {
+                repository = repository.pruning(keep);
+            }
             let channels: Vec<Channel> = publish
                 .channel
                 .iter()
@@ -122,7 +125,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                         for id in &one.removed {
                             lines.push(format!(
                                 "{} {id} from {}",
-                                out.note("Pruned"),
+                                out.note("Removed"),
                                 one.platform
                             ));
                         }
@@ -174,7 +177,7 @@ fn entry_json(entry: &TrustEntry) -> Value {
         "publish": entry.publish.as_ref().map(ToString::to_string),
         "channels": entry.channels.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "priority": entry.priority,
-        "prune": entry.prune,
+        "keep": entry.prune,
         "enabled": entry.enabled,
     })
 }
@@ -186,7 +189,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             channel,
             publish,
             priority,
-            prune,
+            keep,
         } => {
             let channels = channel
                 .iter()
@@ -195,7 +198,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             let mut entry = TrustEntry::new(parse(address)?, channels);
             entry.publish = publish.as_deref().map(parse).transpose()?;
             entry.priority = *priority;
-            entry.prune = *prune;
+            entry.prune = *keep;
             changing(cli, out)?.add_repository(&entry)?;
             out.say(entry_json(&entry), |out| {
                 format!(
@@ -339,9 +342,45 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             });
             Ok(())
         }
-        cli::Repo::Prune(of) => {
+        cli::Repo::Clean { of, keep } => {
             let orbital = reading(cli, out)?;
-            changed(out, "pruned", &handle(&orbital, of)?.prune()?);
+            let mut repository = handle(&orbital, of)?;
+            if let Some(keep) = keep {
+                repository = repository.pruning(*keep);
+            }
+            let pruned = repository.prune()?;
+            let before = SystemTime::now()
+                .checked_sub(GRACE)
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            let mut deleted = Vec::new();
+            for platform in each(of)? {
+                deleted.extend(repository.gc(platform, before)?);
+            }
+            let keys: Vec<String> = deleted.iter().map(ToString::to_string).collect();
+            out.say(
+                json!({
+                    "removed": pruned.iter().filter(|one| !one.removed.is_empty()).map(|one| json!({
+                        "platform": one.platform.to_string(),
+                        "packages": ids(&one.removed),
+                    })).collect::<Vec<_>>(),
+                    "deleted": keys,
+                }),
+                |_| {
+                    let mut lines = Vec::new();
+                    for one in &pruned {
+                        for id in &one.removed {
+                            lines.push(format!("{}: removed {id}", one.platform));
+                        }
+                    }
+                    for key in &keys {
+                        lines.push(format!("deleted {key}"));
+                    }
+                    match lines.is_empty() {
+                        true => "Nothing to clean".to_string(),
+                        false => lines.join("\n"),
+                    }
+                },
+            );
             Ok(())
         }
         cli::Repo::Repair(of) => {
@@ -384,26 +423,9 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             match found.is_empty() {
                 true => Ok(()),
                 false => Err(Failure::Usage(
-                    "the repository's index does not match its stored archives: run `ops repo repair` and `ops repo gc`".to_string(),
+                    "the repository's index does not match its stored archives: run `ops repo repair` and `ops repo clean`".to_string(),
                 )),
             }
-        }
-        cli::Repo::Gc(of) => {
-            let orbital = reading(cli, out)?;
-            let repository = handle(&orbital, of)?;
-            let before = SystemTime::now()
-                .checked_sub(GRACE)
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            let mut deleted = Vec::new();
-            for platform in each(of)? {
-                deleted.extend(repository.gc(platform, before)?);
-            }
-            let keys: Vec<String> = deleted.iter().map(ToString::to_string).collect();
-            out.say(json!({"deleted": keys}), |_| match keys.is_empty() {
-                true => "Nothing to delete".to_string(),
-                false => format!("Deleted:\n  {}", keys.join("\n  ")),
-            });
-            Ok(())
         }
     }
 }

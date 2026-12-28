@@ -383,6 +383,92 @@ fn a_package_is_built_signed_and_published() {
         json(&ops(home.path(), &["--json", "repo", "check"]))["sound"],
         true
     );
+
+    // two more versions, and the repository is cleaned with one command to
+    // the count that is said: the older one goes
+    let mut newer = Vec::new();
+    for version in ["2.0.0", "3.0.0"] {
+        std::fs::write(
+            home.path().join("pkg/Opkgfile"),
+            format!(
+                "amends \"orbital:/opkg.pkl\"\n\nimport \"pkl:semver\"\n\nname = \"hello\"\nversion = semver.Version(\"{version}\")\npublisher = \"a.example\"\n"
+            ),
+        )
+        .unwrap();
+        let built = json(&ops(
+            home.path(),
+            &[
+                "--json",
+                "opkg",
+                "build",
+                &at("pkg/Opkgfile"),
+                "--output-path",
+                &at("out"),
+                "--os",
+                "linux",
+                "--arch",
+                "arm64",
+                "--sign",
+            ],
+        ));
+        newer.push((
+            built["archive"].as_str().unwrap().to_string(),
+            built["package"].as_str().unwrap().to_string(),
+        ));
+    }
+    let published = json(&ops(
+        home.path(),
+        &[
+            "--json",
+            "publish",
+            &newer[0].0,
+            &newer[1].0,
+            "-c",
+            "stable",
+        ],
+    ));
+    assert_eq!(
+        published["published"][0]["removed"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let cleaned = json(&ops(
+        home.path(),
+        &["--json", "repo", "clean", "--keep", "1"],
+    ));
+    assert_eq!(cleaned["removed"][0]["platform"], "linux-arm64");
+    assert_eq!(cleaned["removed"][0]["packages"][0], newer[0].1);
+    assert_eq!(
+        cleaned["removed"][0]["packages"].as_array().unwrap().len(),
+        1
+    );
+    // with no count said it is the repository's, which keeps everything
+    let cleaned = json(&ops(home.path(), &["--json", "repo", "clean"]));
+    assert_eq!(cleaned["removed"].as_array().unwrap().len(), 0);
+    for gone in ["prune", "gc", "reset"] {
+        assert_eq!(ops(home.path(), &["repo", gone]).code, 2, "{gone}");
+    }
+    // and a publish takes the count too: the older one, published again,
+    // is removed at once
+    let again = json(&ops(
+        home.path(),
+        &[
+            "--json",
+            "publish",
+            &newer[0].0,
+            "-c",
+            "stable",
+            "--keep",
+            "1",
+        ],
+    ));
+    assert_eq!(again["published"][0]["removed"][0], newer[0].1);
+    assert_eq!(
+        json(&ops(home.path(), &["--json", "repo", "list"]))["repositories"][0]["keep"],
+        0
+    );
 }
 
 #[cfg(feature = "bootstrap")]

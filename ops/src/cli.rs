@@ -386,9 +386,10 @@ pub enum Repo {
         /// Priority among the tree's repositories; lower numbers are preferred.
         #[arg(long, default_value_t = 0)]
         priority: u32,
-        /// Number of versions of each package to keep when pruning (0 keeps all).
-        #[arg(long, default_value_t = 0)]
-        prune: u32,
+        /// Number of versions of each package to keep in each channel; older ones are
+        /// removed when publishing and by `ops repo clean` (0 keeps all).
+        #[arg(long, value_name = "COUNT", default_value_t = 0)]
+        keep: u32,
     },
     /// Remove a repository from the tree.
     Remove {
@@ -407,7 +408,7 @@ pub enum Repo {
         #[arg(long)]
         all: bool,
     },
-    /// Create a new, empty repository.
+    /// Create a new, empty repository
     ///
     /// Give an address to create one anywhere, without needing a tree:
     ///
@@ -429,14 +430,24 @@ pub enum Repo {
         #[arg(short, long)]
         force: bool,
     },
-    /// Delete old package versions, keeping as many as the repository's prune setting.
-    Prune(OfRepository),
+    /// Remove old package versions and delete archives that are no longer needed.
+    ///
+    /// Keeps the newest versions of each package in each channel, as many as the repository's
+    /// keep setting or --keep, and removes the rest from the index. Then deletes stored
+    /// archives that the index does not list. An unlisted archive less than a day old is left
+    /// alone, since it may belong to a publish that is still running.
+    Clean {
+        #[command(flatten)]
+        of: OfRepository,
+        /// Number of versions of each package to keep (0 keeps all) [default: the repository's
+        /// keep setting].
+        #[arg(long, value_name = "COUNT")]
+        keep: Option<u32>,
+    },
     /// Verify that a repository's index matches its stored archives.
     Check(OfRepository),
     /// Rebuild a repository's index from its stored archives.
     Repair(OfRepository),
-    /// Delete archives that are not in the repository's index.
-    Gc(OfRepository),
 }
 
 #[derive(Debug, Args)]
@@ -450,6 +461,10 @@ pub struct Publish {
     /// Repository, as publisher/name [default: the tree's only repository].
     #[arg(long, value_name = "PUBLISHER/NAME")]
     pub repo: Option<String>,
+    /// Number of versions of each package to keep in each channel after publishing (0 keeps
+    /// all) [default: the repository's keep setting].
+    #[arg(long, value_name = "COUNT")]
+    pub keep: Option<u32>,
 }
 
 #[derive(Debug, Subcommand)]
