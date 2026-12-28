@@ -1698,8 +1698,11 @@ not started.
       or looked up: the upgraded tree is given the new ones, those of the Treefile that
       `setup.sh` was given or has built in. An address of the old format is at another
       place in the new one, and nothing says where.
-    - **What was asked for** is not in a v2 state. A package that no other installed
-      package depends on is taken to have been asked for, and the rest to be dependencies.
+    - **What was asked for** is not in a v2 state, and every adopted package is recorded as
+      asked for (decided 2026-12-28). It cannot be worked out from what depends on what: a
+      plugin depends on the program it is for, so that program, which is the one the user
+      asked for, would be taken for a dependency. As it is, nothing is taken out for not
+      being needed. What was a dependency stays until it is removed by name.
     - **What is adopted is trusted as it stands.** The old `ops` verified it when it was
       installed, and its files are in the tree already. It is verified by this `ops` when
       it is updated, as any package is.
@@ -1756,7 +1759,25 @@ not started.
          is (`Apache 2.0`); a group may be `admin`; there are two fields of the old
          orbital's own, `Priority` and `Location`; and the signature is an action of the
          old shape, which v3 cannot verify.
-    2. A v2 manifest as a v3 one, with what was asked for worked out.
+    2. A v2 manifest as a v3 one. **Built 2026-12-28,**
+       in `ops/src/v2/adopt.rs`.
+       - **Each file is read where it is in the tree** (decided 2026-12-28), and what is
+         recorded is the SHA-512 and the size of what is there, so that the state says what
+         the tree has. One that is not there is not recorded, and one whose size is not
+         what the old orbital wrote is recorded as it is: the user is told of both. The
+         old SHA-256 is not checked against.
+       - **A signature is not carried over.** An adopted package has none.
+       - **What the old orbital wrote its own way is read:** `null` for no requirements and
+         no metadata; a requirement's name without a publisher, which is the package's own;
+         a version with Go's zero time for a build time, which is one with none. A group of
+         `admin` stays as it is written: the old orbital wrote it into what it kept on a
+         Mac, where this one applies it when it installs and keeps `root`.
+       - **What this orbital does not take:** text of the header is put right, with control
+         characters taken out and what is too long cut. A requirement that is none is left
+         out, and said. A name, a version, a platform or an action that is none stops the
+         adoption and names the package: a tree is adopted whole or not at all.
+       - **A real tree was adopted with it,** to read and nothing written: 11 packages and
+         2,158 paths, with nothing to say of any.
     3. Adopting: steps 3 and 4, and going back where step 3 fails.
     4. `ops tree upgrade`, and the update of step 5.
     5. `setup.sh` upgrades the tree it finds, and takes the Treefile for it.
