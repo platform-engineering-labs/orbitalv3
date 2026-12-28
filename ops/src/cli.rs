@@ -349,6 +349,21 @@ pub enum Tree {
         #[arg(long)]
         purge: bool,
     },
+    /// Upgrade a tree made by Orbital 0.2 to the current format, in place.
+    ///
+    /// The tree keeps every package it has. Its repositories are replaced by the Treefile's,
+    /// since a repository of the old format is at a different address in the new one. Then
+    /// its packages are updated from those repositories, and any package the Treefile lists
+    /// that is missing is installed. Nothing is removed for not being listed.
+    ///
+    /// Everything the update needs is downloaded and verified before the tree is changed.
+    /// What the old Orbital kept is left in `.ops-v2` inside the tree; delete it once you are
+    /// satisfied.
+    Upgrade {
+        /// Path to the Treefile, or - to read it from standard input.
+        #[arg(default_value = "Treefile")]
+        file: PathBuf,
+    },
     /// Show or change the tree's configuration.
     ///
     /// With no options, prints the current configuration.

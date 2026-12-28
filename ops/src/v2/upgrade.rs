@@ -117,14 +117,19 @@ pub struct Staged {
 ///
 /// `repositories` are what the tree is to have. Those the old orbital had
 /// are not carried over: a repository of the old format is at another
-/// address in this one.
+/// address in this one. `settings` says what else of the tree's
+/// configuration is not as a new tree has it.
 ///
 /// # Errors
 ///
 /// Where `root` is no tree of the old orbital, where it was upgraded before
 /// and what it was is still kept, and what reading and adopting it give.
 /// Nothing is left behind by one that fails.
-pub fn stage(root: &Path, repositories: &[TrustEntry]) -> Result<Staged> {
+pub fn stage(
+    root: &Path,
+    repositories: &[TrustEntry],
+    settings: impl FnOnce(&mut TreeConfig),
+) -> Result<Staged> {
     let at = |why: String| format!("{}: {why}", root.display());
     match found(root) {
         Found::Old => {}
@@ -138,8 +143,12 @@ pub fn stage(root: &Path, repositories: &[TrustEntry]) -> Result<Staged> {
     }
     let kept = Kept::read(&root.join(DATA).join("state.db"))?;
     let Adoption { packages, notes } = adopt(&kept, root).map_err(at)?;
-    let config =
+    let mut config =
         TreeConfig::new(platform(root).map_err(at)?).map_err(|error| at(error.to_string()))?;
+    // what a Treefile says of how the tree is kept, and never its platform
+    let platform = config.platform;
+    settings(&mut config);
+    config.platform = platform;
 
     // what one that failed left is not built on
     let staging = root.join(STAGING);
@@ -311,7 +320,7 @@ mod tests {
         let root = old.path();
         let state = std::fs::read(root.join(DATA).join("state.db")).unwrap();
 
-        let staged = stage(root, &[repository()]).unwrap();
+        let staged = stage(root, &[repository()], |_| {}).unwrap();
         assert_eq!(staged.packages, 28);
         assert!(!staged.notes.is_empty());
         // staging changes nothing of the tree: it is the old orbital's still
@@ -374,7 +383,7 @@ mod tests {
     fn what_was_staged_is_thrown_away_and_the_tree_is_as_it_was() {
         let old = old_tree();
         let root = old.path();
-        let staged = stage(root, &[]).unwrap();
+        let staged = stage(root, &[], |_| {}).unwrap();
         assert!(root.join(STAGING).is_dir());
         staged.abandon().unwrap();
         assert!(!root.join(STAGING).exists());
@@ -382,7 +391,7 @@ mod tests {
         assert_eq!(found(root), Found::Old);
         // and it is staged again, over what one that failed left
         std::fs::create_dir_all(root.join(STAGING).join("left")).unwrap();
-        stage(root, &[]).unwrap().adopt().unwrap();
+        stage(root, &[], |_| {}).unwrap().adopt().unwrap();
         assert_eq!(found(root), Found::Current);
     }
 
@@ -391,14 +400,14 @@ mod tests {
         // a tree of this orbital, and what is no tree
         let new = tempfile::tempdir().unwrap();
         assert!(
-            stage(new.path(), &[])
+            stage(new.path(), &[], |_| {})
                 .unwrap_err()
                 .contains("not a tree of the old orbital")
         );
         let config = TreeConfig::new("linux-arm64".parse().unwrap()).unwrap();
         drop(Orbital::at(new.path()).writable().init(&config).unwrap());
         assert!(
-            stage(new.path(), &[])
+            stage(new.path(), &[], |_| {})
                 .unwrap_err()
                 .contains("this orbital already")
         );
@@ -406,14 +415,14 @@ mod tests {
         // one that was upgraded before, and what it was is still there
         let old = old_tree();
         std::fs::create_dir(old.path().join(KEPT)).unwrap();
-        assert!(stage(old.path(), &[]).unwrap_err().contains(KEPT));
+        assert!(stage(old.path(), &[], |_| {}).unwrap_err().contains(KEPT));
         assert!(!old.path().join(STAGING).exists());
 
         // one with a package this orbital cannot record, and a platform it
         // has none of: nothing is staged
         let old = old_tree();
         std::fs::write(old.path().join(DATA).join("tree.pkl"), "os = \"plan9\"\n").unwrap();
-        assert!(stage(old.path(), &[]).is_err());
+        assert!(stage(old.path(), &[], |_| {}).is_err());
         assert!(!old.path().join(STAGING).exists());
         assert_eq!(found(old.path()), Found::Old);
     }
@@ -428,7 +437,7 @@ mod tests {
             std::env::var("OPS_V2_REPOSITORY").unwrap().parse().unwrap(),
             ["stable".parse().unwrap()].into(),
         );
-        let staged = stage(&root, &[repository]).unwrap();
+        let staged = stage(&root, &[repository], |_| {}).unwrap();
         println!(
             "staged {} packages, {} notes",
             staged.packages,

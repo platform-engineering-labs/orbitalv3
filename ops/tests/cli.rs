@@ -646,6 +646,114 @@ fn a_package_is_built_signed_and_published() {
     );
 }
 
+#[test]
+fn a_tree_of_the_old_orbital_is_upgraded_or_left_as_it_was() {
+    let home = tempfile::tempdir().unwrap();
+    let at = |path: &str| home.path().join(path).to_str().unwrap().to_string();
+    // a tree as the old orbital left one
+    let old = home.path().join("old");
+    std::fs::create_dir_all(old.join(".ops")).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/v2/state-4096.db"),
+        old.join(".ops/state.db"),
+    )
+    .unwrap();
+    std::fs::write(
+        old.join(".ops/tree.pkl"),
+        "amends \"orbital:/tree.pkl\"\n\nos = \"linux\"\narch = \"arm64\"\n",
+    )
+    .unwrap();
+    let state = std::fs::read(old.join(".ops/state.db")).unwrap();
+    let untouched = || {
+        assert_eq!(std::fs::read(old.join(".ops/state.db")).unwrap(), state);
+        assert!(!old.join(".ops-v2").exists());
+        assert!(!old.join(".ops-upgrade").exists());
+    };
+    let treefile = |repositories: &str| {
+        std::fs::write(
+            home.path().join("Treefile"),
+            format!("amends \"orbital:/treefile.pkl\"\n\n{repositories}\n"),
+        )
+        .unwrap();
+        at("Treefile")
+    };
+    let upgrade = |file: &str| {
+        ops(
+            home.path(),
+            &[
+                "--yes",
+                "--json",
+                "--tree",
+                &at("old"),
+                "tree",
+                "upgrade",
+                file,
+            ],
+        )
+    };
+
+    // it is asked first, and a Treefile with no repository is refused: the
+    // packages are updated from them
+    let file = treefile("");
+    let asked = ops(
+        home.path(),
+        &["--tree", &at("old"), "tree", "upgrade", &file],
+    );
+    assert_eq!(asked.code, 1);
+    assert!(asked.err.contains("no repositories"), "{}", asked.err);
+    untouched();
+
+    // a repository that cannot be refreshed stops it before the tree is
+    // changed, and what was staged is thrown away
+    let file = treefile(&format!(
+        "repositories {{\n  new {{\n    address = \"file://{}\"\n    channels {{ \"stable\" }}\n  }}\n}}",
+        at("none/a.example/main")
+    ));
+    let asked = ops(
+        home.path(),
+        &["--tree", &at("old"), "tree", "upgrade", &file],
+    );
+    assert_eq!(asked.code, 1);
+    assert!(asked.err.contains("--yes"), "{}", asked.err);
+    untouched();
+    let failed = upgrade(&file);
+    assert_eq!(failed.code, 1);
+    let message = json(&failed)["error"]["message"].to_string();
+    assert!(message.contains("The tree was not changed"), "{message}");
+    untouched();
+
+    // what is no tree of the old orbital is said to be none, and a tree of
+    // this orbital to need nothing
+    std::fs::create_dir(home.path().join("empty")).unwrap();
+    let none = ops(
+        home.path(),
+        &["--json", "--tree", &at("empty"), "tree", "upgrade", &file],
+    );
+    assert_eq!(none.code, 1);
+    assert_eq!(
+        ops(
+            home.path(),
+            &[
+                "tree",
+                "init",
+                "new",
+                &at("new"),
+                "--os",
+                "linux",
+                "--arch",
+                "arm64"
+            ]
+        )
+        .code,
+        0
+    );
+    let current = json(&ops(
+        home.path(),
+        &["--json", "--tree", &at("new"), "tree", "upgrade", &file],
+    ));
+    assert_eq!(current["upgraded"], false);
+}
+
 #[cfg(feature = "bootstrap")]
 #[test]
 fn a_program_is_placed_by_what_it_is_for() {

@@ -283,6 +283,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             );
             Ok(())
         }
+        cli::Tree::Upgrade { file } => upgrade(cli, out, file),
         cli::Tree::Config { reversible } => {
             // here the switch is what the tree is to say, and not how this
             // run goes
@@ -312,4 +313,179 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Run `ops` again under `sudo`, in the place of this one, for a tree that
+/// root owns: as a command that opens a tree to change it does, for one that
+/// cannot be opened yet. What is returned is why that could not be done.
+fn as_root(cli: &Cli, root: &std::path::Path) -> crate::Failure {
+    use orbital::engine::foundation::{find_sudo, sudo_command};
+    use std::os::unix::process::CommandExt;
+    let Some(sudo) = find_sudo(None) else {
+        return crate::Failure::Usage(format!(
+            "{} is owned by root, and sudo was not found: run this as root",
+            root.display()
+        ));
+    };
+    let program = match std::env::current_exe().and_then(std::fs::canonicalize) {
+        Ok(program) => program,
+        Err(error) => return error.into(),
+    };
+    log::warn!(
+        "{} is owned by root: root privileges are required to upgrade it, so sudo may ask for a password",
+        root.display()
+    );
+    // what runs again is told the tree, unless it was named to this one
+    let mut arguments: Vec<std::ffi::OsString> = match cli.tree_was_said {
+        true => Vec::new(),
+        false => vec!["--tree".into(), root.into()],
+    };
+    arguments.extend(std::env::args_os().skip(1));
+    sudo_command(&sudo, &program, &arguments).exec().into()
+}
+
+/// Make a tree of the old orbital one of this orbital: see `v2::upgrade`.
+fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path) -> Result<()> {
+    use crate::v2::upgrade::{Found, KEPT, found, stage};
+    use orbital::engine::InstallTarget;
+    use std::os::unix::fs::MetadataExt;
+    let usage = crate::Failure::Usage;
+
+    let root = super::tree(cli, out).root()?;
+    match found(&root) {
+        Found::Old => {}
+        Found::Current => {
+            out.say(
+                json!({"path": root.display().to_string(), "upgraded": false, "adopted": 0, "notes": [], "changes": [], "kept": null}),
+                |_| format!("{} is already a current tree: nothing to upgrade", root.display()),
+            );
+            return Ok(());
+        }
+        Found::Neither => {
+            return Err(usage(format!(
+                "{} is not a tree made by Orbital 0.2",
+                root.display()
+            )));
+        }
+    }
+    // As whoever the tree is changed by, before anything is read: what runs
+    // again under sudo reads the Treefile itself. Root on a user's tree is
+    // that user from here on, and a user on a tree that root owns, who
+    // cannot write in it, runs this again as root.
+    orbital::tree::become_owner(&root)?;
+    if std::fs::metadata(&root)?.uid() == 0 && tempfile::tempfile_in(&root).is_err() {
+        return Err(as_root(cli, &root));
+    }
+
+    let treefile = super::packages::treefile(file)?;
+    treefile.validate()?;
+    if treefile.repositories.is_empty() {
+        return Err(usage(
+            "the Treefile lists no repositories: the tree's packages are updated from them, so at least one is required".to_string(),
+        ));
+    }
+    confirm(
+        out,
+        cli.yes,
+        &format!(
+            "Upgrade the tree at {} to the current format? Its repositories will be replaced by the Treefile's.",
+            root.display()
+        ),
+    )?;
+
+    let staged = stage(&root, &treefile.repositories, |config| {
+        config.security = treefile.security;
+        config.reversible = treefile.reversible;
+    })
+    .map_err(usage)?;
+    let (adopted, notes) = (staged.packages, staged.notes.clone());
+    if !out.is_json() {
+        for note in &notes {
+            eprintln!("{} {note}", out.note("note:"));
+        }
+    }
+    // what the update needs is had before the tree is changed, and what
+    // fails here leaves it as it was
+    let online = orbital::engine::Online::new()?;
+    let progress = |open: orbital::engine::Open| match out.is_json() {
+        true => open,
+        false => open.progress(crate::progress::Shown::new(out.is_interactive())),
+    };
+    if let Err(why) = staged.make_ready(progress, &online) {
+        staged.abandon().map_err(usage)?;
+        return Err(usage(format!("{why}. The tree was not changed")));
+    }
+    staged.adopt().map_err(usage)?;
+
+    // From here the tree is this orbital's, and is changed as any is: its
+    // packages are updated, and what the Treefile lists and the tree does
+    // not have is installed. Nothing is removed for not being listed.
+    let mut orbital = progress(Orbital::at(&root).writable()).open()?;
+    let mut changes = orbital.update(&[])?.changes();
+    let installed: std::collections::BTreeSet<orbital::PackageName> = orbital
+        .installed()?
+        .iter()
+        .map(|package| package.header().package_name())
+        .collect();
+    let missing: Vec<InstallTarget> = treefile
+        .packages
+        .iter()
+        .filter(|request| {
+            request
+                .reference
+                .package_name()
+                .is_none_or(|name| !installed.contains(&name))
+        })
+        .map(|request| InstallTarget::Package(request.clone()))
+        .collect();
+    if !missing.is_empty() {
+        changes.extend(orbital.install(&missing)?.changes());
+    }
+    drop(orbital);
+    // the registry is of who asked: what sudo runs for them registers nothing
+    if !on_behalf() {
+        super::packages::register(out, &root, None)?;
+    }
+
+    let kept = root.join(KEPT);
+    out.say(
+        json!({
+            "path": root.display().to_string(),
+            "upgraded": true,
+            "adopted": adopted,
+            "notes": notes,
+            "changes": changes.iter().map(|change| json!({
+                "package": change.name().to_string(),
+                "from": change.from().map(ToString::to_string),
+                "to": change.to().map(ToString::to_string),
+            })).collect::<Vec<_>>(),
+            "kept": kept.display().to_string(),
+        }),
+        |out| {
+            let mut lines = vec![format!(
+                "Upgraded the tree at {}: {adopted} packages kept",
+                root.display()
+            )];
+            for change in &changes {
+                lines.push(match (change.from(), change.to()) {
+                    (Some(from), Some(to)) => {
+                        format!("  {} {} {from} -> {to}", out.good("updated"), change.name())
+                    }
+                    (None, Some(to)) => {
+                        format!("  {} {} {to}", out.good("installed"), change.name())
+                    }
+                    (Some(from), None) => {
+                        format!("  {} {} {from}", out.bad("removed"), change.name())
+                    }
+                    (None, None) => String::new(),
+                });
+            }
+            lines.push(format!(
+                "The old Orbital's data is kept in {}: delete it once you are satisfied",
+                kept.display()
+            ));
+            lines.join("\n")
+        },
+    );
+    Ok(())
 }

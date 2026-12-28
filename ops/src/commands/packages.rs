@@ -44,7 +44,7 @@ fn refreshed(out: &Out, orbital: &mut Orbital) -> Result<()> {
 }
 
 /// The Treefile at `file`, or the one on standard input for `-`.
-fn treefile(file: &std::path::Path) -> Result<Treefile> {
+pub(super) fn treefile(file: &std::path::Path) -> Result<Treefile> {
     if file.as_os_str() != "-" {
         return Ok(Treefile::load(file)?);
     }
@@ -60,7 +60,7 @@ fn treefile(file: &std::path::Path) -> Result<Treefile> {
 /// Register a tree that was just created, under the name that was given or
 /// the first of `default`, `default-2`, … that is free, and make it current
 /// where no tree is. Failing to is said, and stops nothing: the tree is there.
-fn register(out: &Out, root: &std::path::Path, name: Option<&str>) -> Result<()> {
+pub(super) fn register(out: &Out, root: &std::path::Path, name: Option<&str>) -> Result<()> {
     let mut registry = super::trees::registry()?;
     if registry.find(root)?.is_some() {
         return Ok(());

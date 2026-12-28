@@ -172,17 +172,6 @@ impl<'a> Bucket<'a> {
         Ok(found)
     }
 
-    /// The value of a key, if the bucket has the key and it is no bucket.
-    pub fn get(&self, key: &[u8]) -> Result<Option<&'a [u8]>> {
-        Ok(self
-            .entries()?
-            .into_iter()
-            .find_map(|(k, entry)| match entry {
-                Entry::Value(value) if k == key => Some(value),
-                _ => None,
-            }))
-    }
-
     /// The bucket of a key, if the bucket has the key and it is one.
     pub fn bucket(&self, key: &[u8]) -> Result<Option<Bucket<'a>>> {
         Ok(self

@@ -2239,6 +2239,18 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
   is asked before it is destroyed says what will be deleted, however the tree was said.
 - **What is asked is asked where there is something to lose:** `tree init --force` asks only
   where a tree is there, and `keypair remove` asks before it deletes a key.
+- **A tree of Orbital 0.2 is upgraded where it is,** with `tree upgrade` and a Treefile.
+  - It keeps every package it has. Its repositories are made the Treefile's, and those it
+    had are not carried over: a repository of the old format is at another address.
+  - Each package is recorded as this orbital records one, with every file read where it is
+    in the tree: what is recorded is the digest and the size of what is there. Every package
+    is recorded as asked for.
+  - What an update needs is fetched and verified before anything of the tree is changed, and
+    what fails until then leaves the tree as it was. Then the tree's own directory is put in
+    place, with what the old orbital kept left beside it as `.ops-v2`.
+  - Then every package is updated, and what the Treefile lists and the tree does not have is
+    installed. Nothing is removed for not being listed: it is not an `apply`.
+  - A tree that is this orbital's already is said to be, and nothing is done.
 - **A repository's entry is changed** with `repo set`: its channels, where it is published
   to, its place among the repositories, how many versions are kept, and whether it is used.
   What is not said stays as it was.

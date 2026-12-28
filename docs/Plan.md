@@ -1805,7 +1805,26 @@ not started.
        - **Not done:** the old orbital's lock is not held while a tree is staged, so an old
          `ops` that ran at that moment would not be kept out. And not tried: a tree that
          root owns.
-    4. `ops tree upgrade`, and the update of step 5.
+    4. `ops tree upgrade`, and the update of step 5. **Built 2026-12-28.**
+       - `ops tree upgrade [FILE]` takes a Treefile, as `apply` does, `-` for standard
+         input. One with no repository is refused: the packages are updated from them. It
+         asks before it does anything. The Treefile's `security` and `reversible` are the
+         tree's, and its platform is not looked at: the tree's is what it was.
+       - After the tree is adopted it is opened as any tree, every package is updated,
+         and what the Treefile lists and the tree does not have is installed, as a second
+         transaction. Nothing is removed. Then the tree is registered, as one that `apply`
+         makes is, by whoever asked: what `sudo` runs registers nothing.
+       - **A tree that root owns** is upgraded by running again under `sudo`, which is
+         decided before the Treefile is read, so that one on standard input is read by
+         what runs again. The library's own way of running again is for a tree it opens,
+         and an old tree cannot be opened, so `ops` does it here with what the library
+         has for it. **Not tried.**
+       - **Tried on a copy of a real tree, as its owner:** 11 packages kept, two updated,
+         one that the Treefile listed installed, and the tree's own `ops` then listed 12.
+         Run again, it says the tree is a current one and does nothing.
+       - The tests run no upgrade to its end, since one needs a publisher's keys, which
+         are looked up in DNS: they have what is refused, and that a repository that
+         cannot be refreshed leaves the tree as it was.
     5. `setup.sh` upgrades the tree it finds, and takes the Treefile for it.
     6. Tried on a copy of a real v2 tree, as the user and as root.
 - **Last step:** archive pelx and pel-manager once the migration is complete.

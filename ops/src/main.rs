@@ -9,8 +9,6 @@ mod commands;
 mod out;
 mod progress;
 mod prompt;
-// Not asked for by a command yet: `ops tree upgrade` is to come.
-#[allow(dead_code)]
 mod v2;
 
 use std::process::ExitCode;

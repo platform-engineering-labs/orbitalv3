@@ -3,6 +3,17 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.9.0 - unreleased
+
+Added:
+
+- **`ops tree upgrade [FILE]`** makes a tree that Orbital 0.2 made one of this Orbital, where
+  it is. The tree keeps every package it has, with each file's digest read from the file in
+  the tree. Its repositories are replaced by the Treefile's. What an update needs is fetched
+  and verified first, and a failure until then leaves the tree as it was. Then its packages
+  are updated, and what the Treefile lists that is missing is installed. What the old Orbital
+  kept is left in `.ops-v2` in the tree.
+
 ## v0.8.0 - 2026-12-28
 
 Changed, in what `ops --json` says. A command now says the same keys every time: a value there
