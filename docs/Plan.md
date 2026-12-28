@@ -1778,7 +1778,33 @@ not started.
          adoption and names the package: a tree is adopted whole or not at all.
        - **A real tree was adopted with it,** to read and nothing written: 11 packages and
          2,158 paths, with nothing to say of any.
-    3. Adopting: steps 3 and 4, and going back where step 3 fails.
+    3. Adopting: steps 3 and 4, and going back where step 3 fails. **Built 2026-12-28,** in
+       `ops/src/v2/upgrade.rs`.
+       - **What the tree is to be is made beside what it is.** A tree of its own is made at
+         `.ops-upgrade` in the tree, with the platform, the repositories that were given,
+         and every package recorded. It has no files: it says what the tree it is in has.
+         Being a tree, it is opened as one, so its repositories are refreshed and what an
+         update needs is fetched into its cache by what any tree uses. Then `.ops` is
+         renamed `.ops-v2` and `.ops-upgrade/.ops` is renamed `.ops`: what was fetched is
+         in the tree's cache, and the update fetches nothing.
+       - **What fails before the renames** leaves the tree the old orbital's, and what was
+         staged is thrown away. A repository that cannot be refreshed is such a failure.
+         Where the second rename fails the first is undone.
+       - **A tree is known** by the first bytes of `.ops/state.db`. A tree that was
+         upgraded before, with `.ops-v2` still there, is refused.
+       - **The platform is read from the two lines of the old `tree.pkl`,** and nothing is
+         evaluated. What it does not say is the machine's, as it was for the old orbital.
+         A Mac with an Intel processor is refused: this orbital has no such platform.
+       - **An adopted package is recorded by no transaction,** so none can be reversed to
+         take every package out. The first transaction of an upgraded tree is its update.
+       - **Tried on a copy of a real tree, as its owner,** against the repository that is
+         published to: 11 packages staged, 2 archives fetched, adopted, and the update
+         moved `orbital` from 0.2.8 to 0.8.0 and `pkl` from 0.31.0 to 0.33.2 and fetched
+         nothing. The `ops` it then had listed all 11, and the 9 that are not published in
+         the new format stayed as they were.
+       - **Not done:** the old orbital's lock is not held while a tree is staged, so an old
+         `ops` that ran at that moment would not be kept out. And not tried: a tree that
+         root owns.
     4. `ops tree upgrade`, and the update of step 5.
     5. `setup.sh` upgrades the tree it finds, and takes the Treefile for it.
     6. Tried on a copy of a real v2 tree, as the user and as root.

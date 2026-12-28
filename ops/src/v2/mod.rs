@@ -4,3 +4,4 @@
 pub mod adopt;
 pub mod bolt;
 pub mod state;
+pub mod upgrade;
