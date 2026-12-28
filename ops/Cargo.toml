@@ -21,6 +21,8 @@ bootstrap = ["dep:opki", "dep:tokio"]
 # The same opki the library has, with what publishes to a DNS provider.
 opki = { git = "https://github.com/platform-engineering-labs/opki", tag = "v0.4.0", default-features = false, features = ["dns", "route53"], optional = true }
 tokio = { version = "1.55.0", default-features = false, features = ["rt"], optional = true }
+# What Go writes bytes as in JSON, which is how the old orbital kept a manifest.
+base64 = "0.23.1"
 charmed-lipgloss = "0.3.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 dialoguer = "0.12.1"

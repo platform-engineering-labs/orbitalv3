@@ -2130,6 +2130,7 @@ dependencies = [
 name = "ops"
 version = "0.8.0"
 dependencies = [
+ "base64",
  "charmed-lipgloss",
  "clap",
  "dialoguer",

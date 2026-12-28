@@ -1741,7 +1741,21 @@ not started.
       has: by evaluating it against the old schema, or by reading the two fields plainly.
   - **The order of the work:**
     1. The bbolt reader and what storm keeps, tested against v2 state files kept in the
-       tests, the one of a real tree among them.
+       tests. **Built 2026-12-28,** in `ops/src/v2`, and asked for by no command yet.
+       - The files the tests keep are written by `ops/tests/v2/gen`, a Go program that
+         uses the storm and bbolt the old orbital did, with records of the old orbital's
+         types: one for each size of page bbolt chooses, 4096 and 16384, and one with
+         nothing in it. A real tree's state is not kept in the tests, since it names what
+         is installed on somebody's machine. It is read by two tests that are run by hand,
+         on the file `OPS_V2_STATE` names.
+       - A real state was read with it: of 8 MB, with pages of 16384 bytes, and 11
+         packages.
+       - **What a real v2 manifest was found to have,** for step 2: a file's digest is
+         SHA-256 as bare hex, where v3 has `sha512:` and its digest; `requirements` and
+         `metadata` are `null` where there are none; a license may be one v3 takes as it
+         is (`Apache 2.0`); a group may be `admin`; there are two fields of the old
+         orbital's own, `Priority` and `Location`; and the signature is an action of the
+         old shape, which v3 cannot verify.
     2. A v2 manifest as a v3 one, with what was asked for worked out.
     3. Adopting: steps 3 and 4, and going back where step 3 fails.
     4. `ops tree upgrade`, and the update of step 5.
