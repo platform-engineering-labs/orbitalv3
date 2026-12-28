@@ -1825,7 +1825,25 @@ not started.
        - The tests run no upgrade to its end, since one needs a publisher's keys, which
          are looked up in DNS: they have what is refused, and that a repository that
          cannot be refreshed leaves the tree as it was.
-    5. `setup.sh` upgrades the tree it finds, and takes the Treefile for it.
+    5. `setup.sh` upgrades the tree it finds, and takes the Treefile for it. **Built
+       2026-12-28.**
+       - It knows a tree of the old orbital by the same four bytes of `.ops/state.db` that
+         `ops` does, read with `od`, and looks for them before it asks `ops` to read the
+         tree. Until now it told an old tree by `ops tree config` failing on it, which it
+         does not always: the configuration of an old tree that lists no repositories is
+         one this `ops` reads, and the script then took the tree for its own and failed
+         later. A test found this.
+       - It says what upgrading does and asks, on the terminal, unless `--yes` was said.
+         With nobody to ask it stops and names `--yes` and `--path`.
+       - Then it runs `ops tree upgrade` with the Treefile it would have applied: its own,
+         of the publisher's repository and the `ops` package, or the one it was given.
+         Under `sudo` where the tree is not the user's to write, as for a tree it makes.
+       - `ops tree upgrade` takes `--name`, as `apply` does, for the name the tree is
+         registered under.
+       - **Not tried by hand:** the script downloads the `ops` that is released, and the
+         one that is released has no `tree upgrade`. It is tried when one that has it is
+         released. A test runs the script on an old tree with the `ops` that was just
+         built, as far as the upgrade refreshing its repository.
     6. Tried on a copy of a real v2 tree, as the user and as root.
 - **Last step:** archive pelx and pel-manager once the migration is complete.
 

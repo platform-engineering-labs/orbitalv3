@@ -18,8 +18,10 @@
 #      `ops` package of that version; with --treefile or OPS_TREEFILE the tree
 #      is made to match yours, and has `ops` in it only if yours lists it. The
 #      downloaded binary is only used to do this. A tree that already exists
-#      is reused. `sudo` is used when the path is not writable, as with the
-#      default, /opt/pel.
+#      is reused. One that Orbital 0.2 made is upgraded where it is, after
+#      asking: it keeps its packages, and gets the Treefile's repositories.
+#      `sudo` is used when the path is not writable, as with the default,
+#      /opt/pel.
 #   6. Makes it your current tree and prints the line to add to your PATH.
 #
 # It verifies a digest, not a signature: the digest comes from the publisher's
@@ -273,16 +275,53 @@ packages {
 TREEFILE
 fi
 
-# A tree that is already there must be one this ops can read. One it cannot
-# read is most likely from an older Orbital, and is left alone.
+# A tree that is already there must be one this ops can read, or one that
+# Orbital 0.2 made, which is upgraded where it is. A tree of Orbital 0.2 keeps
+# its state in a bbolt file, which is known by the four bytes after the
+# header of its first page.
 EXISTS=""
+UPGRADED=""
 if [ -e "$TREE/.ops" ]; then
-  "$WORK/ops" --tree "$TREE" tree config >/dev/null 2>&1 ||
-    die "$TREE holds a tree this version of ops cannot read (it may be from an older Orbital). Choose another location with --path, or move that tree away first"
-  EXISTS=1
+  # looked for first: the configuration of a tree of Orbital 0.2 may be one
+  # this ops reads, though it cannot read the tree
+  if [ "$(od -An -tx1 -j16 -N4 "$TREE/.ops/state.db" 2>/dev/null | tr -d ' \n')" = "edda0ced" ]; then
+    say "$TREE holds a tree made by Orbital 0.2. It can be upgraded in place:"
+    say "  - every installed package is kept, and updated where a newer one is published"
+    say "  - its repositories are replaced by the new ones"
+    say "  - what Orbital 0.2 kept is left in $TREE/.ops-v2"
+    if [ -z "$YES" ]; then
+      if (: > /dev/tty) 2>/dev/null && (: < /dev/tty) 2>/dev/null; then
+        printf 'Upgrade the tree at %s? [y/N] ' "$TREE" > /dev/tty
+        IFS= read -r answer < /dev/tty || answer=""
+        case "$answer" in
+          y|Y|yes|Yes|YES) ;;
+          *) die "cancelled: the tree at $TREE was not changed" ;;
+        esac
+      else
+        die "cannot ask whether to upgrade the tree at $TREE without a terminal: pass --yes to upgrade it, or --path PATH to use another location"
+      fi
+    fi
+    # `ops tree upgrade` fetches what it needs before it changes the tree,
+    # then updates its packages and installs what the Treefile lists.
+    if [ -n "$REGISTER" ]; then
+      $AS "$WORK/ops" --tree "$TREE" --yes tree upgrade "$WORK/Treefile" --name "$NAME"
+    else
+      XDG_CONFIG_HOME="$WORK/config" $AS "$WORK/ops" --tree "$TREE" --yes tree upgrade "$WORK/Treefile" 2>"$WORK/apply.err" ||
+        { cat "$WORK/apply.err" >&2; exit 1; }
+      grep -v 'PATH' "$WORK/apply.err" >&2 || true
+    fi
+    EXISTS=1
+    UPGRADED=1
+  elif "$WORK/ops" --tree "$TREE" tree config >/dev/null 2>&1; then
+    EXISTS=1
+  else
+    die "$TREE holds a tree this version of ops cannot read. Choose another location with --path, or move that tree away first"
+  fi
 fi
 
-if [ -n "$SUPPLIED" ] || [ -z "$EXISTS" ]; then
+if [ -n "$UPGRADED" ]; then
+  : # the upgrade updated the tree and installed what the Treefile lists
+elif [ -n "$SUPPLIED" ] || [ -z "$EXISTS" ]; then
   # `ops apply` creates the tree if needed, sets its repositories, and installs
   # and removes packages until the tree matches the Treefile exactly.
   [ -z "$EXISTS" ] || say "Applying the Treefile to the existing tree at $TREE"

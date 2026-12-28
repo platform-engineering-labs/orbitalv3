@@ -363,6 +363,9 @@ pub enum Tree {
         /// Path to the Treefile, or - to read it from standard input.
         #[arg(default_value = "Treefile")]
         file: PathBuf,
+        /// Name to register the tree under [default: default].
+        #[arg(long)]
+        name: Option<String>,
     },
     /// Show or change the tree's configuration.
     ///

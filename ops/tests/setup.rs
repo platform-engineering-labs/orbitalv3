@@ -171,4 +171,44 @@ fn the_program_is_found_checked_and_a_tree_is_made_with_it() {
     let ran = setup(home.path(), &url("good.json"), &[]);
     assert_eq!(ran.code, 1);
     assert!(ran.err.contains("--path"), "{}", ran.err);
+
+    // A tree that Orbital 0.2 made is upgraded where it is, and only where
+    // that was asked for. Here it goes no further than `ops tree upgrade`
+    // refreshing the repository, which needs the publisher looked up: so it
+    // is seen that the script took that way, and that a tree whose upgrade
+    // could not be made ready is as it was.
+    let old = at("old");
+    std::fs::create_dir_all(old.join(".ops")).unwrap();
+    std::fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/v2/state-4096.db"),
+        old.join(".ops/state.db"),
+    )
+    .unwrap();
+    std::fs::write(
+        old.join(".ops/tree.pkl"),
+        format!("amends \"orbital:/tree.pkl\"\n\nos = \"{os}\"\narch = \"{arch}\"\n"),
+    )
+    .unwrap();
+    let state = std::fs::read(old.join(".ops/state.db")).unwrap();
+    let path = ["--path", old.to_str().unwrap()];
+    let ran = setup(home.path(), &url("good.json"), &path);
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.contains("made by Orbital 0.2"), "{}", ran.err);
+    assert!(ran.err.contains("pass --yes to upgrade it"), "{}", ran.err);
+    let ran = setup(home.path(), &url("good.json"), &["--yes", path[0], path[1]]);
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(ran.err.contains("The tree was not changed"), "{}", ran.err);
+    assert_eq!(std::fs::read(old.join(".ops/state.db")).unwrap(), state);
+    assert!(!old.join(".ops-v2").exists() && !old.join(".ops-upgrade").exists());
+
+    // and what is neither kind of tree is left alone
+    let neither = at("neither");
+    std::fs::create_dir_all(neither.join(".ops")).unwrap();
+    let ran = setup(
+        home.path(),
+        &url("good.json"),
+        &["--yes", "--path", neither.to_str().unwrap()],
+    );
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.contains("cannot read"), "{}", ran.err);
 }

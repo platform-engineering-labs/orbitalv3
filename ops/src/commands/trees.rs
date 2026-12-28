@@ -283,7 +283,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             );
             Ok(())
         }
-        cli::Tree::Upgrade { file } => upgrade(cli, out, file),
+        cli::Tree::Upgrade { file, name } => upgrade(cli, out, file, name.as_deref()),
         cli::Tree::Config { reversible } => {
             // here the switch is what the tree is to say, and not how this
             // run goes
@@ -345,7 +345,7 @@ fn as_root(cli: &Cli, root: &std::path::Path) -> crate::Failure {
 }
 
 /// Make a tree of the old orbital one of this orbital: see `v2::upgrade`.
-fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path) -> Result<()> {
+fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> Result<()> {
     use crate::v2::upgrade::{Found, KEPT, found, stage};
     use orbital::engine::InstallTarget;
     use std::os::unix::fs::MetadataExt;
@@ -444,7 +444,7 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path) -> Result<()> {
     drop(orbital);
     // the registry is of who asked: what sudo runs for them registers nothing
     if !on_behalf() {
-        super::packages::register(out, &root, None)?;
+        super::packages::register(out, &root, name)?;
     }
 
     let kept = root.join(KEPT);

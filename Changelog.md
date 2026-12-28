@@ -13,6 +13,13 @@ Added:
   and verified first, and a failure until then leaves the tree as it was. Then its packages
   are updated, and what the Treefile lists that is missing is installed. What the old Orbital
   kept is left in `.ops-v2` in the tree.
+- **The setup script upgrades a tree that Orbital 0.2 made**, where it refused one: it says
+  what the upgrade does, asks, and runs `ops tree upgrade` with the Treefile it has.
+
+Fixed:
+
+- The setup script took a tree of Orbital 0.2 whose configuration lists no repositories for
+  a current tree, and failed when it used it.
 
 ## v0.8.0 - 2026-12-28
 

@@ -56,6 +56,11 @@ curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --path ~/t
 
 Run it with `--help` for every option. Orbital runs on Linux (x86-64 and arm64) and macOS (arm64).
 
+If the location already holds a tree made by Orbital 0.2, the script offers to upgrade it in
+place: every installed package is kept and updated where a newer one is published, and what the
+old version stored is left in `.ops-v2` inside the tree. `ops tree upgrade` does the same for a
+tree you name.
+
 ## Using ops
 
 ### Packages
