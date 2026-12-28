@@ -3,6 +3,21 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.10.1 - 2026-12-28
+
+Changed:
+
+- **The setup script is laid out as `ops` is**, for a person at a terminal: a mark and a color
+  for what happened, a spinner while the releases are looked up and `ops` is downloaded, a
+  question as a question, and what to do about an error on a line of its own. To a pipe or a
+  file it says what it said, with the hint of an error on a second line.
+- It says the line about your `PATH` once, where it said it twice for a new tree.
+
+Fixed:
+
+- `ops` styled what it wrote to standard error by whether standard output was a terminal, so
+  an error kept in a file had color codes in it where the output was read at one.
+
 ## v0.10.0 - 2026-12-28
 
 Changed, in what `ops` says to a person at a terminal. What it says to a pipe or a file, and

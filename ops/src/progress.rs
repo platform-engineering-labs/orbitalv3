@@ -250,7 +250,7 @@ impl Shown {
             let mut live = live();
             if live.is_none() {
                 *live = Some(Live {
-                    out: *out,
+                    out: out.for_err(),
                     all: MultiProgress::new(),
                     refreshing: None,
                     fetching: BTreeMap::new(),

@@ -115,6 +115,15 @@ impl Out {
         }
     }
 
+    /// This, for what is said on standard error: styled as standard error
+    /// is read, whatever standard output is.
+    pub fn for_err(&self) -> Out {
+        Out {
+            rich: self.rich_err,
+            ..*self
+        }
+    }
+
     /// Whether what is said is JSON.
     pub fn is_json(&self) -> bool {
         self.json
@@ -179,10 +188,13 @@ impl Out {
     /// [`Out::message`], with what to do about it: on a line of its own,
     /// faint, under the rest.
     fn advised(&self, mark: Mark, kind: &str, text: &str, hint: Option<&str>) -> String {
+        // as standard error is read, whatever standard output is: one that
+        // is kept in a file has nothing in it that styles it
+        let to_err = self.for_err();
         let colored = |text: &str| match mark {
-            Mark::Failed => self.bad(text),
-            Mark::Warning => self.note(text),
-            _ => self.accent(text),
+            Mark::Failed => to_err.bad(text),
+            Mark::Warning => to_err.note(text),
+            _ => to_err.accent(text),
         };
         if !self.rich_err {
             let said = format!("{} {text}", colored(&format!("{kind}:")));
@@ -198,7 +210,7 @@ impl Out {
             }
             _ => (text, None),
         };
-        let mut said = format!("{} {} {headline}", self.mark(mark), colored(kind));
+        let mut said = format!("{} {} {headline}", to_err.mark(mark), colored(kind));
         if let Some(rest) = rest {
             for line in wrapped(rest, 76) {
                 said.push_str(&format!("\n    {line}"));
@@ -210,7 +222,7 @@ impl Out {
                     0 => format!("hint: {line}"),
                     _ => format!("      {line}"),
                 };
-                said.push_str(&format!("\n    {}", self.faint(&line)));
+                said.push_str(&format!("\n    {}", to_err.faint(&line)));
             }
         }
         said
@@ -295,7 +307,7 @@ impl Out {
     }
 
     fn style(&self, style: Style, text: &str) -> String {
-        match (self.rich || self.rich_err) && self.color {
+        match self.rich && self.color {
             true => style.render(text),
             false => text.to_string(),
         }

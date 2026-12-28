@@ -54,8 +54,87 @@ WANT_VERSION="${OPS_VERSION:-}"
 REGISTER=1
 YES=""
 
+# How things are said. To a person at a terminal they are laid out as `ops`
+# lays them out: a mark and a color for what happened, and a spinner while
+# something is fetched. To a pipe or a file they are plain lines, as they
+# have always been. Color never says a thing alone, and NO_COLOR turns it off.
+RICH=""
+[ -t 2 ] && RICH=1
+BOLD=""; DIM=""; RED=""; GREEN=""; YELLOW=""; CYAN=""; OFF=""
+if [ -n "$RICH" ] && [ -z "${NO_COLOR:-}" ]; then
+  ESC="$(printf '\033')"
+  BOLD="$ESC[1m"; DIM="$ESC[2m"; RED="$ESC[1;31m"; GREEN="$ESC[32m"
+  YELLOW="$ESC[33m"; CYAN="$ESC[36m"; OFF="$ESC[0m"
+fi
+# Marks that are not ASCII, unless the terminal's locale says it does not
+# take them. One that says nothing is taken to.
+M_OK="✓"; M_FAILED="✗"; M_NOTE="○"; FRAMES="⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏"
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-UTF-8}}}" in
+  *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;;
+  *) M_OK="ok"; M_FAILED="x"; M_NOTE="o"; FRAMES="| / - \\" ;;
+esac
+
 say() { printf '%s\n' "$*" >&2; }
-die() { say "error: $*"; exit 1; }
+# A step that finished: what it was, and what there is more to say of it.
+ok() {
+  if [ -n "$RICH" ]; then
+    say "$GREEN$M_OK$OFF $1${2:+ $DIM$2$OFF}"
+  else
+    say "$1${2:+ $2}"
+  fi
+}
+# Something that went wrong and stopped nothing, and something to know.
+warn() {
+  if [ -n "$RICH" ]; then say "$YELLOW! warning$OFF $*"; else say "warning: $*"; fi
+}
+note() {
+  if [ -n "$RICH" ]; then say "$CYAN$M_NOTE note$OFF $*"; else say "$*"; fi
+}
+# What is being done, shown while it is done: a spinner at a terminal, which
+# `settled` takes away, and nothing otherwise.
+SPINNER=""
+spin() {
+  [ -n "$RICH" ] || return 0
+  (
+    while :; do
+      for frame in $FRAMES; do
+        printf '\r%s%s%s %s' "$CYAN" "$frame" "$OFF" "$1" >&2
+        sleep 0.1 2>/dev/null || sleep 1
+      done
+    done
+  ) &
+  SPINNER=$!
+}
+settled() {
+  [ -n "$SPINNER" ] || return 0
+  kill "$SPINNER" 2>/dev/null || true
+  wait "$SPINNER" 2>/dev/null || true
+  SPINNER=""
+  printf '\r\033[2K' >&2
+}
+# What went wrong, and on a line of its own what to do about it, where there
+# is something.
+die() {
+  settled
+  if [ -n "$RICH" ]; then
+    say "$RED$M_FAILED error$OFF $1"
+    [ -z "${2:-}" ] || say "    ${DIM}hint: $2$OFF"
+  else
+    say "error: $1"
+    [ -z "${2:-}" ] || say "hint: $2"
+  fi
+  exit 1
+}
+# A question, asked at the terminal: what is asked, and what an empty answer
+# is taken for. What is answered is in ANSWER.
+ask() {
+  if [ -n "$RICH" ]; then
+    printf '%s?%s %s%s%s %s(%s)%s ' "$CYAN" "$OFF" "$BOLD" "$1" "$OFF" "$DIM" "$2" "$OFF" > /dev/tty
+  else
+    printf '%s [%s] ' "$1" "$2" > /dev/tty
+  fi
+  IFS= read -r ANSWER < /dev/tty || ANSWER=""
+}
 # Run ops with a registry of its own, which is deleted with the rest of the
 # work directory, so that the user's is left untouched. What ops says along
 # the way is passed on as it says it, a line at a time, without what it says
@@ -123,7 +202,7 @@ while [ $# -gt 0 ]; do
     --version) [ $# -ge 2 ] || die "--version requires a value"; WANT_VERSION="${2#v}"; shift ;;
     --no-register) REGISTER="" ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown option $1 (see --help)" ;;
+    *) die "unknown option $1" "see --help for the options" ;;
   esac
   shift
 done
@@ -151,7 +230,7 @@ case "$(uname -m)" in
 esac
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT INT TERM
+trap 'settled; rm -rf "$WORK"' EXIT INT TERM
 
 # The TXT records of a name, one to a line, from one resolver: nothing, and a
 # failure, unless the resolver answered and says it validated the answer.
@@ -187,14 +266,20 @@ records_from() {
 }
 
 RECORDS=""
+spin "Looking up ops releases"
 for resolver in $RESOLVERS; do
   if RECORDS="$(records_from "$resolver")" && [ -n "$RECORDS" ]; then
-    say "Looked up ops releases via $resolver (DNSSEC validated)"
+    settled
+    # to a person this is said once the release is chosen, below
+    [ -n "$RICH" ] || say "Looked up ops releases via $resolver (DNSSEC validated)"
     break
   fi
-  say "warning: $resolver did not return a DNSSEC-validated answer"
+  settled
+  warn "$resolver did not return a DNSSEC-validated answer"
   RECORDS=""
+  spin "Looking up ops releases"
 done
+settled
 [ -n "$RECORDS" ] || die "could not get a DNSSEC-validated answer for ops._sig._opki.$AUTHORITY from any resolver"
 
 # The value of a tag of a record.
@@ -233,12 +318,22 @@ case "$URI" in
   *) die "refusing to download ops $VERSION from $URI: only https is allowed" ;;
 esac
 
-say "Downloading ops $VERSION for $OS-$ARCH from $URI"
+if [ -n "$RICH" ]; then
+  ok "Found ${BOLD}ops $VERSION$OFF for $OS-$ARCH" "(DNSSEC validated)"
+  spin "Downloading ${BOLD}ops $VERSION$OFF"
+else
+  say "Downloading ops $VERSION for $OS-$ARCH from $URI"
+fi
 curl -fsSL --max-time 600 "$URI" -o "$WORK/ops" || die "failed to download $URI"
+settled
 HAVE="$(digest_of "$WORK/ops")"
 [ "$HAVE" = "$WANTED" ] || die "checksum mismatch for ops $VERSION: expected SHA-512 $WANTED, got $HAVE"
 chmod 755 "$WORK/ops"
-say "Verified ops $VERSION (SHA-512 matches the published record)"
+if [ -n "$RICH" ]; then
+  ok "Downloaded and verified ${BOLD}ops $VERSION$OFF" "(SHA-512 matches the published record)"
+else
+  say "Verified ops $VERSION (SHA-512 matches the published record)"
+fi
 
 # Where the tree is made: what was said, or what is answered. Run as
 # `curl … | sh`, there is no terminal on the input, so the terminal is asked.
@@ -247,11 +342,11 @@ if [ -z "$TREE" ]; then
   if [ -n "$YES" ]; then
     TREE="$DEFAULT"
   elif (: > /dev/tty) 2>/dev/null && (: < /dev/tty) 2>/dev/null; then
-    printf 'Where should the tree be created? [%s] ' "$DEFAULT" > /dev/tty
-    IFS= read -r TREE < /dev/tty || TREE=""
+    ask "Where should the tree be created?" "$DEFAULT"
+    TREE="$ANSWER"
     [ -n "$TREE" ] || TREE="$DEFAULT"
   else
-    die "cannot prompt for the tree path without a terminal: pass --path PATH, or --yes to use $DEFAULT"
+    die "cannot prompt for the tree path without a terminal" "pass --path PATH, or --yes to use $DEFAULT"
   fi
 fi
 
@@ -261,8 +356,8 @@ AS=""
 above="$TREE"
 while [ ! -e "$above" ]; do above="$(dirname "$above")"; done
 if [ ! -w "$above" ] && [ "$(id -u)" -ne 0 ]; then
-  command -v sudo >/dev/null 2>&1 || die "$above is not writable and sudo was not found: choose another location with --path"
-  say "$above is not writable by $(id -un): using sudo to set up the tree"
+  command -v sudo >/dev/null 2>&1 || die "$above is not writable and sudo was not found" "choose another location with --path"
+  note "$above is not writable by $(id -un): using sudo to set up the tree"
   AS="sudo"
 fi
 
@@ -306,20 +401,19 @@ if [ -e "$TREE/.ops" ]; then
   # looked for first: the configuration of a tree of Orbital 0.2 may be one
   # this ops reads, though it cannot read the tree
   if [ "$(od -An -tx1 -j16 -N4 "$TREE/.ops/state.db" 2>/dev/null | tr -d ' \n')" = "edda0ced" ]; then
-    say "$TREE holds a tree made by Orbital 0.2. It can be upgraded in place:"
-    say "  - every installed package is kept, and updated where a newer one is published"
-    say "  - its repositories are replaced by the new ones"
-    say "  - what Orbital 0.2 kept is left in $TREE/.ops-v2"
+    note "$TREE holds a tree made by Orbital 0.2. It can be upgraded in place:"
+    say "    - every installed package is kept, and updated where a newer one is published"
+    say "    - its repositories are replaced by the new ones"
+    say "    - what Orbital 0.2 kept is left in $TREE/.ops-v2"
     if [ -z "$YES" ]; then
       if (: > /dev/tty) 2>/dev/null && (: < /dev/tty) 2>/dev/null; then
-        printf 'Upgrade the tree at %s? [y/N] ' "$TREE" > /dev/tty
-        IFS= read -r answer < /dev/tty || answer=""
-        case "$answer" in
+        ask "Upgrade the tree at $TREE?" "y/N"
+        case "$ANSWER" in
           y|Y|yes|Yes|YES) ;;
           *) die "cancelled: the tree at $TREE was not changed" ;;
         esac
       else
-        die "cannot ask whether to upgrade the tree at $TREE without a terminal: pass --yes to upgrade it, or --path PATH to use another location"
+        die "cannot ask whether to upgrade the tree at $TREE without a terminal" "pass --yes to upgrade it, or --path PATH to use another location"
       fi
     fi
     # `ops tree upgrade` fetches what it needs before it changes the tree,
@@ -334,7 +428,7 @@ if [ -e "$TREE/.ops" ]; then
   elif "$WORK/ops" --tree "$TREE" tree config >/dev/null 2>&1; then
     EXISTS=1
   else
-    die "$TREE holds a tree this version of ops cannot read. Choose another location with --path, or move that tree away first"
+    die "$TREE holds a tree this version of ops cannot read" "choose another location with --path, or move that tree away first"
   fi
 fi
 
@@ -343,7 +437,7 @@ if [ -n "$UPGRADED" ]; then
 elif [ -n "$SUPPLIED" ] || [ -z "$EXISTS" ]; then
   # `ops apply` creates the tree if needed, sets its repositories, and installs
   # and removes packages until the tree matches the Treefile exactly.
-  [ -z "$EXISTS" ] || say "Applying the Treefile to the existing tree at $TREE"
+  [ -z "$EXISTS" ] || note "Applying the Treefile to the existing tree at $TREE"
   if [ -n "$REGISTER" ]; then
     $AS "$WORK/ops" --tree "$TREE" --yes apply "$WORK/Treefile" --name "$NAME"
   else
@@ -354,7 +448,7 @@ elif [ -n "$SUPPLIED" ] || [ -z "$EXISTS" ]; then
 else
   # An existing tree and no Treefile: the tree may hold other packages by now,
   # so nothing is removed. ops is installed or brought up to this version.
-  say "Using the existing tree at $TREE"
+  note "Using the existing tree at $TREE"
   $AS "$WORK/ops" --tree "$TREE" refresh
   $AS "$WORK/ops" --tree "$TREE" --yes install "$PACKAGE@$VERSION"
 fi
@@ -369,34 +463,48 @@ if [ -n "$REGISTER" ] && [ "$(id -u)" -ne 0 ]; then
   # the ops in the tree, or the downloaded one for a tree that has none
   ops="$TREE/bin/ops"
   [ -x "$ops" ] || ops="$WORK/ops"
+  # Already the current tree, as one that `ops apply` just made is where
+  # there was none? Then there is nothing to switch, and nothing is said of
+  # the PATH a second time.
+  current="${XDG_CONFIG_HOME:-$HOME/.config}/orbital/current"
+  : > "$WORK/switch.err"
+  if [ "$(cd "$current" 2>/dev/null && pwd -P)" = "$(cd "$TREE" && pwd -P)" ]; then
+    CURRENT=1
   # already registered (or adopted on this first use of the registry)?
-  if "$ops" tree switch "$TREE" 2>"$WORK/switch.err"; then
+  elif "$ops" tree switch "$TREE" >/dev/null 2>"$WORK/switch.err"; then
     CURRENT=1
   else
     # register it, under the first name that is free
     for name in "$NAME" "$NAME-2" "$NAME-3" "$NAME-4" "$NAME-5"; do
       if "$ops" tree add "$name" "$TREE" >/dev/null 2>&1; then
-        "$ops" tree switch "$name" 2>"$WORK/switch.err" && CURRENT=1
+        "$ops" tree switch "$name" >/dev/null 2>"$WORK/switch.err" && CURRENT=1
         break
       fi
     done
   fi
   # ops prints the PATH line here when it is needed
-  [ -z "$CURRENT" ] || grep -v '^Switched' "$WORK/switch.err" >&2 || true
+  # as a note is said here, where a person reads it
+  if [ -n "$CURRENT" ]; then
+    grep -v '^Switched' "$WORK/switch.err" | sed "s/^note: /$CYAN$M_NOTE note$OFF /" >&2 || true
+  fi
 fi
 
 say ""
 if [ -n "$SUPPLIED" ]; then
-  say "Applied the Treefile to $TREE"
+  ok "Applied the Treefile to $BOLD$TREE$OFF"
 else
-  say "Installed ops $VERSION in $TREE"
+  ok "Installed ${BOLD}ops $VERSION$OFF in $BOLD$TREE$OFF"
 fi
+# under it, and in from it where a person reads
+IN=""
+[ -z "$RICH" ] || IN="  "
 if [ -n "$CURRENT" ]; then
-  say "$TREE is now your current tree. Its programs are in $TREE/bin."
+  say "$IN${DIM}It is now your current tree.$OFF"
+  say "$IN${DIM}Its programs are in $TREE/bin.$OFF"
 elif [ -z "$REGISTER" ] || [ "$(id -u)" -eq 0 ]; then
-  say "Its programs are in $TREE/bin."
+  say "$IN${DIM}Its programs are in $TREE/bin.$OFF"
 else
-  say "warning: could not make $TREE your current tree. Its programs are in $TREE/bin."
+  warn "could not make $TREE your current tree. Its programs are in $TREE/bin."
 fi
 
 exit 0
