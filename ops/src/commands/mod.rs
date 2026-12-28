@@ -201,3 +201,90 @@ fn done(out: &Out, proposal: &Proposal, applied: &Applied) {
 fn parse<T: std::str::FromStr<Err = orbital::Error>>(text: &str) -> Result<T> {
     Ok(text.parse::<T>()?)
 }
+
+/// A requirement as its three parts: what it is, the package, and the
+/// version it asks for, if it asks for one.
+fn requirement_parts(requirement: &orbital::Requirement) -> (String, String, String) {
+    (
+        requirement.method().as_str().to_string(),
+        requirement.name().to_string(),
+        match requirement.version() {
+            Some(version) => format!("{} {version}", requirement.operator().as_str()),
+            None => String::new(),
+        },
+    )
+}
+
+/// What a header says, for JSON: the same for a package of a tree and for
+/// an archive.
+fn header_json(header: &orbital::Header) -> Value {
+    json!({
+        "package": header.package_name().to_string(),
+        "version": header.version.to_string(),
+        "publisher": header.publisher.to_string(),
+        "platform": header.platform().to_string(),
+        "summary": header.summary,
+        "description": header.description,
+        "license": header.license,
+        "originator": header.originator,
+        "requirements": header.requirements.iter().map(|requirement| {
+            let (method, package, version) = requirement_parts(requirement);
+            [method, package, version].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+        }).collect::<Vec<_>>(),
+        "metadata": header.metadata,
+    })
+}
+
+/// What a header says, as tables: the package, with the rows of `more`
+/// after its own; what it requires, if anything; and its metadata, if it
+/// has any.
+fn header_tables(out: &Out, header: &orbital::Header, more: Vec<(&str, String)>) -> String {
+    // a description may be paragraphs, and long
+    let line = |text: &str| out.cell(text, 72);
+    let mut rows = vec![
+        vec!["version".to_string(), header.version.to_string()],
+        vec!["publisher".to_string(), header.publisher.to_string()],
+        vec!["platform".to_string(), header.platform().to_string()],
+    ];
+    let mut row = |field: &str, value: &str| {
+        if !value.is_empty() {
+            rows.push(vec![field.to_string(), line(value)]);
+        }
+    };
+    row("license", header.license.as_deref().unwrap_or_default());
+    row(
+        "originator",
+        header.originator.as_deref().unwrap_or_default(),
+    );
+    row("summary", &header.summary);
+    row("description", &header.description);
+    for (field, value) in &more {
+        row(field, value);
+    }
+    let name = header.package_name().to_string();
+    let mut tables = vec![out.table(&["package", &name], rows)];
+    let requirements: Vec<Vec<String>> = header
+        .requirements
+        .iter()
+        .map(|requirement| {
+            let (method, package, version) = requirement_parts(requirement);
+            vec![method, package, version]
+        })
+        .collect();
+    if !requirements.is_empty() {
+        tables.push(out.table(&["requirement", "package", "version"], requirements));
+    }
+    let metadata: Vec<Vec<String>> = header
+        .metadata
+        .iter()
+        .flat_map(|(namespace, values)| {
+            values
+                .iter()
+                .map(move |(key, value)| vec![namespace.clone(), key.clone(), line(value)])
+        })
+        .collect();
+    if !metadata.is_empty() {
+        tables.push(out.table(&["metadata", "key", "value"], metadata));
+    }
+    out.stack(tables)
+}

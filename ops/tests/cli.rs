@@ -267,6 +267,17 @@ fn a_package_is_built_signed_and_published() {
     let info = json(&ops(home.path(), &["--json", "opkg", "info", archive]));
     assert_eq!(info["platform"], "linux-arm64");
     assert_eq!(info["signed_by"].as_array().unwrap().len(), 1);
+    assert_eq!(info["package"], "a.example/hello");
+    assert_eq!(info["publisher"], "a.example");
+    assert!(info["metadata"].as_object().unwrap().is_empty());
+    // as a table, with no table for the requirements and metadata it has none of
+    let shown = ops(home.path(), &["opkg", "info", archive]).out;
+    let mut lines = shown.lines();
+    assert_eq!(lines.next(), Some("package    a.example/hello"));
+    assert!(lines.next().unwrap().starts_with("version    1.0.0_"));
+    assert!(shown.contains("signed by  "), "{shown}");
+    assert!(!shown.contains("metadata"), "{shown}");
+    assert!(!shown.contains("requirement"), "{shown}");
     let contents = json(&ops(home.path(), &["--json", "opkg", "contents", archive]));
     assert!(
         contents["contents"]

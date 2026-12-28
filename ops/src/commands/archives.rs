@@ -1,7 +1,7 @@
 //! The commands that are about a package's file, and the keys one is signed
 //! with.
 
-use super::parse;
+use super::{header_json, header_tables, parse};
 use crate::{
     Failure, Result,
     cli::{self, Cli},
@@ -129,33 +129,15 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
                 .signatures()
                 .map(|signature| signature.key_id().to_string())
                 .collect();
-            out.say(
-                json!({
-                    "package": manifest.id().to_string(),
-                    "platform": manifest.platform().to_string(),
-                    "summary": header.summary,
-                    "license": header.license,
-                    "signed_by": signers,
-                }),
-                |out| {
-                    let mut lines = vec![
-                        format!(
-                            "{} {}",
-                            out.name(&header.package_name().to_string()),
-                            header.version
-                        ),
-                        format!("platform: {}", manifest.platform()),
-                    ];
-                    if !header.summary.is_empty() {
-                        lines.push(header.summary.clone());
-                    }
-                    match signers.is_empty() {
-                        true => lines.push(out.note("not signed")),
-                        false => lines.push(format!("signed by: {}", signers.join(", "))),
-                    }
-                    lines.join("\n")
-                },
-            );
+            let mut said = header_json(header);
+            said["signed_by"] = json!(signers);
+            out.say(said, |out| {
+                let signed = match signers.is_empty() {
+                    true => "not signed".to_string(),
+                    false => signers.join(", "),
+                };
+                header_tables(out, header, vec![("signed by", signed)])
+            });
             Ok(())
         }
         cli::Opkg::Contents { archive } => {

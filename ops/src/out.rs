@@ -89,6 +89,40 @@ impl Out {
         self.style(Style::new().foreground("3"), text)
     }
 
+    /// Text for one cell of a table. Where a person is reading, it is
+    /// wrapped to `width` and keeps its paragraphs. Otherwise it is one
+    /// line, so that a row is a line.
+    pub fn cell(&self, text: &str, width: usize) -> String {
+        if !self.styled {
+            return text.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+        let mut lines: Vec<String> = Vec::new();
+        for paragraph in text.split("\n\n") {
+            let mut line = String::new();
+            for word in paragraph.split_whitespace() {
+                if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+                    lines.push(std::mem::take(&mut line));
+                }
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
+            }
+            if !line.is_empty() {
+                lines.push(line);
+                lines.push(String::new());
+            }
+        }
+        lines.pop();
+        lines.join("\n")
+    }
+
+    /// Tables one under another: with a line between them where they have
+    /// no borders to tell them apart.
+    pub fn stack(&self, tables: Vec<String>) -> String {
+        tables.join(if self.styled { "\n" } else { "\n\n" })
+    }
+
     /// Rows under headers. Nothing for no rows.
     pub fn table(&self, headers: &[&str], rows: Vec<Vec<String>>) -> String {
         if rows.is_empty() {

@@ -18,6 +18,10 @@ Changed:
 - **`ops publish --keep COUNT`** overrides the repository's setting for one publish.
 - **`ops repo add --prune` is now `--keep`**, and `ops repo list --json` says `keep` where it
   said `prune`. The field of a Treefile is still `prune`.
+- **`ops info` and `ops opkg info` show tables**: the package, then what it requires, then its
+  metadata, the last two only where there is any. Their JSON gained `publisher`, `originator`
+  and `metadata`, and that of `ops opkg info` now has `package` as the name and `version`
+  beside it, with `description` and `requirements`, as `ops info` has.
 - **`ops tree destroy --nuke` is now `--purge`**, and the library's `Orbital::nuke` and
   `Tree::nuke` are `purge`.
 

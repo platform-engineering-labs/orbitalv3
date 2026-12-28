@@ -1,6 +1,6 @@
 //! The commands that are about a tree's packages.
 
-use super::{carry_out, changing, parse, reading, show};
+use super::{carry_out, changing, header_json, header_tables, parse, reading, show};
 use crate::{
     Result,
     cli::{self, Cli, Command, Plan},
@@ -335,52 +335,9 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Command::Info { package } => {
             let header = reading(cli, out)?.info(&parse(package)?)?;
-            let requirements: Vec<String> = header
-                .requirements
-                .iter()
-                .map(|requirement| {
-                    let mut text =
-                        format!("{} {}", requirement.method().as_str(), requirement.name());
-                    if let Some(version) = requirement.version() {
-                        text.push_str(&format!(" {} {version}", requirement.operator().as_str()));
-                    }
-                    text
-                })
-                .collect();
-            out.say(
-                json!({
-                    "package": header.package_name().to_string(),
-                    "version": header.version.to_string(),
-                    "platform": header.platform().to_string(),
-                    "summary": header.summary,
-                    "description": header.description,
-                    "license": header.license,
-                    "requirements": requirements,
-                }),
-                |out| {
-                    let mut lines = vec![
-                        format!(
-                            "{} {}",
-                            out.name(&header.package_name().to_string()),
-                            header.version
-                        ),
-                        format!("platform: {}", header.platform()),
-                    ];
-                    if !header.summary.is_empty() {
-                        lines.push(header.summary.clone());
-                    }
-                    if let Some(license) = &header.license {
-                        lines.push(format!("license: {license}"));
-                    }
-                    if !header.description.is_empty() {
-                        lines.push(format!("\n{}", header.description));
-                    }
-                    if !requirements.is_empty() {
-                        lines.push(format!("\nrequirements:\n  {}", requirements.join("\n  ")));
-                    }
-                    lines.join("\n")
-                },
-            );
+            out.say(header_json(&header), |out| {
+                header_tables(out, &header, Vec::new())
+            });
             Ok(())
         }
         Command::Contents { package } => {
