@@ -11,12 +11,12 @@ mod trees;
 use crate::{
     Result,
     cli::{Cli, Command},
-    out::{Out, bytes},
+    out::{Mark, Out, bytes},
     progress::Shown,
     prompt::{Ask, confirm},
 };
 use orbital::{
-    engine::{Applied, Open, Orbital, Proposal},
+    engine::{Applied, Open, Orbital, PackageChange, Proposal},
     tree::{Change, Security},
 };
 use serde_json::{Value, json};
@@ -90,7 +90,7 @@ fn tree(cli: &Cli, out: &Out) -> Open {
     });
     match out.is_json() {
         true => open,
-        false => open.progress(Shown::new(out.is_interactive())),
+        false => open.progress(Shown::new(out)),
     }
 }
 
@@ -140,6 +140,9 @@ fn proposal_text(out: &Out, proposal: &Proposal) -> String {
     if proposal.is_noop() {
         return "Nothing to do".to_string();
     }
+    if out.is_rich() {
+        return plan(out, proposal);
+    }
     let rows = proposal
         .operations()
         .iter()
@@ -180,6 +183,214 @@ fn proposal_text(out: &Out, proposal: &Proposal) -> String {
     text.trim_start_matches('\n').to_string()
 }
 
+/// How many of something, said with its word: `2 packages`.
+fn count(count: usize, one: &str) -> String {
+    match count {
+        1 => format!("1 {one}"),
+        count => format!("{count} {one}s"),
+    }
+}
+
+/// The changes of a proposal or of what was applied, each under what it is:
+/// installed new, moved to another version, or removed.
+fn sorted(changes: &[PackageChange]) -> [Vec<&PackageChange>; 3] {
+    let mut sorted: [Vec<&PackageChange>; 3] = Default::default();
+    for change in changes {
+        let at = match (change.from(), change.to()) {
+            (None, _) => 0,
+            (Some(_), Some(_)) => 1,
+            (Some(_), None) => 2,
+        };
+        sorted[at].push(change);
+    }
+    sorted
+}
+
+/// A change of version, as it is said to a person: `0.8.0 → 0.9.1`, or for
+/// another build of one release, the release and the day the build is of.
+fn moved(out: &Out, from: &orbital::Version, to: &orbital::Version) -> String {
+    let arrow = out.mark(Mark::To);
+    match from.same_release(to) {
+        true => format!(
+            "{} {arrow} {} {}",
+            out.faint(&from.release().to_string()),
+            out.accent(&to.release().to_string()),
+            out.faint(&format!("built {}", out.built(to)))
+        ),
+        false => format!(
+            "{} {arrow} {}",
+            out.faint(&from.release().to_string()),
+            out.accent(&to.release().to_string())
+        ),
+    }
+}
+
+/// A proposal, laid out for a person at a terminal: what would be installed,
+/// updated and removed, each under its own heading, and what would be
+/// fetched.
+fn plan(out: &Out, proposal: &Proposal) -> String {
+    let changes = proposal.changes();
+    let [installs, updates, removals] = sorted(&changes);
+    // one that is installed because another needs it is said to be
+    let dependency = |name: &orbital::PackageName| {
+        proposal.operations().iter().any(|operation| {
+            operation.change == Change::Install
+                && operation.package.name() == name
+                && !operation.requested
+        })
+    };
+    let named = |name: &orbital::PackageName| out.name(name.name.as_str());
+    let mut lines = Vec::new();
+    let mut section = |title: &str, rows: Vec<Vec<String>>| {
+        if rows.is_empty() {
+            return;
+        }
+        lines.push(format!(
+            "\n  {} {}",
+            out.name(title),
+            out.faint(&count(rows.len(), "package"))
+        ));
+        // under its heading, and in from it
+        for row in out.table(&["", "", ""], rows).lines() {
+            lines.push(format!("  {row}"));
+        }
+    };
+    section(
+        "Install",
+        installs
+            .iter()
+            .map(|change| {
+                let mut why = out.faint(change.name().publisher.as_str());
+                if dependency(change.name()) {
+                    why.push_str(&out.faint(" · dependency"));
+                }
+                vec![
+                    format!("{} {}", out.mark(Mark::Add), named(change.name())),
+                    out.accent(
+                        &change
+                            .to()
+                            .map(|to| to.release().to_string())
+                            .unwrap_or_default(),
+                    ),
+                    why,
+                ]
+            })
+            .collect(),
+    );
+    section(
+        "Update",
+        updates
+            .iter()
+            .filter_map(|change| {
+                let (from, to) = (change.from()?, change.to()?);
+                Some(vec![
+                    format!(
+                        "{} {}",
+                        out.mark(if to < from { Mark::Down } else { Mark::Up }),
+                        named(change.name())
+                    ),
+                    moved(out, from, to),
+                    out.faint(change.name().publisher.as_str()),
+                ])
+            })
+            .collect(),
+    );
+    section(
+        "Remove",
+        removals
+            .iter()
+            .map(|change| {
+                vec![
+                    format!("{} {}", out.mark(Mark::Remove), named(change.name())),
+                    change
+                        .from()
+                        .map(|from| from.release().to_string())
+                        .unwrap_or_default(),
+                    out.faint(change.name().publisher.as_str()),
+                ]
+            })
+            .collect(),
+    );
+    let size: u64 = proposal.fetch().iter().map(|fetch| fetch.size).sum();
+    let mut after = Vec::new();
+    if !proposal.fetch().is_empty() {
+        after.push(format!("Download {}", bytes(size)));
+    }
+    for mark in proposal.marks() {
+        after.push(match mark.requested {
+            true => format!("{} will be marked as requested", mark.name),
+            false => format!("{} will be marked as no longer requested", mark.name),
+        });
+    }
+    if !after.is_empty() {
+        lines.push(String::new());
+        for line in after {
+            lines.push(format!("  {}", out.faint(&line)));
+        }
+    }
+    lines.push(String::new());
+    lines.join("\n").trim_start_matches('\n').to_string()
+}
+
+/// What a change did, laid out for a person at a terminal: a line for what
+/// was installed, one for what was updated and one for what was removed.
+fn result(out: &Out, changes: &[PackageChange]) -> Vec<String> {
+    let [installs, updates, removals] = sorted(changes);
+    let named = |change: &PackageChange| out.name(change.name().name.as_str());
+    let mut lines = Vec::new();
+    let mut say = |did: &str, said: Vec<String>| {
+        if !said.is_empty() {
+            lines.push(format!("{} {did} {}", out.mark(Mark::Ok), said.join(", ")));
+        }
+    };
+    say(
+        "Installed",
+        installs
+            .iter()
+            .map(|change| {
+                format!(
+                    "{} {}",
+                    named(change),
+                    change
+                        .to()
+                        .map(|to| to.release().to_string())
+                        .unwrap_or_default()
+                )
+            })
+            .collect(),
+    );
+    say(
+        "Updated",
+        updates
+            .iter()
+            .filter_map(|change| {
+                Some(format!(
+                    "{} {}",
+                    named(change),
+                    moved(out, change.from()?, change.to()?)
+                ))
+            })
+            .collect(),
+    );
+    say(
+        "Removed",
+        removals
+            .iter()
+            .map(|change| {
+                format!(
+                    "{} {}",
+                    named(change),
+                    change
+                        .from()
+                        .map(|from| from.release().to_string())
+                        .unwrap_or_default()
+                )
+            })
+            .collect(),
+    );
+    lines
+}
+
 /// Show a proposal and say nothing is done: `plan`.
 fn show(out: &Out, proposal: &Proposal) {
     out.say(proposal_json(proposal), |out| proposal_text(out, proposal));
@@ -192,10 +403,15 @@ fn carry_out(cli: &Cli, out: &Out, orbital: &mut Orbital, proposal: &Proposal) -
         let mut value = proposal_json(proposal);
         value["transaction"] = Value::Null;
         value["marked"] = json!([]);
-        out.say(value, |_| "Nothing to do".to_string());
+        out.did(value, |_| "Nothing to do".to_string());
         return Ok(());
     }
     if !out.is_json() {
+        crate::progress::settle();
+        // set off from what was said of getting ready, where anything was
+        if out.is_rich() && crate::progress::said() {
+            println!();
+        }
         println!("{}", proposal_text(out, proposal));
     }
     confirm(out, cli.yes, "Proceed?")?;
@@ -216,9 +432,20 @@ fn done(out: &Out, proposal: &Proposal, applied: &Applied) {
         .iter()
         .map(|mark| json!({"package": mark.name.to_string(), "requested": mark.requested}))
         .collect();
-    out.say(value, |out| match &applied.transaction {
-        Some(id) => format!("{} transaction {id}", out.good("Done:")),
-        None => out.good("Done"),
+    out.say(value, |out| match (&applied.transaction, out.is_rich()) {
+        (Some(id), true) => {
+            let mut lines = result(out, &applied.changes());
+            lines.push(String::new());
+            lines.push(format!("  {}", out.faint(&format!("Transaction {id}"))));
+            lines.push(format!(
+                "  {}",
+                out.faint(&format!("Undo with: ops transaction reverse {id}"))
+            ));
+            lines.join("\n")
+        }
+        (None, true) => format!("{} Done", out.mark(Mark::Ok)),
+        (Some(id), false) => format!("{} transaction {id}", out.good("Done:")),
+        (None, false) => out.good("Done"),
     });
 }
 
@@ -266,11 +493,14 @@ fn header_json(header: &orbital::Header) -> Value {
 fn header_tables(out: &Out, header: &orbital::Header, more: Vec<(&str, String)>) -> String {
     // a description may be paragraphs, and long
     let line = |text: &str| out.cell(text, 72);
-    let mut rows = vec![
-        vec!["version".to_string(), header.version.to_string()],
+    let mut rows = vec![vec!["version".to_string(), out.version(&header.version)]];
+    if out.is_rich() {
+        rows.push(vec!["built".to_string(), out.built(&header.version)]);
+    }
+    rows.extend([
         vec!["publisher".to_string(), header.publisher.to_string()],
         vec!["platform".to_string(), header.platform().to_string()],
-    ];
+    ]);
     let mut row = |field: &str, value: &str| {
         if !value.is_empty() {
             rows.push(vec![field.to_string(), line(value)]);
@@ -287,7 +517,26 @@ fn header_tables(out: &Out, header: &orbital::Header, more: Vec<(&str, String)>)
         row(field, value);
     }
     let name = header.package_name().to_string();
-    let mut tables = vec![out.table(&["package", &name], rows)];
+    // to a person the name is said over what is said of it, and each of
+    // those has its name faint beside it; to a pipe it heads the columns
+    let mut tables = match out.is_rich() {
+        true => {
+            let rows = rows
+                .into_iter()
+                .map(|row| {
+                    let mut cells = row.into_iter();
+                    let field = out.faint(&cells.next().unwrap_or_default());
+                    std::iter::once(field).chain(cells).collect()
+                })
+                .collect();
+            vec![format!(
+                "{}\n{}",
+                out.name(&name),
+                out.table(&["", ""], rows)
+            )]
+        }
+        false => vec![out.table(&["package", &name], rows)],
+    };
     let requirements: Vec<Vec<String>> = header
         .requirements
         .iter()

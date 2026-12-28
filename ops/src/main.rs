@@ -18,8 +18,13 @@ use std::process::ExitCode;
 pub enum Failure {
     /// The engine said so.
     Orbital(orbital::Error),
+    /// The engine said so, and the command knows what is to be done about
+    /// it here.
+    Hinted(orbital::Error, String),
     /// What was asked cannot be done as it was asked.
     Usage(String),
+    /// The same, with what to do about it said apart.
+    Advised(String, String),
     /// The user was asked, and said no.
     Declined,
     /// What a command looked for is not as it should be, and the command
@@ -43,10 +48,58 @@ impl Failure {
     /// The code of the error, which a program reads.
     pub fn code(&self) -> &'static str {
         match self {
-            Failure::Orbital(error) => pelz::Code::code(error),
-            Failure::Usage(_) => "usage",
+            Failure::Orbital(error) | Failure::Hinted(error, _) => pelz::Code::code(error),
+            Failure::Usage(_) | Failure::Advised(..) => "usage",
             Failure::Declined => "declined",
             Failure::Found => "found",
+        }
+    }
+}
+
+impl Failure {
+    /// What to do about it, where there is something: what `ops` has to
+    /// say of it, which names its own commands, or else what the engine
+    /// says.
+    pub fn hint(&self) -> Option<String> {
+        match self {
+            Failure::Advised(_, hint) | Failure::Hinted(_, hint) => Some(hint.clone()),
+            Failure::Orbital(error) => Failure::hint_of(error),
+            _ => None,
+        }
+    }
+
+    /// What `ops` says is to be done about an error of the engine: its own
+    /// commands where it has them, or else what the engine says.
+    pub fn hint_of(error: &orbital::Error) -> Option<String> {
+        use orbital::Error;
+        match error {
+            Error::UnfinishedTransaction(id) => Some(format!(
+                "finish it with `ops transaction retry {id}`, or close it with `ops transaction abandon {id}`"
+            )),
+            Error::Frozen(name) => {
+                Some(format!("thaw it first, with `ops thaw {name}`"))
+            }
+            Error::TrustLookup(..) => Some(
+                "to use the keys the tree already has, run it again with `--security offline`"
+                    .to_string(),
+            ),
+            Error::NoTrust(_) => Some(
+                "run `ops refresh --security default` once to fetch the publisher's keys"
+                    .to_string(),
+            ),
+            Error::NoTree(_) => Some(
+                "create one with `ops tree init`, register one with `ops tree add`, or name one with `--tree`"
+                    .to_string(),
+            ),
+            Error::Unsolvable { .. } => Some(
+                "run `ops refresh`, then `ops status <package>` to see what is available"
+                    .to_string(),
+            ),
+            Error::NoSuchPackage(_) => Some(
+                "run `ops refresh` if it was published recently, and check `ops repo list`"
+                    .to_string(),
+            ),
+            error => error.hint().map(str::to_string),
         }
     }
 }
@@ -54,8 +107,8 @@ impl Failure {
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Failure::Orbital(error) => error.fmt(f),
-            Failure::Usage(why) => f.write_str(why),
+            Failure::Orbital(error) | Failure::Hinted(error, _) => error.fmt(f),
+            Failure::Usage(why) | Failure::Advised(why, _) => f.write_str(why),
             Failure::Declined => f.write_str("cancelled: no changes were made"),
             Failure::Found => Ok(()),
         }
@@ -64,8 +117,9 @@ impl std::fmt::Display for Failure {
 
 pub type Result<T> = std::result::Result<T, Failure>;
 
-/// What is logged goes to standard error, with how much of it `-v` says.
-struct Logger(log::LevelFilter);
+/// What is logged goes to standard error, with how much of it `-v` says, as
+/// a warning or an error of a command is said.
+struct Logger(log::LevelFilter, out::Out);
 
 impl log::Log for Logger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
@@ -73,12 +127,13 @@ impl log::Log for Logger {
     }
 
     fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            eprintln!(
-                "{}: {}",
-                record.level().as_str().to_lowercase(),
-                record.args()
-            );
+        // A repository that could not be refreshed is said by the command,
+        // which has the error and so what to do about it: the engine's own
+        // line for it would say it twice.
+        let said_by_command = record.level() == log::Level::Warn
+            && record.args().to_string().starts_with("failed to refresh ");
+        if self.enabled(record.metadata()) && !said_by_command {
+            progress::line(&self.1.logged(record.level(), &record.args().to_string()));
         }
     }
 
@@ -98,10 +153,10 @@ fn main() -> ExitCode {
         1 => log::LevelFilter::Info,
         _ => log::LevelFilter::Debug,
     };
-    if log::set_boxed_logger(Box::new(Logger(level))).is_ok() {
+    let out = out::Out::new(cli.json);
+    if log::set_boxed_logger(Box::new(Logger(level, out))).is_ok() {
         log::set_max_level(level);
     }
-    let out = out::Out::new(cli.json);
     match commands::run(&cli, &out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure::Declined) => {

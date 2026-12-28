@@ -220,6 +220,30 @@ fn what_goes_wrong_is_said_with_its_code() {
     let none = ops(home.path(), &["--json", "list"]);
     assert_eq!(none.code, 1);
     assert_eq!(json(&none)["error"]["code"], "no-tree");
+    // what to do about an error is said apart from what went wrong: in its
+    // own field to a program, and on its own line to a pipe
+    let said = json(&none);
+    assert!(
+        !said["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("tree init")
+    );
+    assert!(
+        said["error"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("ops tree init")
+    );
+    let bad = json(&ops(home.path(), &["--json", "tree", "forget", "none"]));
+    assert_eq!(bad["error"]["code"], "no-such-tree");
+    assert!(bad["error"]["hint"].is_null());
+    let piped = ops(home.path(), &["list"]);
+    assert!(
+        piped.err.contains("\nhint: create one with"),
+        "{}",
+        piped.err
+    );
 
     let root = home.path().join("tree");
     ops(

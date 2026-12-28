@@ -2204,11 +2204,48 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
     manifest leaves out a field that is absent, as "Writing" has it, since what is signed is
     written one way.
   - **An error** is said on standard error as `error: ` and what the engine says of it. With
-    `--json` it is said on standard output, as `{"error": {"code": …, "message": …}}`, where the
-    code is the error's own, as the library has it.
+    `--json` it is said on standard output, as
+    `{"error": {"code": …, "message": …, "hint": …}}`, where the code is the error's own, as
+    the library has it, and the hint is `null` where there is none.
+  - **What to do about an error is said apart from what went wrong.** The message of an error
+    says what went wrong, and nothing else. The hint is of the kind of error: each code that
+    has one has the same one wherever the error was raised, and the library says it, of an
+    error or of a code. The codes and their hints are `testdata/vectors/hints.json`, which
+    both libraries are held to. A code that is not there has none.
+    - A hint is a clause, as a message is: no capital, and no full stop.
+    - `ops` says its own hint where it has one, which names its commands and flags, and else
+      the library's. It says it on a line of its own: `hint: ` and the hint, under the error.
+    - A message that is of one case of a code that has many, and says what to do in it, still
+      says so itself: a hint is of every error of its code.
   - **`-v`** says what is done, and `-vv` how.
-  - **Text is styled only for a person:** where standard output is a terminal and `NO_COLOR`
-    is not set. Otherwise a table is columns with two spaces between.
+  - **What is said to a person at a terminal is laid out to be read,** and what is said to a
+    pipe or a file is plain and stays as it is: what reads it does not have it changed under
+    it. Standard output and standard error are each taken as what they are.
+    - **To a pipe:** a table is columns with two spaces between under headers as they are, a
+      version is whole with its build time, an id is whole, and what is being done is a line
+      for each thing. An error is `error: ` and the message, a warning `warning: `, a note
+      `note: `, each on one line.
+    - **To a person:** a table has no borders: it is two spaces in, with three between
+      columns and its headers in capitals and faint. A version is said as its release, with
+      the day it was built beside it where that matters; the whole version is in `--json`, in
+      what is piped, and with `--builds`.
+    - **A change is said as what it does to each package:** under `Install`, `Update` and
+      `Remove`, a row each, with `+`, `↑` or `↓`, and `−`. A package that moves to another
+      version is one row with both, and not one that installs and one that removes. Then
+      what would be fetched.
+    - **What is being done is shown as it is done, and gives way to a line that says it was
+      done:** a spinner while a repository is refreshed, a bar for each archive that is
+      fetched with how much has come, how fast and how long is left, and a spinner for each
+      package that is put in or taken out. A step that finished is `✓`, what it was, and how
+      long it took.
+    - **A message is a headline and what follows it:** `✗ error`, `! warning` or `○ note`,
+      then what the message says up to its first `: `, and the rest in under it, wrapped.
+    - **A mark has a word:** `✓ ✗ ↑ ↓ − ● ○ →` are `ok x ^ v - * o ->` where the terminal's
+      locale does not say it takes UTF-8. One that says nothing is taken to.
+    - **Color never says a thing alone.** Green is what was done or is installed, red what
+      failed or is removed, yellow what is to be noticed, cyan what is new, and faint what is
+      of less weight. Each has a mark or a word too, and with `NO_COLOR` set the layout is the
+      same without it.
 - **What is asked.** A command that changes a tree's packages shows what it would do and asks
   before it does it. So does one that deletes what cannot be had back: destroying a tree,
   emptying a repository, yanking a package.

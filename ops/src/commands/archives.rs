@@ -114,7 +114,7 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
             if *signed {
                 sign(&path)?;
             }
-            out.say(
+            out.did(
                 json!({"package": manifest.id().to_string(), "archive": path.display().to_string(), "signed": signed}),
                 |out| format!("Built {} at {}",out.name(&manifest.id().to_string()), path.display()),
             );
@@ -123,7 +123,7 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
         cli::Opkg::Sign { archive } => {
             sign(archive)?;
             let manifest = opened(archive)?.manifest().clone();
-            out.say(
+            out.did(
                 json!({"package": manifest.id().to_string(), "signatures": manifest.signatures().count()}),
                 |out| format!("Signed {}",out.name(&manifest.id().to_string())),
             );
@@ -168,18 +168,21 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
         cli::Opkg::Extract { archive, output } => {
             let mut opened = opened(archive)?;
             opened.extract(output)?;
-            out.say(json!({"extracted": output.display().to_string()}), |_| {
+            out.did(json!({"extracted": output.display().to_string()}), |_| {
                 format!("Extracted to {}", output.display())
             });
             Ok(())
         }
         cli::Opkg::Validate { archive } => {
             let id = validate(&Online::new()?, archive, OffsetDateTime::now_utc())?;
-            out.say(json!({"valid": id.to_string()}), |out| {
-                format!(
-                    "{} {id} is intact and signed by its publisher",
-                    out.good("Valid:")
-                )
+            out.did(json!({"valid": id.to_string()}), |out| {
+                match out.is_rich() {
+                    true => format!("{id} is intact and signed by its publisher"),
+                    false => format!(
+                        "{} {id} is intact and signed by its publisher",
+                        out.good("Valid:")
+                    ),
+                }
             });
             Ok(())
         }
@@ -213,7 +216,7 @@ pub fn keypair(cli: &Cli, out: &Out, command: &cli::Keypair) -> Result<()> {
             };
             let kept =
                 KeyStore::open_or_create(&user_dir()?)?.import(&certificate, &key, existing)?;
-            out.say(
+            out.did(
                 json!({"publisher": kept.publisher.to_string(), "key": kept.key_id.to_string()}),
                 |out| {
                     format!(
@@ -281,7 +284,7 @@ pub fn keypair(cli: &Cli, out: &Out, command: &cli::Keypair) -> Result<()> {
                     )));
                 }
             }
-            out.say(json!({"removed": publisher.to_string()}), |out| {
+            out.did(json!({"removed": publisher.to_string()}), |out| {
                 format!(
                     "Deleted the signing key for {}",
                     out.name(publisher.as_str())

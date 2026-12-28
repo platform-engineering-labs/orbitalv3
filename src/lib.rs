@@ -80,7 +80,7 @@ pub mod tree;
 mod version;
 
 pub use action::{Action, Dir, File, Mode, Owner, Signature, SymLink, Target, TreePath};
-pub use error::{Error, Reason, Result};
+pub use error::{Error, Reason, Result, hint_of};
 pub use header::{Header, Metadata};
 pub use manifest::Manifest;
 pub use name::{Id, Name, PackageName, Reference};

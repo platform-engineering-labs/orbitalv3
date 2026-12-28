@@ -200,7 +200,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             entry.priority = *priority;
             entry.prune = *keep;
             changing(cli, out)?.add_repository(&entry)?;
-            out.say(entry_json(&entry), |out| {
+            out.did(entry_json(&entry), |out| {
                 format!(
                     "Added repository {}. Run `ops refresh` to fetch its package metadata",
                     out.name(&entry.repository().to_string())
@@ -211,7 +211,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
         cli::Repo::Remove { name } => {
             let name: RepositoryName = parse(name)?;
             let removed = changing(cli, out)?.remove_repository(&name)?;
-            out.say(entry_json(&removed), |out| {
+            out.did(entry_json(&removed), |out| {
                 format!("Removed repository {}", out.name(&name.to_string()))
             });
             Ok(())
@@ -305,7 +305,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                 || operations.init(),
                 || operations.reset(),
             )?;
-            out.say(
+            out.did(
                 json!({"repository": name, "address": entry.address.to_string(), "emptied": emptied}),
                 |out| {
                     format!(
@@ -334,7 +334,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                 || repository.init(),
                 || repository.reset(),
             )?;
-            out.say(
+            out.did(
                 json!({"repository": name, "address": address, "emptied": emptied}),
                 |out| {
                     format!(
@@ -474,7 +474,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                 entry.enabled = false;
             }
             orbital.update_repository(&entry)?;
-            out.say(entry_json(&entry), |out| {
+            out.did(entry_json(&entry), |out| {
                 format!(
                     "Updated repository {}",
                     out.name(&entry.repository().to_string())
@@ -507,10 +507,10 @@ fn init(
             empty()?;
             Ok(true)
         }
-        Err(orbital::Error::RepositoryExists(said)) => Err(orbital::Error::RepositoryExists(
-            format!("{said}: use --force to delete everything in it"),
-        )
-        .into()),
+        Err(error @ orbital::Error::RepositoryExists(_)) => Err(Failure::Hinted(
+            error,
+            "use `--force` to delete everything in it".to_string(),
+        )),
         Err(other) => Err(other.into()),
     }
 }

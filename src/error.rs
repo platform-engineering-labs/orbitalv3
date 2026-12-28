@@ -2,6 +2,9 @@ use crate::{Id, PackageName, Requirement};
 use pelz::Code;
 
 /// Everything this crate reports.
+///
+/// What is written of an error is what went wrong. What to do about it,
+/// where the kind of error has something, is apart: [`Error::hint`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -81,7 +84,7 @@ pub enum Error {
     #[error("{0} is not installed")]
     NotInstalled(String),
     /// A package that is to be removed is frozen.
-    #[error("{0} is frozen: thaw it before changing it")]
+    #[error("{0} is frozen")]
     Frozen(String),
     /// What is asked for cannot be had: no set of packages meets it. Holds
     /// why, as the reasons that cannot all hold, and whether leaving any one
@@ -121,7 +124,7 @@ pub enum Error {
     Yanked(String),
     /// A repository was changed by others each time a change to it was
     /// tried.
-    #[error("{0} was modified concurrently on every attempt: try again")]
+    #[error("{0} was modified concurrently on every attempt")]
     Busy(String),
     /// A store refused what was asked of it: there is no credential, or not
     /// one that may.
@@ -164,10 +167,7 @@ pub enum Error {
     InvalidTransactionId(String, &'static str),
     /// A tree has a transaction that did not finish, and is not changed
     /// until it is finished or abandoned.
-    #[error(
-        "transaction {0} is unfinished: resume it with `transaction retry {0}` or close it \
-         with `transaction abandon {0}`"
-    )]
+    #[error("transaction {0} is unfinished")]
     UnfinishedTransaction(String),
     /// A tree has no transaction of an id.
     #[error("transaction {0} not found")]
@@ -177,20 +177,14 @@ pub enum Error {
     InvalidTransaction(String, String),
     /// A tree whose security is `offline` has no trust snapshot of a
     /// publisher.
-    #[error(
-        "no cached trust data for {0}, and the tree's security is `offline`: refresh once \
-         with security `default` to fetch it"
-    )]
+    #[error("no cached trust data for {0}, and the tree's security is `offline`")]
     NoTrust(String),
     /// A publisher's trust could not be looked up.
-    #[error(
-        "failed to look up trust data for {0}: {1}. To use the copy the tree has, set \
-         its security to `offline`"
-    )]
+    #[error("failed to look up trust data for {0}: {1}")]
     TrustLookup(String, String),
     /// A name without a publisher is the name of more than one package, and
     /// nothing chose among them.
-    #[error("{0} is ambiguous, it matches {1}: specify it as publisher/name")]
+    #[error("{0} is ambiguous, it matches {1}")]
     Ambiguous(String, String),
     /// What was asked for cannot be asked of what it was asked of.
     #[error("{0}: {1}")]
@@ -315,6 +309,36 @@ fn unsolvable(reasons: &[Reason], minimal: bool) -> String {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+impl Error {
+    /// What to do about the error, where there is something to do: said
+    /// apart from what went wrong, so that a program can show it its own
+    /// way, or not at all. It is a clause with no capital and no full stop,
+    /// as a message is.
+    ///
+    /// It is of the kind of error and not of the one that was raised: each
+    /// code that has a hint has one, the same wherever the error came from,
+    /// and the same in orbital-go.
+    pub fn hint(&self) -> Option<&'static str> {
+        hint_of(self.code())
+    }
+}
+
+/// The hint of each code that has one: see [`Error::hint`].
+pub fn hint_of(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "frozen" => "thaw it before changing it",
+        "busy" => "try again",
+        "unfinished-transaction" => "retry it to finish it, or abandon it to close it as it is",
+        "no-trust" => "refresh once with security `default` to fetch it",
+        "trust-lookup" => "to use the copy the tree has, set its security to `offline`",
+        "ambiguous" => "specify it as publisher/name",
+        "no-tree" => {
+            "create a tree with `tree init`, register one with `tree add`, or choose one with `tree switch`"
+        }
+        _ => return None,
+    })
+}
 
 impl Code for Error {
     fn code(&self) -> &'static str {

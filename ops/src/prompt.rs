@@ -10,11 +10,20 @@ pub fn confirm(out: &Out, yes: bool, question: &str) -> Result<()> {
         return Ok(());
     }
     if !out.is_interactive() {
-        return Err(Failure::Usage(format!(
-            "confirmation required: {question} Pass `--yes` to proceed without a prompt"
-        )));
+        return Err(Failure::Advised(
+            format!("confirmation required: {question}"),
+            "pass `--yes` to proceed without a prompt".to_string(),
+        ));
     }
-    let answer = dialoguer::Confirm::new()
+    // what was being shown is put away before anything is asked
+    crate::progress::settle();
+    let colorful = dialoguer::theme::ColorfulTheme::default();
+    let plain = dialoguer::theme::SimpleTheme;
+    let theme: &dyn dialoguer::theme::Theme = match out.has_color() {
+        true => &colorful,
+        false => &plain,
+    };
+    let answer = dialoguer::Confirm::with_theme(theme)
         .with_prompt(question)
         .default(false)
         .interact()

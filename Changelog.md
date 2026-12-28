@@ -3,6 +3,38 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.10.0 - 2026-12-28
+
+Changed, in what `ops` says to a person at a terminal. What it says to a pipe or a file, and
+with `--json`, is as it was.
+
+- **A change is laid out as what it does:** packages under Install, Update and Remove, an
+  update as one row with the version it had and the one it gets.
+- **Progress is shown and then gives way:** a spinner for a refresh, a bar for each download
+  with its size, speed and time left, a spinner for each package installed or removed. Each
+  ends as one line, with how long it took.
+- **Tables have no borders**, and a version is said without its build time, with the day it
+  was built beside it. `ops status` says a package and its summary once, and marks the
+  release that is installed.
+- **Errors, warnings and notes** are a headline with the detail in under it, and what to do
+  about it on a line of its own.
+- Marks have ASCII forms where the terminal's locale is not UTF-8, and nothing is said by
+  color alone.
+
+Changed, in the library and in what is said to everyone:
+
+- **What to do about an error is apart from its message.** `Error::hint` says it, and
+  `hint_of` says it of a code. The message says what went wrong and no longer what to do:
+  `a.example/app is frozen`, where it said `… is frozen: thaw it before changing it`. The
+  codes that have a hint are `frozen`, `busy`, `unfinished-transaction`, `no-trust`,
+  `trust-lookup`, `ambiguous` and `no-tree`.
+- `ops` says the hint on a line of its own, `hint: …`, and with `--json` in `error.hint`,
+  which is `null` where there is none. Where it has a command or a flag for it, it says that.
+
+Fixed:
+
+- A repository that could not be refreshed was warned of twice, as `warn:` and as `warning:`.
+
 ## v0.9.1 - 2026-12-28
 
 Fixed:

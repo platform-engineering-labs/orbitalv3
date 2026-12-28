@@ -205,10 +205,7 @@ impl Registry {
             return Ok(registry);
         }
         let Some(root) = executable.and_then(tree_of) else {
-            return Err(Error::NoTree(
-                "no trees are registered: create one with `tree init` or register one with `tree add`"
-                    .to_string(),
-            ));
+            return Err(Error::NoTree("no trees are registered".to_string()));
         };
         let mut registry = Registry::open_or_create(dir)?;
         let name: Name = "default".parse()?;
@@ -457,9 +454,9 @@ impl Registry {
     /// - [`Error::InvalidTree`] if the tree is gone from its path.
     pub fn resolve(&self, named: Option<&str>) -> Result<Registered> {
         let tree = match named {
-            None => self.current()?.ok_or_else(|| {
-                Error::NoTree("no current tree is set: choose one with `tree switch`".to_string())
-            })?,
+            None => self
+                .current()?
+                .ok_or_else(|| Error::NoTree("no current tree is set".to_string()))?,
             // what has a `/` in it is a path, and anything else a name
             Some(text) if text.contains('/') => self.find(Path::new(text))?.ok_or_else(|| {
                 Error::NoSuchTree(format!("at {text} (register it with `tree add`)"))

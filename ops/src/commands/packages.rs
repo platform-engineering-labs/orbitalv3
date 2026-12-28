@@ -7,7 +7,7 @@ use super::{
 use crate::{
     Result,
     cli::{self, Cli, Command, Plan},
-    out::{Out, bytes},
+    out::{Mark, Out, bytes},
 };
 use orbital::{
     Platform, Reference, Request,
@@ -30,16 +30,22 @@ fn dependents(remove: &cli::Remove) -> Dependents {
     }
 }
 
+/// Warn of each repository that could not be refreshed, with what to do
+/// about it as `ops` says it.
+fn warn_of(out: &Out, report: &orbital::tree::RefreshReport) {
+    for (repository, error) in report.failures() {
+        // the hint is of the error, as a command that failed with it says
+        let hint = crate::Failure::hint_of(error);
+        out.warning_of(
+            &format!("failed to refresh {repository}: {error}"),
+            hint.as_deref(),
+        );
+    }
+}
+
 fn refreshed(out: &Out, orbital: &mut Orbital) -> Result<()> {
     let report = orbital.refresh()?;
-    for (repository, error) in report.failures() {
-        if !out.is_json() {
-            eprintln!(
-                "{} failed to refresh {repository}: {error}",
-                out.note("warning:")
-            );
-        }
-    }
+    warn_of(out, &report);
     Ok(())
 }
 
@@ -84,12 +90,7 @@ pub(super) fn register(out: &Out, root: &std::path::Path, name: Option<&str>) ->
             Err(error) => return Err(error.into()),
         }
     }
-    if !out.is_json() {
-        eprintln!(
-            "{} the tree was created but not registered: register it with `ops tree add`",
-            out.note("warning:")
-        );
-    }
+    out.warning("the tree was created but not registered: register it with `ops tree add`");
     Ok(())
 }
 
@@ -211,13 +212,18 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                 .zip(&changed)
                 .map(|(name, changed)| json!({"package": name, "changed": changed}))
                 .collect();
-            out.say(json!({ did: rows }), |_| {
+            out.say(json!({ did: rows }), |out| {
+                // each with the mark of what was done, where a person reads
+                let done = match out.is_rich() {
+                    true => format!("{} ", out.mark(Mark::Ok)),
+                    false => String::new(),
+                };
                 names
                     .iter()
                     .zip(&changed)
                     .map(|(name, changed)| match changed {
-                        true => format!("{name} is now {did}"),
-                        false => format!("{name} is already {did}"),
+                        true => format!("{done}{name} is now {did}"),
+                        false => format!("{done}{name} is already {did}"),
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
@@ -238,6 +244,33 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                 })
                 .collect();
             out.say(json!({"installed": value}), |out| {
+                if out.is_rich() && !installed.is_empty() {
+                    let rows = installed
+                        .iter()
+                        .map(|package| {
+                            let how = match (package.frozen, package.requested) {
+                                (true, _) => out.note("frozen"),
+                                (false, false) => out.faint("dependency"),
+                                (false, true) => String::new(),
+                            };
+                            vec![
+                                out.name(&package.header().package_name().to_string()),
+                                out.version(&package.header().version),
+                                out.faint(&out.built(&package.header().version)),
+                                how,
+                            ]
+                        })
+                        .collect();
+                    let count = match installed.len() {
+                        1 => "1 package".to_string(),
+                        count => format!("{count} packages"),
+                    };
+                    return format!(
+                        "{}\n\n  {}",
+                        out.table(&["package", "version", "built", ""], rows),
+                        out.faint(&count)
+                    );
+                }
                 let rows = installed
                     .iter()
                     .map(|package| {
@@ -317,6 +350,104 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             out.say(value, |out| {
                 let name = releases.name().to_string();
+                if out.is_rich() {
+                    // the package and what it is, once, and its releases
+                    // under it: the installed one marked, older ones faint
+                    let summary = releases
+                        .iter()
+                        .next()
+                        .map(|release| release.preferred().summary.clone())
+                        .unwrap_or_default();
+                    let mut lines = vec![out.name(&name)];
+                    if !summary.is_empty() {
+                        lines.push(out.faint(&summary));
+                    }
+                    lines.push(String::new());
+                    let said =
+                        |version: String, built: String, here: bool, state: String, old: bool| {
+                            let mark = out.mark(if here { Mark::Here } else { Mark::Other });
+                            match old {
+                                true => vec![
+                                    out.faint(&format!(
+                                        "{} {version}",
+                                        if out.has_unicode() { "○" } else { "o" }
+                                    )),
+                                    out.faint(&built),
+                                    state,
+                                ],
+                                false => vec![
+                                    format!(
+                                        "{mark} {}",
+                                        if here { out.name(&version) } else { version }
+                                    ),
+                                    out.faint(&built),
+                                    state,
+                                ],
+                            }
+                        };
+                    let rows: Vec<Vec<String>> = match builds {
+                        true => every
+                            .iter()
+                            .map(|header| {
+                                let here = is_held(header);
+                                let state = match (here, frozen) {
+                                    (true, true) => out.note("frozen"),
+                                    (true, false) => out.good("installed"),
+                                    (false, _) => String::new(),
+                                };
+                                let old =
+                                    held.is_some_and(|held| header.version < held.header().version);
+                                said(
+                                    header.version.to_string(),
+                                    out.built(&header.version),
+                                    here,
+                                    state,
+                                    old,
+                                )
+                            })
+                            .collect(),
+                        false => releases
+                            .iter()
+                            .map(|release| {
+                                let here = release.is_installed();
+                                let mut state = Vec::new();
+                                match (here, frozen) {
+                                    (true, true) => state.push(out.note("frozen")),
+                                    (true, false) => state.push(out.good("installed")),
+                                    (false, _) => {}
+                                }
+                                if update.as_ref() == Some(release.version()) {
+                                    state.push(out.note(match here {
+                                        true => "another build available",
+                                        false => "update available",
+                                    }));
+                                }
+                                let old =
+                                    release.standing() == Some(orbital::engine::Standing::Older);
+                                said(
+                                    release.version().to_string(),
+                                    out.built(&release.preferred().version),
+                                    here,
+                                    state.join(", "),
+                                    old,
+                                )
+                            })
+                            .collect(),
+                    };
+                    lines.push(out.table(&["", "", ""], rows));
+                    if let Some(update) = &update
+                        && !frozen
+                    {
+                        lines.push(String::new());
+                        lines.push(format!(
+                            "  {} ops update {} {}",
+                            out.faint("Run"),
+                            releases.name().name.as_str(),
+                            out.faint(&format!("to move to {update}"))
+                        ));
+                    }
+                    return lines.join("\n");
+                }
                 let rows = match builds {
                     true => every
                         .iter()
@@ -385,6 +516,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         Command::Refresh => {
             let mut orbital = changing(cli, out)?;
             let report = orbital.refresh()?;
+            warn_of(out, &report);
             let failures: Vec<(String, String)> = report
                 .failures()
                 .map(|(repository, error)| (repository.to_string(), error.to_string()))
@@ -396,12 +528,19 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     "failures": failures.iter().map(|(repository, error)| json!({"repository": repository, "error": error})).collect::<Vec<_>>(),
                 }),
                 |out| {
-                    let mut lines: Vec<String> = failures
-                        .iter()
-                        .map(|(repository, error)| {
-                            format!("{} failed to refresh {repository}: {error}", out.note("warning:"))
-                        })
-                        .collect();
+                    // to a person each repository was said as it was
+                    // refreshed, and one that could not be was warned of
+                    if out.is_rich_err() {
+                        return match failures.is_empty() {
+                            true => String::new(),
+                            false => format!(
+                                "Refreshed {} of {} repositories",
+                                report.repositories().len() - failures.len(),
+                                report.repositories().len()
+                            ),
+                        };
+                    }
+                    let mut lines: Vec<String> = Vec::new();
                     lines.push(format!(
                         "Refreshed {} of {} repositories",
                         report.repositories().len() - failures.len(),
@@ -418,7 +557,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                 cli::Cache::Clean => orbital.cache_clean()?,
                 cli::Cache::Clear => orbital.cache_clear()?,
             };
-            out.say(
+            out.did(
                 json!({"removed": cleaned.removed, "bytes": cleaned.bytes}),
                 |_| {
                     format!(

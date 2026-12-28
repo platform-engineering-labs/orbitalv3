@@ -405,7 +405,9 @@ fn a_repository_that_cannot_be_refreshed_does_not_stop_the_others() {
     let Err(error) = &refreshed[1].platforms else {
         panic!()
     };
-    assert!(error.to_string().contains("`offline`"), "{error}");
+    // what to do about it is said apart from what went wrong
+    assert!(!error.to_string().contains("offline"), "{error}");
+    assert!(error.hint().unwrap().contains("`offline`"), "{error}");
     assert_eq!(kept(&tree, "a.example", "linux-arm64"), ["lib@1.0.0"]);
     // c's trust was found, and is kept
     assert!(

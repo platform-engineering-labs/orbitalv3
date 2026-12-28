@@ -40,12 +40,11 @@ pub(super) fn say_path(out: &Out) {
     let Ok(bin) = bin_of_current() else { return };
     let on_path = std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir == bin));
-    if !on_path && !out.is_json() {
-        eprintln!(
-            "{} the current tree's bin directory is not on your PATH. Add this line to your shell profile:\n  export PATH=\"{}:$PATH\"",
-            out.note("note:"),
+    if !on_path {
+        out.notice(&format!(
+            "the current tree's bin directory is not on your PATH. Add this line to your shell profile:\n  export PATH=\"{}:$PATH\"",
             bin.display()
-        );
+        ));
     }
 }
 
@@ -126,7 +125,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 }
                 say_path(out);
             }
-            out.say(
+            out.did(
                 json!({"name": name.to_string(), "path": root.display().to_string(), "platform": platform.to_string()}),
                 |out| format!("Created tree {} at {} ({platform})",out.name(name.as_str()), root.display()),
             );
@@ -139,7 +138,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             if registry.current()?.is_none() {
                 registry.switch(&name)?;
             }
-            out.say(json!({"name": name.to_string()}), |out| {
+            out.did(json!({"name": name.to_string()}), |out| {
                 format!("Registered tree {}", out.name(name.as_str()))
             });
             Ok(())
@@ -190,16 +189,15 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 .ok()
                 .and_then(|at| at.file_name().map(|name| name.to_os_string()))
                 .unwrap_or_else(|| "ops".into());
-            if !tree.path.join("bin").join(&program).is_file() && !out.is_json() {
-                eprintln!(
-                    "{} tree {} does not contain {program}, so `{program}` can no longer be run by name. Run it by its full path to switch to another tree, or install it in this tree",
-                    out.note("warning:"),
+            if !tree.path.join("bin").join(&program).is_file() {
+                out.warning(&format!(
+                    "tree {} does not contain {program}, so `{program}` can no longer be run by name. Run it by its full path to switch to another tree, or install it in this tree",
                     tree.name,
                     program = program.to_string_lossy()
-                );
+                ));
             }
             say_path(out);
-            out.say(
+            out.did(
                 json!({"current": tree.name.to_string(), "path": tree.path.display().to_string()}),
                 |out| format!("Switched to tree {}", out.name(tree.name.as_str())),
             );
@@ -250,7 +248,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                     false => orbital.destroy()?,
                 }
                 // no name: the registry was not asked which tree this is
-                out.say(
+                out.did(
                     json!({"name": null, "path": path.display().to_string()}),
                     |_| format!("Destroyed the tree at {}", path.display()),
                 );
@@ -277,7 +275,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 true => orbital.purge()?,
                 false => orbital.destroy()?,
             }
-            out.say(
+            out.did(
                 json!({"name": registered.name.to_string(), "path": registered.path.display().to_string()}),
                 |out| format!("Destroyed tree {}", out.name(registered.name.as_str())),
             );
@@ -399,17 +397,15 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     })
     .map_err(usage)?;
     let (adopted, notes) = (staged.packages, staged.notes.clone());
-    if !out.is_json() {
-        for note in &notes {
-            eprintln!("{} {note}", out.note("note:"));
-        }
+    for note in &notes {
+        out.notice(note);
     }
     // what the update needs is had before the tree is changed, and what
     // fails here leaves it as it was
     let online = orbital::engine::Online::new()?;
     let progress = |open: orbital::engine::Open| match out.is_json() {
         true => open,
-        false => open.progress(crate::progress::Shown::new(out.is_interactive())),
+        false => open.progress(crate::progress::Shown::new(out)),
     };
     if let Err(why) = staged.make_ready(progress, &online) {
         staged.abandon().map_err(usage)?;

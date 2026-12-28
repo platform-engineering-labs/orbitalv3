@@ -325,7 +325,8 @@ impl Open {
                 };
                 current.map(|tree| tree.path).ok_or_else(|| {
                     Error::NoTree(
-                        "this program is not installed in a tree and no current tree is set: specify one".to_string(),
+                        "this program is not installed in a tree and no current tree is set"
+                            .to_string(),
                     )
                 })
             }

@@ -130,8 +130,11 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Transaction) -> Result<()> {
             let mut orbital = changing(cli, out)?;
             let id = unfinished(&orbital, id)?;
             orbital.retry(&id)?;
-            out.say(json!({"finished": id.to_string()}), |out| {
-                format!("{} transaction {id}", out.good("Finished:"))
+            out.did(json!({"finished": id.to_string()}), |out| {
+                match out.is_rich() {
+                    true => format!("Finished transaction {id}"),
+                    false => format!("{} transaction {id}", out.good("Finished:")),
+                }
             });
             Ok(())
         }
@@ -139,7 +142,7 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Transaction) -> Result<()> {
             let mut orbital = changing(cli, out)?;
             let id = unfinished(&orbital, id)?;
             orbital.abandon(&id)?;
-            out.say(json!({"abandoned": id.to_string()}), |_| {
+            out.did(json!({"abandoned": id.to_string()}), |_| {
                 format!("Abandoned transaction {id}; the tree was left as it is")
             });
             Ok(())
