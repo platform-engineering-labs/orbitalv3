@@ -278,6 +278,22 @@ fn a_package_is_built_signed_and_published() {
     assert!(shown.contains("signed by  "), "{shown}");
     assert!(!shown.contains("metadata"), "{shown}");
     assert!(!shown.contains("requirement"), "{shown}");
+    // the manifest as the archive has it: the header, the actions and the
+    // signature among them
+    let dumped = json(&ops(home.path(), &["opkg", "dump", archive]));
+    assert_eq!(dumped["name"], "hello");
+    assert_eq!(dumped["publisher"], "a.example");
+    let actions = dumped["actions"].as_array().unwrap();
+    assert!(
+        actions
+            .iter()
+            .any(|one| one["type"] == "File" && one["path"] == "bin/hello")
+    );
+    assert!(actions.iter().any(|one| one["type"] == "Signature"));
+    assert_eq!(
+        json(&ops(home.path(), &["--json", "opkg", "dump", archive])),
+        dumped
+    );
     let contents = json(&ops(home.path(), &["--json", "opkg", "contents", archive]));
     assert!(
         contents["contents"]

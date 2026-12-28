@@ -534,6 +534,12 @@ pub enum Opkg {
         /// Path to the .opkg archive.
         archive: PathBuf,
     },
+    /// Print an archive's manifest: its header, every file with its digest and where its
+    /// contents are in the archive, and the signatures.
+    Dump {
+        /// Path to the .opkg archive.
+        archive: PathBuf,
+    },
     /// Extract an archive's files to a directory.
     Extract {
         /// Path to the .opkg archive.

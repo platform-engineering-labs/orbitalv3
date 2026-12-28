@@ -5,6 +5,12 @@ while the version is 0.x, a minor release may change the API.
 
 ## v0.7.0 - 2026-12-28
 
+Added:
+
+- **`ops opkg dump ARCHIVE`** prints an archive's manifest as it is stored: the header, every
+  directory, file and link with its owner, mode, digest and place in the archive, and the
+  signatures. It is JSON, indented for reading, or on one line with `--json`.
+
 Changed:
 
 - **`ops repo reset` is gone: `ops repo init --force` (`-f`) empties a repository that already

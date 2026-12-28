@@ -140,6 +140,16 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
             });
             Ok(())
         }
+        cli::Opkg::Dump { archive } => {
+            let manifest = opened(archive)?.manifest().clone();
+            // as the archive has it, laid out for reading
+            let stored: serde_json::Value = serde_json::from_str(&manifest.to_json())
+                .map_err(|error| Failure::Usage(format!("{}: {error}", archive.display())))?;
+            out.say(stored.clone(), |_| {
+                serde_json::to_string_pretty(&stored).unwrap_or_default()
+            });
+            Ok(())
+        }
         cli::Opkg::Contents { archive } => {
             let manifest = opened(archive)?.manifest().clone();
             let rows: Vec<(&str, String, u64)> = manifest
