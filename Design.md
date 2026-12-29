@@ -2341,7 +2341,7 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
 - **How it ends.** With 0 where what was asked was done; with 1 where it was not; and with 2
   where the user was asked and said no, or the command was not one `ops` takes. The help of
   `ops` says so.
-  - **A command that looks for what is wrong,** as `repo check` does, says what it found as its
+  - **A command that looks for what is wrong,** as `repo verify` does, says what it found as its
     answer, once, and ends with 1 where it found something: no error is said after it, so
     that with `--json` standard output is still one value.
 - **A tree to destroy is said one way.** `tree destroy` takes a name, or the tree `--tree`
@@ -2439,7 +2439,7 @@ The commands:
 | transactions | `transaction list`, `show`, `retry`, `abandon`, `reverse` |
 | the cache | `cache clean`, `clear` |
 | a tree's repositories | `repo add`, `remove`, `list`, `contents` |
-| a repository | `repo init`, `clean`, `check`, `repair`, and `publish`, `yank`, `channel add`, `channel remove` |
+| a repository | `repo init`, `clean`, `verify`, `repair`, and `publish`, `yank`, `channel add`, `channel remove` |
 | archives | `opkg build`, `sign`, `info`, `contents`, `extract`, `validate` |
 | signing keys | `keypair import`, `list`, `remove` |
 | programs fetched before there is an `ops` | `bootstrap publish`, `list`, `remove` |

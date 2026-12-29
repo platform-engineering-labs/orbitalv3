@@ -513,7 +513,7 @@ fn a_package_is_built_signed_and_published() {
     ));
     assert_eq!(published["published"][0]["added"][0], id);
     assert_eq!(
-        json(&ops(home.path(), &["--json", "repo", "check"]))["sound"],
+        json(&ops(home.path(), &["--json", "repo", "verify"]))["sound"],
         true
     );
     let added = json(&ops(home.path(), &["--json", "channel", "add", id, "dev"]));
@@ -524,7 +524,7 @@ fn a_package_is_built_signed_and_published() {
     let yanked = json(&ops(home.path(), &["--json", "--yes", "yank", id]));
     assert_eq!(yanked["yanked"][0]["removed"][0], id);
     assert_eq!(
-        json(&ops(home.path(), &["--json", "repo", "check"]))["sound"],
+        json(&ops(home.path(), &["--json", "repo", "verify"]))["sound"],
         true
     );
     // a repository's settings are changed where it is
@@ -660,7 +660,7 @@ fn a_package_is_built_signed_and_published() {
     for archive in &stored {
         std::fs::remove_file(archive).unwrap();
     }
-    let checked = ops(home.path(), &["--json", "repo", "check"]);
+    let checked = ops(home.path(), &["--json", "repo", "verify"]);
     assert_eq!(checked.code, 1);
     let found = json(&checked);
     assert_eq!(found["sound"], false);

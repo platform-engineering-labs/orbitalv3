@@ -392,7 +392,7 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
             changed(out, "repaired", &handle(&orbital, of)?.repair()?);
             Ok(())
         }
-        cli::Repo::Check(of) => {
+        cli::Repo::Verify(of) => {
             let orbital = reading(cli, out)?;
             let repository = handle(&orbital, of)?;
             let mut found = Vec::new();

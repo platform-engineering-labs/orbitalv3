@@ -17,6 +17,8 @@ Added:
 
 Changed:
 
+- **`ops repo check` is `ops repo verify`.** It does what it did, and the old name is not
+  taken.
 - **`ops` is released without its symbols**, which were near a third of it: about 42 MB on
   macOS where it was 60 MB, with the client for Blob Storage added.
 

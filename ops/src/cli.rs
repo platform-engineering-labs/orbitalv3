@@ -508,7 +508,7 @@ pub enum Repo {
         keep: Option<u32>,
     },
     /// Verify that a repository's index matches its stored archives.
-    Check(OfRepository),
+    Verify(OfRepository),
     /// Remove index entries whose archives are missing or the wrong size.
     ///
     /// Archives the index does not list are not added back: `ops repo clean` deletes them.
