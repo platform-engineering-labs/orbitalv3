@@ -62,6 +62,7 @@ fn found(address: &Address) -> Outcome {
                 Kind::Https => "https",
                 Kind::S3 => "s3",
                 Kind::Gcs => "gs",
+                Kind::Azure => "az",
             }
             .to_string(),
         ),
@@ -188,6 +189,22 @@ fn cases() -> Vec<Case> {
             "a.example/main",
         ),
         ok(
+            "az",
+            "address",
+            "az://account/container/repos/a.example/main",
+            "az",
+            "az://account/container/repos/a.example/main",
+            "a.example/main",
+        ),
+        ok(
+            "az-at-the-root-of-a-container",
+            "address",
+            "az://account/container/a.example/main/",
+            "az",
+            "az://account/container/a.example/main",
+            "a.example/main",
+        ),
+        ok(
             "gs-at-the-root-of-a-bucket",
             "address",
             "gs://bucket/a.example/main/",
@@ -301,6 +318,14 @@ fn cases() -> Vec<Case> {
         err("no-host", "address", "https:///a.example/main", bad),
         err("no-bucket", "address", "s3:///a.example/main", bad),
         err("no-gs-bucket", "address", "gs:///a.example/main", bad),
+        err("no-az-account", "address", "az:///c/a.example/main", bad),
+        // the storage account comes first, and a container after it
+        err(
+            "az-with-no-container",
+            "address",
+            "az://account/a.example/main",
+            bad,
+        ),
         // the scheme Google's tools write is the one that is taken
         err(
             "gcs-is-no-scheme",

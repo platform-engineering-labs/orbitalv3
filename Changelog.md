@@ -3,6 +3,23 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## Unreleased
+
+Added:
+
+- **A repository in a container of Azure Blob Storage**, at `az://account/container/path`,
+  wherever an `s3://` or `gs://` one is taken: read, published to, made with `ops repo init`,
+  and where `ops bootstrap publish` puts programs. The storage account is first in the
+  address, so nothing is configured. It uses the credentials Microsoft's own tools find: a
+  service principal in the environment, a workload identity, a managed identity, or
+  `az login`. With none a container is read as anybody may read it. In the library it is
+  behind the `azure` feature, which is off unless asked for, as `AzureStore`.
+
+Changed:
+
+- **`ops` is released without its symbols**, which were near a third of it: about 42 MB on
+  macOS where it was 60 MB, with the client for Blob Storage added.
+
 ## v0.11.0 - 2026-12-28
 
 Added:

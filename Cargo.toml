@@ -36,6 +36,18 @@ gcs = [
     "dep:serde_json",
     "dep:tokio",
 ]
+# A repository in a container of Azure Blob Storage. This brings Microsoft's
+# own client, which is large and runs on tokio, so it is not on unless it is
+# asked for.
+azure = [
+    "https",
+    "dep:azure_storage_blob",
+    "dep:azure_identity",
+    "dep:azure_core",
+    "dep:futures-util",
+    "dep:serde_json",
+    "dep:tokio",
+]
 # The engine: what makes the rest one thing, for a program that embeds the
 # library and for `ops`.
 engine = ["tree"]
@@ -97,6 +109,13 @@ aws-credential-types = { version = "1.4.0", optional = true }
 google-cloud-storage = { version = "1.23.0", optional = true }
 google-cloud-auth = { version = "1.20.0", optional = true }
 google-cloud-gax = { version = "1", optional = true }
+# Microsoft's client for Blob Storage, with its chain of credentials: a
+# service principal, a workload identity, a managed identity, and what
+# `az login` set up. Without what it has for Arrow, which nothing here uses.
+azure_storage_blob = { version = "1", default-features = false, features = ["tokio"], optional = true }
+azure_identity = { version = "1", optional = true }
+azure_core = { version = "1", optional = true }
+futures-util = { version = "0.3", default-features = false, optional = true }
 # The ids of transactions: KSUIDs to 4 ms, in this crate's layout, which the
 # Go implementation writes to match.
 svix-ksuid = { version = "0.11", default-features = false, optional = true }
@@ -112,3 +131,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
 time = { version = "0.3.55", features = ["macros", "serde", "formatting", "parsing"] }
+
+# What is released is without its symbols: the clients for S3, Cloud Storage
+# and Blob Storage bring a great many, and they are near a third of `ops`.
+[profile.release]
+strip = true

@@ -273,6 +273,7 @@ crate is the data model alone and does no I/O.
 | `https` | Reading a repository over HTTPS |
 | `s3` | A repository in an S3 bucket. Off by default: it brings the AWS client |
 | `gcs` | A repository in a Google Cloud Storage bucket (`gs://`). Off by default: it brings Google's client |
+| `azure` | A repository in an Azure Blob Storage container (`az://account/container`). Off by default: it brings Microsoft's client |
 | `tree` | Trees: what is installed, trust, the cache, transactions |
 | `engine` | The embedding API shown above |
 | `dns` | Looking publishers up in DNS. Off by default: it brings a resolver |

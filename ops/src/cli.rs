@@ -168,7 +168,7 @@ pub enum Bootstrap {
         /// Version to publish, as major.minor.patch (a leading v is allowed).
         #[arg(long, env = "VERSION", hide_env_values = true)]
         version: String,
-        /// Destination to upload to: an s3://, gs:// or file:// address.
+        /// Destination to upload to: an s3://, gs://, az:// or file:// address.
         #[arg(long, value_name = "ADDRESS")]
         to: String,
         /// Public download URL [default: https://<bucket>/<path>, for a bucket named after its host].
@@ -436,7 +436,7 @@ pub struct OfRepository {
 pub enum Repo {
     /// Add a repository to the tree.
     Add {
-        /// Repository address: a file://, https://, s3:// or gs:// URI ending in publisher/name.
+        /// Repository address: a file://, https://, s3://, gs:// or az:// URI ending in publisher/name.
         address: String,
         /// Channels to install from.
         #[arg(long, short, required = true)]
@@ -475,6 +475,7 @@ pub enum Repo {
     ///
     ///   ops repo init s3://bucket/path/publisher/name
     ///   ops repo init gs://bucket/path/publisher/name
+    ///   ops repo init az://account/container/path/publisher/name
     ///   ops repo init file:///srv/repos/publisher/name
     ///
     /// or give the name of one of the tree's repositories to create it at that repository's
@@ -484,7 +485,7 @@ pub enum Repo {
     /// everything in it and leaves it empty.
     #[command(verbatim_doc_comment)]
     Init {
-        /// Address to create the repository at (s3://, gs:// or file://, ending in publisher/name),
+        /// Address to create the repository at (s3://, gs://, az:// or file://, ending in publisher/name),
         /// or one of the tree's repositories as publisher/name [default: the tree's only repository].
         #[arg(value_name = "ADDRESS | PUBLISHER/NAME")]
         name: Option<String>,

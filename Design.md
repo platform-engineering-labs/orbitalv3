@@ -770,6 +770,8 @@ directory, over HTTPS, in an S3 bucket and in a bucket of Google Cloud Storage.
     `::1` alone.
   - `s3://`: a bucket of S3.
   - `gs://`: a bucket of Google Cloud Storage, written as Google's own tools write one.
+  - `az://`: a container of Azure Blob Storage, after the storage account it is in:
+    `az://account/container/…`.
 - **Anything else is `invalid-repository`:** another scheme, no host or bucket, a directory on
   another machine, a user, a query, a fragment, a space or a control character, or a path that
   does not end in a publisher and a name. So is `ops://`, a repository server's, which cannot be
@@ -968,6 +970,47 @@ A repository can be kept in a bucket of AWS's S3, and read and written there.
 - **An archive larger than 64 MiB** is written in parts of 32 MiB. If that fails, what was sent
   is aborted.
 - **For whatever serves the bucket,** metadata and the `.ops` file are written with
+  `Cache-Control: no-cache`, and an archive with `public, max-age=31536000, immutable`.
+
+### In a container of Azure Blob Storage
+
+A repository can be kept in a container of Azure Blob Storage, and read and written there: it
+is the store an S3 bucket is, with the same objects under the same keys.
+
+- **The URL** of a repository is `az://`, the storage account, the container and a path, which
+  is the repository's root: `az://account/container/path`. Azure has one name more than a
+  bucket has, and both are in the URL, so that nothing about the store is configured and one
+  address is one repository on every machine.
+  - The account is 3 to 24 lower case letters and digits, and the container 3 to 63 lower case
+    letters, digits and single hyphens, as Azure has them. Anything else is
+    `invalid-repository`: the account becomes the name of a host, and is held to what one can
+    be.
+  - A URL with a user, a query or a fragment is `invalid-repository`, and so are the other
+    ways a container is written: `https://account.blob.core.windows.net/…`, which is read as
+    any server is and is not written, `abfss://` and `azure://`.
+  - Other tools that write `az://` put the container first and take the account from the
+    environment. Here the account is first.
+  - It is served at `https://account.blob.core.windows.net/container/path`.
+- **Credentials** are what the machine has, or a service principal's secret, and are given to
+  what uses the container. What the machine has is looked for in this order, and the first
+  that is there is used:
+  1. a service principal in `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`;
+  2. a workload identity, which `AZURE_FEDERATED_TOKEN_FILE` says there is;
+  3. the managed identity of a service of Azure's, which `IDENTITY_ENDPOINT` or `MSI_ENDPOINT`
+     says there is;
+  4. what `az login` set up, where it names a subscription;
+  5. the managed identity of a machine at Azure, which is asked for and waited for briefly.
+  - A machine with none of them reads as anybody may, and writing is `access-denied`.
+  - A machine with credentials that cannot be used is `access-denied`. They are not taken for
+    none.
+  - Whoever writes needs the role "Storage Blob Data Contributor" on the container: being the
+    owner of the storage account does not give it.
+- **The version of metadata** is its ETag. Metadata is written on the condition that there is
+  no object, where there was none, and that the object has the ETag that was read, where there
+  was one, and Blob Storage refuses the write if that does not hold.
+- **What Blob Storage answers:** not found is no object. Denied is no object to a reader with
+  no credentials, and `access-denied` to one with credentials.
+- **For whatever serves the container,** metadata and the `.ops` file are written with
   `Cache-Control: no-cache`, and an archive with `public, max-age=31536000, immutable`.
 
 ### In a bucket of Google Cloud Storage
@@ -1905,7 +1948,7 @@ found, and what it cannot be installed beside is said.
 - **Bringing a file** reads its header, and nothing more.
   - A path, and a `file://` URL, are the file where it is.
   - Any other URL is fetched first, by what reaches outside the tree, to a place that is kept
-    while Orbital is open on the tree. Over `https://`, and from a bucket with `s3://` or `gs://`, it is
+    while Orbital is open on the tree. Over `https://`, and from a bucket with `s3://`, `gs://` or `az://`, it is
     read as an object of a repository is. A URL that has nothing is `no-such-package`.
   - What is not an archive is `invalid-archive`.
 - **Proposing with files.** Each file's header joins what there is to install, ahead of every
@@ -2371,7 +2414,8 @@ where a script can find it and check it. `ops bootstrap` publishes such a progra
   three numbers.
 - **Where it is fetched from** is said, or follows from where it is put: a bucket that is named
   for the host that serves it, `s3://hub.example/get` or `gs://hub.example/get`, is fetched from
-  `https://hub.example/get`.
+  `https://hub.example/get`, and a container, `az://account/container/get`, from
+  `https://account.blob.core.windows.net/container/get`.
   What was taken for it is said before anything is published.
 - **Its signature** is made with the publisher's key in the user's key store, the key packages
   are signed with, and published at `<name>._sig._opki.<publisher>` with opki, with where the

@@ -10,6 +10,8 @@
 //! The rules are in `Design.md`, under Repositories.
 
 mod address;
+#[cfg(feature = "azure")]
+mod azure;
 #[cfg(feature = "gcs")]
 mod gcs;
 #[cfg(feature = "https")]
@@ -22,6 +24,8 @@ mod s3;
 mod store;
 
 pub use address::{Address, Kind, Named, RepositoryName, find};
+#[cfg(feature = "azure")]
+pub use azure::{AzureCredentials, AzureStore};
 #[cfg(feature = "gcs")]
 pub use gcs::{GcsCredentials, GcsStore};
 #[cfg(feature = "https")]

@@ -15,7 +15,10 @@ use opki::{
 };
 use orbital::{
     Arch, Os, Platform,
-    repository::{FsStore, GcsCredentials, GcsStore, ObjectKey, S3Credentials, S3Store, Store},
+    repository::{
+        AzureCredentials, AzureStore, FsStore, GcsCredentials, GcsStore, ObjectKey, S3Credentials,
+        S3Store, Store,
+    },
     tree::{KeyStore, user_dir},
 };
 use serde_json::json;
@@ -111,13 +114,21 @@ impl Place {
                 Box::new(GcsStore::new(to, GcsCredentials::Ambient)?),
                 format!("https://{rest}"),
             ),
+            // a container is served by its storage account
+            Some(("az", rest)) => {
+                let (account, path) = rest.split_once('/').unwrap_or((rest, ""));
+                (
+                    Box::new(AzureStore::new(to, AzureCredentials::Ambient)?),
+                    format!("https://{account}.blob.core.windows.net/{path}"),
+                )
+            }
             Some(("file", rest)) => (
                 Box::new(FsStore::new(rest.strip_prefix("localhost").unwrap_or(rest))),
                 to.to_string(),
             ),
             _ => {
                 return Err(usage(format!(
-                    "invalid destination {to}: expected an s3://, gs:// or file:// address"
+                    "invalid destination {to}: expected an s3://, gs://, az:// or file:// address"
                 )));
             }
         };

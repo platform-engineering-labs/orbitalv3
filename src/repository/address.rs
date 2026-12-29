@@ -20,6 +20,9 @@ pub enum Kind {
     S3,
     /// A bucket of Google Cloud Storage: `gs://bucket/repos/a.example/main`.
     Gcs,
+    /// A container of Azure Blob Storage, after the storage account it is
+    /// in: `az://account/container/repos/a.example/main`.
+    Azure,
 }
 
 /// Which repository: whose it is, and its name. It is written
@@ -153,7 +156,7 @@ impl FromStr for Address {
         let kind = match scheme {
             "file" if matches!(authority, "" | "localhost") => Kind::File,
             "file" => return Err(bad("refers to another host: a file URI must be local")),
-            "https" | "s3" | "gs" if authority.is_empty() => return Err(bad("has no host")),
+            "https" | "s3" | "gs" | "az" if authority.is_empty() => return Err(bad("has no host")),
             "https" => Kind::Https,
             "http" if matches!(host, "localhost" | "127.0.0.1" | "::1") => Kind::Https,
             "http" => {
@@ -161,12 +164,25 @@ impl FromStr for Address {
             }
             "s3" => Kind::S3,
             "gs" => Kind::Gcs,
+            // the storage account is where a bucket is, and the container
+            // comes before the publisher and the name
+            "az" if rest[authority.len()..]
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .count()
+                < 3 =>
+            {
+                return Err(bad(
+                    "has no container: an address is az://account/container/…/publisher/reponame",
+                ));
+            }
+            "az" => Kind::Azure,
             "ops" => {
                 return Err(bad(
                     "is a repository server URI, which is not supported yet",
                 ));
             }
-            _ => return Err(bad("is not a file, https, s3 or gs URI")),
+            _ => return Err(bad("is not a file, https, s3, gs or az URI")),
         };
         let uri = text.trim_end_matches('/');
         let mut parts = uri[scheme.len() + 3 + authority.len()..].rsplit('/');

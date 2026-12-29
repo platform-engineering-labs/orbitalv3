@@ -10,7 +10,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write # to assume the AWS role, and the Google service account, through OIDC
+  id-token: write # to be known to AWS, to Google and to Azure through OIDC
 
 concurrency:
   group: live
@@ -53,3 +53,25 @@ jobs:
         env:
           ORBITAL_GCS_TEST: gs://ops-test.platform.engineering
         run: cargo test --features gcs --test gcs -- --ignored
+
+  # Run once a container is named: the variable ORBITAL_AZURE_TEST, as
+  # az://account/container.
+  azure:
+    if: vars.ORBITAL_AZURE_TEST != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # No secret is kept: the workflow's own identity, as a federated
+      # credential of an application, is what may write to the container.
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: A store and a repository in the container
+        env:
+          ORBITAL_AZURE_TEST: ${{ vars.ORBITAL_AZURE_TEST }}
+        run: cargo test --features azure --test azure -- --ignored
