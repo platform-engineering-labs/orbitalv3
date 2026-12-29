@@ -176,7 +176,7 @@ jobs:
           "$ops" tree init release "$RUNNER_TEMP/tree"
           "$ops" repo add "$REPOSITORY" --publish "$REPOSITORY_PUBLISH" --channel "$CHANNEL"
           "$ops" publish out/*.opkg --channel "$CHANNEL"
-          "$ops" repo check
+          "$ops" repo verify
 
   # The program alone, and its signatures in DNS: what setup.sh finds and
   # fetches before there is an ops to open a package. Not for a pre-release:
