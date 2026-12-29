@@ -425,7 +425,10 @@ if [ -e "$TREE/.ops" ]; then
     fi
     EXISTS=1
     UPGRADED=1
-  elif "$WORK/ops" --tree "$TREE" cfg show tree >/dev/null 2>&1; then
+  # asked as the ops that was downloaded asks it: one from before 0.14 has
+  # no `cfg`, and a newer one no `tree config`
+  elif "$WORK/ops" --tree "$TREE" cfg show tree >/dev/null 2>&1 ||
+    "$WORK/ops" --tree "$TREE" tree config >/dev/null 2>&1; then
     EXISTS=1
   else
     die "$TREE holds a tree this version of ops cannot read" "choose another location with --path, or move that tree away first"
