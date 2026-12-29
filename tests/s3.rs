@@ -67,8 +67,9 @@ fn a_url_names_a_bucket_and_nothing_more() {
     );
 }
 
-/// A store at a path of this test's own in the bucket that was given.
-fn store(test: &str) -> S3Store {
+/// The URL of a repository at a path of this test's own in the bucket that
+/// was given.
+fn url(test: &str) -> String {
     let bucket = std::env::var("ORBITAL_S3_TEST").expect("ORBITAL_S3_TEST names a bucket");
     let at = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -78,7 +79,12 @@ fn store(test: &str) -> S3Store {
         "{}/tests/{test}-{at}/a.example/main",
         bucket.trim_end_matches('/')
     );
-    S3Store::new(&url, S3Credentials::Ambient).unwrap()
+    url
+}
+
+/// A store at a path of this test's own in the bucket that was given.
+fn store(test: &str) -> S3Store {
+    S3Store::new(&url(test), S3Credentials::Ambient).unwrap()
 }
 
 fn empty(store: &S3Store) {
@@ -322,6 +328,60 @@ fn a_repository_in_a_bucket() {
     assert!(store.list(&p("")).unwrap().len() > 1);
     repo.reset().unwrap();
     assert_eq!(store.list(&p("")).unwrap().len(), 1);
+    empty(&store);
+}
+
+/// Publishers that change one platform of a repository at the same moment,
+/// as the jobs of a release do: each with a store of its own, as each job
+/// has. The bucket refuses the write of one that read the metadata before
+/// another wrote it, and that one does its work over.
+#[test]
+#[ignore = "reaches S3"]
+fn publishers_in_a_bucket_at_once_lose_nothing() {
+    let url = url("publishers");
+    let open = || S3Store::new(&url, S3Credentials::Ambient).unwrap();
+    let name: orbital::repository::RepositoryName = "a.example/main".parse().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    Repository::new(&open(), name.clone()).init().unwrap();
+    let archives: Vec<std::path::PathBuf> = (0..4)
+        .map(|n| package(dir.path(), &format!("p{n}")).0)
+        .collect();
+
+    std::thread::scope(|scope| {
+        for archive in &archives {
+            let (open, name) = (&open, name.clone());
+            scope.spawn(move || {
+                let store = open();
+                let repo = Repository::new(&store, name);
+                let stable = ["stable".parse().unwrap()];
+                // each may lose a few times, and four cannot all lose five
+                while let Err(error) = repo.publish(std::slice::from_ref(archive), &stable, 0) {
+                    assert_eq!(error.code(), "busy", "{error}");
+                }
+            });
+        }
+    });
+
+    // every one of them is listed, and has its archive: nothing of any was
+    // written over by another
+    let store = open();
+    let repo = Repository::new(&store, name);
+    let linux = "linux-arm64".parse().unwrap();
+    assert_eq!(repo.check(linux).unwrap(), Default::default());
+    let kept: Vec<String> = store
+        .list(&p("linux-arm64/"))
+        .unwrap()
+        .into_iter()
+        .map(|object| object.key.to_string())
+        .filter(|key| key.ends_with(".opkg"))
+        .collect();
+    assert_eq!(kept.len(), 4, "{kept:?}");
+    for n in 0..4 {
+        assert!(
+            kept.iter().any(|key| key.contains(&format!("p{n}@"))),
+            "{kept:?}"
+        );
+    }
     empty(&store);
 }
 
