@@ -367,6 +367,31 @@ pub enum Tree {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Check that the tree's installed files match what its packages installed.
+    ///
+    /// Every directory, file and symlink of each installed package is compared with the
+    /// tree's record of it: that it is there, a file's size and contents, where a symlink
+    /// points, and permissions. In a tree owned by root, owners are compared too.
+    ///
+    /// Nothing is changed. Exits with status 1 if anything differs.
+    Verify {
+        /// Packages to check, as name or publisher/name [default: every installed package].
+        packages: Vec<String>,
+    },
+    /// Fix what `ops tree verify` finds.
+    ///
+    /// Permissions, owners and symlinks are corrected in place, and missing directories are
+    /// created. A file that is missing or whose contents changed is extracted again from its
+    /// package, which is downloaded and verified first if it is not in the cache.
+    ///
+    /// Only the affected files are written. A file cannot be restored if its package is no
+    /// longer in the cache or any repository: update or reinstall that package instead.
+    ///
+    /// Exits with status 1 if anything could not be repaired; each is listed with the reason.
+    Repair {
+        /// Packages to repair, as name or publisher/name [default: every installed package].
+        packages: Vec<String>,
+    },
     /// Show or change the tree's configuration.
     ///
     /// With no options, prints the current configuration.

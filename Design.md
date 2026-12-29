@@ -1635,6 +1635,59 @@ fetched again.
   it.
 - **Taking a publisher's key out** where it has none is `no-such-key`.
 
+### Looking at a tree against what is installed, and putting it right
+
+What is installed is what the tree's database says: each package's manifest, with every
+directory, file and symlink it has. The tree is looked at against that, and where it differs
+it is put right. Nothing of what is installed changes by it, so no transaction records it.
+
+- **Verifying** looks at every installed package, or at those that are named, and gives each
+  way the tree is not as the package has it. Nothing is changed, and a tree that was opened to
+  read is enough. An issue is a package, a path, what the package has there, and a fault:
+
+  | Fault | What it is |
+  |---|---|
+  | `missing` | Nothing is there, or what is above it is no directory. |
+  | `wrong-kind` | Something else is there: a directory where a file is to be, and so on. A symlink is not the file or the directory it leads to. |
+  | `size` | A file is not as long as the package's. Its contents are not read. |
+  | `contents` | A file is as long, and the digest of its contents is not the package's. |
+  | `mode` | The permissions differ. |
+  | `owner` | The user or the group differs, or the machine has no such user or group. |
+  | `target` | A symlink leads somewhere else. |
+  | `unreadable` | It could not be read, so what it is is not known. |
+
+  - Issues are in the order of the packages' names, and those of a package in the order of
+    their paths. One path may have several: a file whose contents and permissions both
+    differ has both said.
+  - **Owners are looked at in a tree that root owns,** where they are applied, and
+    permissions whole. In any other tree owners are not looked at, and set-user-id,
+    set-group-id and sticky are not, since they are not applied there.
+  - **A directory that several packages list** is as any one of them has it: the last that
+    was installed set it. It is an issue only where it is as none of them has it.
+  - **A directory a package has something in and does not list** is to be there, as a
+    directory or a symlink that leads to one. Its permissions are nobody's to say.
+  - A symlink's permissions are not looked at.
+- **Repairing** verifies, and puts right what is found.
+  - What is only permissions or an owner is put right where it is. A directory that is gone
+    is made, and a symlink is made again. None of that takes the package's archive.
+  - **A file that is gone, is something else, or has other contents is written again from
+    the package's archive,** beside where it goes and put in place whole, as an install
+    writes it. Only the files that differ are written. The archive is the one in the cache,
+    or is fetched from a repository and verified as one that is installed is.
+  - **Where the archive cannot be got,** the file is left and said, with why, and the rest
+    is put right all the same. That is so of a package no repository lists any more, and of
+    one that was taken into the tree from a tree of Orbital 0.2, which has no archive.
+  - **A file is written only where the archive has it with the digest that was installed.**
+    A package that was taken from a tree of Orbital 0.2 has the digests of what was in the
+    tree, which an archive of its name may not have.
+  - **What is in the way gives way as for an install:** a file or a symlink is replaced, and
+    so is a directory with nothing in it. A directory with something in it is somebody's,
+    and is left and said.
+  - One thing that cannot be put right does not stop the rest.
+  - It is not done while a transaction is unfinished, `unfinished-transaction`: what the
+    transaction has yet to do would be taken for what is wrong. A tree opened to read is
+    `read-only`.
+
 ### Transaction ids
 
 The id of a transaction is a KSUID that says when to 4 ms, in the layout of the Rust crate
@@ -2350,6 +2403,9 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
   is asked before it is destroyed says what will be deleted, however the tree was said.
 - **What is asked is asked where there is something to lose:** `tree init --force` asks only
   where a tree is there, and `keypair remove` asks before it deletes a key.
+- **A tree is looked at and put right** with `tree verify` and `tree repair`, each for every
+  installed package or for those named. `tree verify` fails with status 1 where anything
+  differs, as `repo verify` does, and `tree repair` where anything could not be put right.
 - **A tree of Orbital 0.2 is upgraded where it is,** with `tree upgrade` and a Treefile.
   - It keeps every package it has. Its repositories are made the Treefile's, and those it
     had are not carried over: a repository of the old format is at another address.
@@ -2435,7 +2491,7 @@ The commands:
 | | |
 |---|---|
 | a tree's packages | `install`, `remove`, `update`, `apply`, `plan`, `fetch`, `freeze`, `thaw`, `list`, `status`, `info`, `contents`, `refresh` |
-| trees | `tree init`, `add`, `list`, `switch`, `forget`, `destroy`, `config` |
+| trees | `tree init`, `add`, `list`, `switch`, `forget`, `destroy`, `config`, `verify`, `repair`, `upgrade` |
 | transactions | `transaction list`, `show`, `retry`, `abandon`, `reverse` |
 | the cache | `cache clean`, `clear` |
 | a tree's repositories | `repo add`, `remove`, `list`, `contents` |

@@ -56,6 +56,9 @@ pub use releases::{PackageChange, Release, Releases, Standing};
 pub use repos::{Listed, TrustedRepository, View};
 pub use treefile::Treefile;
 
+// what looking at a tree finds, and what putting it right did
+#[cfg(unix)]
+pub use crate::tree::{Fault, Issue, Repaired, Unrepaired};
 // what a program gives the engine, and what it hears, which are a tree's
 pub use crate::tree::{
     Backends, Event, Fetcher, Progress, Provided, RefreshReport, Remote, RepositoryRefresh,

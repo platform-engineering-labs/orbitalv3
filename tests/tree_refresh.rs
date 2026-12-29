@@ -1242,6 +1242,113 @@ mod obtaining {
     }
 
     #[test]
+    fn a_tree_is_looked_at_and_put_right() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let config = TreeConfig::new(platform("linux-arm64")).unwrap();
+        let open = || {
+            Orbital::at(root.clone())
+                .remote(publisher_only())
+                .clock(now)
+        };
+        let mut orbital = open()
+            .managed_repositories(vec![entry("a.example")])
+            .init(&config)
+            .unwrap();
+        orbital.refresh().unwrap();
+        orbital.install(&[package("app")]).unwrap();
+        // what was installed is as the tree says
+        assert_eq!(orbital.verify(&[]).unwrap(), []);
+        assert_eq!(orbital.repair(&[]).unwrap(), Default::default());
+
+        // a file of each package is changed, and one is taken away
+        let said = |issues: &[orbital::engine::Issue]| -> Vec<String> {
+            issues
+                .iter()
+                .map(|issue| {
+                    format!(
+                        "{} {} {}",
+                        issue.package.name,
+                        issue.path,
+                        issue.fault.code()
+                    )
+                })
+                .collect()
+        };
+        let of_lib = orbital.contents(&named("lib")).unwrap();
+        let lib_file = of_lib
+            .contents()
+            .find_map(|action| match action {
+                orbital::Action::File(file) => Some(file.path.as_str().to_string()),
+                _ => None,
+            })
+            .unwrap();
+        std::fs::write(root.join("bin/app"), "something else").unwrap();
+        std::fs::remove_file(root.join(&lib_file)).unwrap();
+        let found = orbital.verify(&[]).unwrap();
+        assert_eq!(
+            said(&found),
+            [
+                "app bin/app size".to_string(),
+                format!("lib {lib_file} missing")
+            ]
+        );
+        // one package alone, by its name
+        assert_eq!(
+            said(&orbital.verify(&[named("app")]).unwrap()),
+            ["app bin/app size"]
+        );
+        assert_eq!(
+            orbital.verify(&[named("tool")]).unwrap_err().code(),
+            "not-installed"
+        );
+        // the archives are not in the cache any more: they are fetched
+        // again, and only what differs is written
+        orbital.cache_clean().unwrap();
+        fn archives(dir: &Path, found: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).into_iter().flatten() {
+                let path = entry.unwrap().path();
+                match path.is_dir() {
+                    true => archives(&path, found),
+                    false if path.extension().is_some_and(|ext| ext == "opkg") => found.push(path),
+                    false => {}
+                }
+            }
+        }
+        let mut cached = Vec::new();
+        archives(&orbital.tree().cache_dir(), &mut cached);
+        assert!(!cached.is_empty());
+        for archive in &cached {
+            std::fs::remove_file(archive).unwrap();
+        }
+        let done = orbital.repair(&[named("app")]).unwrap();
+        assert_eq!(done.unrepaired, []);
+        assert_eq!(said(&done.repaired), ["app bin/app size"]);
+        assert!(done.unrepaired.is_empty());
+        assert_eq!(
+            read(orbital.tree(), "bin/app").as_deref(),
+            Some("app 1.0.0")
+        );
+        // the other package is as it was left
+        assert_eq!(
+            said(&orbital.verify(&[]).unwrap()),
+            [format!("lib {lib_file} missing")]
+        );
+        let done = orbital.repair(&[]).unwrap();
+        assert_eq!(said(&done.repaired), [format!("lib {lib_file} missing")]);
+        assert_eq!(orbital.verify(&[]).unwrap(), []);
+        // nothing of what is installed changed, so no transaction says it
+        assert_eq!(orbital.transactions().unwrap().len(), 1);
+
+        // a tree that was opened to read is looked at, and not put right
+        std::fs::remove_file(root.join("bin/app")).unwrap();
+        drop(orbital);
+        let mut reader = open().open().unwrap();
+        assert_eq!(said(&reader.verify(&[]).unwrap()), ["app bin/app missing"]);
+        assert_eq!(reader.repair(&[]).unwrap_err().code(), "read-only");
+    }
+
+    #[test]
     fn orbital_is_opened_on_a_tree_and_changes_it() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tree");

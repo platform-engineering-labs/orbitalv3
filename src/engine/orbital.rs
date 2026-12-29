@@ -11,6 +11,7 @@ use super::{
     names::{
         Chooser, install_jobs_in, remove_jobs, resolve, resolve_in, resolve_installed, update_jobs,
     },
+    obtain::obtain,
     query::Query,
     reach::Lazy,
     read::{
@@ -21,7 +22,9 @@ use super::{
     repos::TrustedRepository,
     treefile::Treefile,
 };
+use crate::archive::Archive;
 use crate::solve::Dependents;
+use crate::tree::{Contents, Issue, Repaired};
 use crate::{
     Error, Header, Id, Manifest, PackageName, Platform, Reference, Request, Result,
     repository::{Channel, RepositoryName},
@@ -621,6 +624,28 @@ fn reconcile(state: &mut State, declared: &[TrustEntry]) -> Result<()> {
     Ok(())
 }
 
+/// The contents of an archive, given only where a file is the one that was
+/// installed: a package that was taken into a tree from an older one has
+/// the digests of what was in the tree, which an archive of its name may
+/// not have.
+struct AsInstalled<R>(Archive<R>);
+
+impl<R: std::io::Read + std::io::Seek> Contents for AsInstalled<R> {
+    fn write(&mut self, file: &crate::File, out: &mut dyn std::io::Write) -> Result<()> {
+        let same = self.0.manifest().contents().any(|action| {
+            matches!(action, crate::Action::File(has)
+                if has.path == file.path && has.digest == file.digest)
+        });
+        if !same {
+            return Err(Error::Io(std::io::Error::other(format!(
+                "{}: the package's archive does not have the file that was installed",
+                file.path
+            ))));
+        }
+        self.0.read_file(&file.path, out)
+    }
+}
+
 /// Orbital on one tree.
 pub struct Orbital {
     tree: Tree,
@@ -822,6 +847,62 @@ impl Orbital {
     /// Close an open transaction as it stands.
     pub fn abandon(&mut self, id: &TransactionId) -> Result<()> {
         self.tree.abandon(id)
+    }
+
+    // --- what is in the tree, against what is installed ---
+
+    /// Look at the installed packages `names` name, or at every one where
+    /// none is named, against what the tree's database says each has: see
+    /// [`Tree::verify`]. Nothing is changed.
+    pub fn verify(&self, names: &[Reference]) -> Result<Vec<Issue>> {
+        let mut held = super::names::Held::of(&self.tree);
+        let mut resolved = Vec::new();
+        for name in names {
+            resolved.push(held.resolve(name, chooser_of(&mut self.chooser.borrow_mut()))?);
+        }
+        self.tree.verify(&resolved)
+    }
+
+    /// Put right what [`Orbital::verify`] finds for `names`: see
+    /// [`Tree::repair`].
+    ///
+    /// A package with a file to write again has its archive taken from the
+    /// cache, or fetched from a repository and verified as one that is
+    /// installed is: see [`obtain`]. Where that archive cannot be got, or
+    /// its file is not the one that was installed, the file is not written,
+    /// and is given back with why. The rest is put right all the same.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Tree::repair`], before anything is changed.
+    pub fn repair(&mut self, names: &[Reference]) -> Result<Repaired> {
+        self.tree.writable()?;
+        let issues = self.verify(names)?;
+        let now = (self.clock)();
+        let (tree, remote) = (&self.tree, Lazy(&self.remote));
+        tree.repair(&issues, &mut |manifest| {
+            let got = (|| -> Result<Box<dyn Contents>> {
+                let id = manifest.header().id()?;
+                let obtained = obtain(tree, &remote, &[id], now)?;
+                let path = &obtained
+                    .first()
+                    .ok_or_else(|| {
+                        Error::NoSuchPackage(manifest.header().package_name().to_string())
+                    })?
+                    .path;
+                let file = std::fs::File::open(path).map_err(crate::error::io_at(path))?;
+                Ok(Box::new(AsInstalled(Archive::open(file)?)))
+            })();
+            got.map_err(|error| match error {
+                // neither in the cache nor in the copies of metadata the
+                // tree has, which may be old or cleared
+                Error::NoSuchPackage(_) => "its package is not in the cache or in the tree's \
+                                            copy of any repository's metadata: run `ops refresh` \
+                                            and repair again"
+                    .to_string(),
+                error => format!("its package could not be fetched: {error}"),
+            })
+        })
     }
 
     // --- reading ---

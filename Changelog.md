@@ -3,6 +3,21 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## Unreleased
+
+Added:
+
+- **`ops tree verify`** compares what is in the tree with what its packages installed: that
+  each directory, file and symlink is there, a file's size and contents, where a symlink
+  points, and permissions, and owners too in a tree owned by root. It lists every difference
+  and exits with status 1 if there is one. It takes package names to check only those.
+- **`ops tree repair`** fixes what `tree verify` finds. Permissions, owners and symlinks are
+  corrected in place and missing directories are made. A file that is gone or changed is
+  extracted again from its package, which is downloaded and verified if it is not in the
+  cache. Only the affected files are written. What cannot be fixed is listed with the reason.
+- In the library these are `Orbital::verify` and `Orbital::repair`, over `Tree::verify`,
+  `Tree::repair`, `verify_files` and `repair_files`.
+
 ## v0.12.0 - 2026-12-29
 
 Added:

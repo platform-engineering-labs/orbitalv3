@@ -48,6 +48,52 @@ pub(super) fn say_path(out: &Out) {
     }
 }
 
+/// A number of things, with the word for them.
+fn count(number: usize, word: &str) -> String {
+    match number {
+        1 => format!("1 {word}"),
+        _ => format!("{number} {word}s"),
+    }
+}
+
+/// A difference between a tree and its packages, as a program reads it.
+fn issue_json(issue: &orbital::engine::Issue) -> serde_json::Value {
+    json!({
+        "package": issue.package.to_string(),
+        "path": issue.path,
+        "kind": issue.kind.map_or("dir", |kind| kind.as_str()),
+        "fault": issue.fault.code(),
+        "expected": issue.fault.expected(),
+        "found": issue.fault.found(),
+    })
+}
+
+/// Differences, as a person reads them: a table, by package and path.
+fn issues_text<'a>(
+    out: &Out,
+    issues: impl Iterator<Item = (&'a orbital::engine::Issue, Option<&'a str>)>,
+) -> String {
+    let mut reasons = false;
+    let rows: Vec<Vec<String>> = issues
+        .map(|(issue, why)| {
+            let mut row = vec![
+                issue.package.to_string(),
+                issue.path.clone(),
+                issue.fault.to_string(),
+            ];
+            if let Some(why) = why {
+                reasons = true;
+                row.push(why.to_string());
+            }
+            row
+        })
+        .collect();
+    match reasons {
+        true => out.table(&["package", "path", "difference", "why"], rows),
+        false => out.table(&["package", "path", "difference"], rows),
+    }
+}
+
 pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
     match command {
         cli::Tree::Init {
@@ -282,6 +328,85 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
             Ok(())
         }
         cli::Tree::Upgrade { file, name } => upgrade(cli, out, file, name.as_deref()),
+        cli::Tree::Verify { packages } => {
+            let orbital = reading(cli, out)?;
+            let names = packages
+                .iter()
+                .map(|text| parse(text))
+                .collect::<Result<Vec<_>>>()?;
+            let issues = orbital.verify(&names)?;
+            out.say(
+                json!({"sound": issues.is_empty(), "issues": issues.iter().map(issue_json).collect::<Vec<_>>()}),
+                |out| match issues.is_empty() {
+                    true => out.good("The tree matches its installed packages"),
+                    false => format!(
+                        "{}\n{} {} in the tree: run `ops tree repair`",
+                        issues_text(out, issues.iter().map(|issue| (issue, None))),
+                        out.bad("error:"),
+                        count(issues.len(), "difference"),
+                    ),
+                },
+            );
+            // what was found is said once, as what the command found
+            match issues.is_empty() {
+                true => Ok(()),
+                false => Err(crate::Failure::Found),
+            }
+        }
+        cli::Tree::Repair { packages } => {
+            let mut orbital = changing(cli, out)?;
+            let names = packages
+                .iter()
+                .map(|text| parse(text))
+                .collect::<Result<Vec<_>>>()?;
+            let done = orbital.repair(&names)?;
+            crate::progress::settle();
+            out.did(
+                json!({
+                    "repaired": done.repaired.iter().map(issue_json).collect::<Vec<_>>(),
+                    "unrepaired": done.unrepaired.iter().map(|left| {
+                        let mut value = issue_json(&left.issue);
+                        value["why"] = json!(left.why);
+                        value
+                    }).collect::<Vec<_>>(),
+                }),
+                |out| {
+                    if done.repaired.is_empty() && done.unrepaired.is_empty() {
+                        return "Nothing to repair: the tree matches its installed packages"
+                            .to_string();
+                    }
+                    let mut lines = Vec::new();
+                    if !done.repaired.is_empty() {
+                        lines.push(issues_text(
+                            out,
+                            done.repaired.iter().map(|issue| (issue, None)),
+                        ));
+                        lines.push(format!(
+                            "Repaired {}",
+                            count(done.repaired.len(), "difference")
+                        ));
+                    }
+                    if !done.unrepaired.is_empty() {
+                        lines.push(issues_text(
+                            out,
+                            done.unrepaired
+                                .iter()
+                                .map(|left| (&left.issue, Some(left.why.as_str()))),
+                        ));
+                        lines.push(format!(
+                            "{} {} could not be repaired",
+                            out.bad("error:"),
+                            count(done.unrepaired.len(), "difference"),
+                        ));
+                    }
+                    lines.join("\n")
+                },
+            );
+            match done.unrepaired.is_empty() {
+                true => Ok(()),
+                false => Err(crate::Failure::Found),
+            }
+        }
         cli::Tree::Config { reversible } => {
             // here the switch is what the tree is to say, and not how this
             // run goes

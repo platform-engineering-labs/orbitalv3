@@ -208,6 +208,28 @@ fn an_empty_tree_is_read() {
     let elsewhere = ops(home.path(), &["--tree", root.to_str().unwrap(), "list"]);
     assert_eq!(elsewhere.code, 0);
     assert!(elsewhere.out.contains("No packages installed"));
+
+    // a tree with nothing installed has nothing that differs, and nothing
+    // to put right
+    let verified = ops(home.path(), &["--json", "tree", "verify"]);
+    assert_eq!(verified.code, 0, "{}", verified.err);
+    assert_eq!(
+        json(&verified),
+        serde_json::json!({"sound": true, "issues": []})
+    );
+    let repaired = ops(home.path(), &["--json", "tree", "repair"]);
+    assert_eq!(repaired.code, 0, "{}", repaired.err);
+    assert_eq!(
+        json(&repaired),
+        serde_json::json!({"repaired": [], "unrepaired": []})
+    );
+    // a package that is not installed cannot be looked at
+    let missing = ops(
+        home.path(),
+        &["--json", "tree", "verify", "a.example/nothing"],
+    );
+    assert_eq!(missing.code, 1);
+    assert_eq!(json(&missing)["error"]["code"], "not-installed");
 }
 
 #[test]

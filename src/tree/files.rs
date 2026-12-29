@@ -19,7 +19,7 @@ use std::{
 
 /// The mode of a directory that a package has something in and no package
 /// lists.
-const UNLISTED_DIR: u32 = 0o755;
+pub(super) const UNLISTED_DIR: u32 = 0o755;
 
 /// Where the contents of a package's files come from.
 pub trait Contents {
@@ -131,12 +131,12 @@ fn host() -> Os {
     }
 }
 
-fn in_the_way(place: &Path, why: &str) -> Error {
+pub(super) fn in_the_way(place: &Path, why: &str) -> Error {
     Error::InTheWay(format!("{}: {why}", place.display()))
 }
 
 /// The user and group of something a package has, as ids.
-fn ids(owners: &dyn Owners, owner: &str, group: &str) -> Result<(u32, u32)> {
+pub(super) fn ids(owners: &dyn Owners, owner: &str, group: &str) -> Result<(u32, u32)> {
     let user = owners.user(owner)?.ok_or_else(|| {
         Error::NoSuchOwner(format!("user {owner:?} does not exist on this system"))
     })?;
@@ -147,7 +147,7 @@ fn ids(owners: &dyn Owners, owner: &str, group: &str) -> Result<(u32, u32)> {
     Ok((user, group))
 }
 
-fn owner_of(action: &Action) -> Option<(&str, &str)> {
+pub(super) fn owner_of(action: &Action) -> Option<(&str, &str)> {
     match action {
         Action::Dir(dir) => Some((dir.owner.as_str(), dir.group.as_str())),
         Action::File(file) => Some((file.owner.as_str(), file.group.as_str())),
@@ -158,7 +158,7 @@ fn owner_of(action: &Action) -> Option<(&str, &str)> {
 
 /// The directories a manifest has something in and does not list, outermost
 /// first.
-fn unlisted(manifest: &Manifest) -> BTreeSet<String> {
+pub(super) fn unlisted(manifest: &Manifest) -> BTreeSet<String> {
     let mut above = BTreeSet::new();
     for path in manifest.contents().filter_map(Action::path) {
         above.extend(path.ancestors().map(str::to_string));
@@ -247,7 +247,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A name beside `place` that nothing has, for what is put in its place
 /// once it is whole.
-fn beside(place: &Path) -> PathBuf {
+pub(super) fn beside(place: &Path) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.subsec_nanos());
@@ -260,7 +260,7 @@ fn beside(place: &Path) -> PathBuf {
 }
 
 /// Put what is at `staged` at `place`, in the place of what is there.
-fn put(staged: &Path, place: &Path) -> Result<()> {
+pub(super) fn put(staged: &Path, place: &Path) -> Result<()> {
     // a directory is not replaced by a rename: it is empty, which was
     // looked at before anything was written
     if fs::symlink_metadata(place).is_ok_and(|found| found.is_dir()) {

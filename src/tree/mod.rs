@@ -20,6 +20,8 @@ mod registry;
 mod reverse;
 mod state;
 mod trust;
+#[cfg(unix)]
+mod verify;
 
 pub use cache::{Cleaned, METADATA_DIR, PACKAGES_DIR};
 #[cfg(unix)]
@@ -51,3 +53,7 @@ pub use state::{
     State, Status, Transaction,
 };
 pub use trust::{RepositoryChange, TrustChange, TrustEntry};
+#[cfg(unix)]
+pub use verify::{
+    Directories, Fault, Got, Issue, Repaired, Unrepaired, directories, repair_files, verify_files,
+};
