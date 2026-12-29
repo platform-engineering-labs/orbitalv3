@@ -256,7 +256,7 @@ the version it has.
 
 ```toml
 [dependencies]
-orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.12.0", features = ["dns"] }
+orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.13.0", features = ["dns"] }
 ```
 
 Building needs a C compiler and CMake, for the cryptography library.
