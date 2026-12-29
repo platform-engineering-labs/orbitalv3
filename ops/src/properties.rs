@@ -21,30 +21,70 @@ const ID: &str = "property:";
 /// The heading the options are listed under.
 const HEADING: &str = "Treefile Properties";
 
-/// What was read from standard input, kept as a file for as long as ops
-/// runs: a Treefile that is given there is read once, and evaluated more
-/// than once.
-static FROM_STDIN: OnceLock<Option<(tempfile::TempDir, PathBuf)>> = OnceLock::new();
+/// What was read from standard input: a Treefile that is given there is
+/// read once, and evaluated more than once.
+static FROM_STDIN: OnceLock<Option<String>> = OnceLock::new();
+
+/// A Treefile as a file: the one that was named, or what was on standard
+/// input, kept as a file for as long as this is.
+#[derive(Debug)]
+pub struct Source {
+    path: PathBuf,
+    _kept: Option<tempfile::TempDir>,
+}
+
+impl Source {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Read standard input whole, and put what was read back on it.
+///
+/// ops may run itself again under `sudo` for a tree that root owns, and
+/// what runs again reads the Treefile itself: it is given the same standard
+/// input, which by then would have nothing left on it. So what was read is
+/// written to a file with no name and that file is made standard input, at
+/// its start. Whatever is run from here on reads the same Treefile there.
+fn read_stdin() -> Option<String> {
+    use std::io::{Read, Seek, Write};
+    use std::os::fd::AsRawFd;
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text).ok()?;
+    if let Ok(mut again) = tempfile::tempfile()
+        && again.write_all(text.as_bytes()).is_ok()
+        && again.rewind().is_ok()
+    {
+        // SAFETY: both are open file descriptors of this process, and
+        // nothing else is reading standard input: it was just read to its
+        // end. Where it fails standard input is as it was, at its end.
+        unsafe {
+            libc::dup2(again.as_raw_fd(), 0);
+        }
+    }
+    Some(text)
+}
 
 /// The file a Treefile is in: `file`, or what was on standard input for `-`.
-pub fn path_of(file: &Path) -> std::io::Result<PathBuf> {
+pub fn path_of(file: &Path) -> std::io::Result<Source> {
     if file.as_os_str() != "-" {
-        return Ok(file.to_path_buf());
+        return Ok(Source {
+            path: file.to_path_buf(),
+            _kept: None,
+        });
     }
-    let kept = FROM_STDIN.get_or_init(|| {
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).ok()?;
-        let kept = tempfile::tempdir().ok()?;
-        let path = kept.path().join("Treefile");
-        std::fs::write(&path, text).ok()?;
-        Some((kept, path))
-    });
-    match kept {
-        Some((_, path)) => Ok(path.clone()),
-        None => Err(std::io::Error::other(
+    let Some(text) = FROM_STDIN.get_or_init(read_stdin) else {
+        return Err(std::io::Error::other(
             "the Treefile could not be read from standard input",
-        )),
-    }
+        ));
+    };
+    let kept = tempfile::tempdir()?;
+    let path = kept.path().join("Treefile");
+    std::fs::write(&path, text)?;
+    Ok(Source {
+        path,
+        _kept: Some(kept),
+    })
 }
 
 /// The matches of the command that takes a Treefile, if that is the command
@@ -174,13 +214,14 @@ pub fn with_options(command: Command, arguments: &[OsString]) -> (Command, Optio
     let named = file_of(matches).filter(|file| file.as_os_str() == "-" || file.is_file());
     let file = match (named, names) {
         (Some(file), _) => path_of(&file).ok(),
-        (None, ["tree", "upgrade"]) => Some(PathBuf::from("Treefile")),
-        (None, _) => kept_of(&lenient),
+        (None, ["tree", "upgrade"]) => path_of(Path::new("Treefile")).ok(),
+        (None, _) => kept_of(&lenient).and_then(|kept| path_of(&kept).ok()),
     };
-    let Some(path) = file else {
+    let Some(source) = file else {
         return (command, None);
     };
-    let Ok(properties) = Treefile::properties(&path) else {
+    let path = source.path();
+    let Ok(properties) = Treefile::properties(path) else {
         return (command, None);
     };
     if properties.is_empty() {
@@ -223,4 +264,41 @@ pub fn values(matches: &ArgMatches) -> BTreeMap<String, String> {
             Some((name.to_string(), value.clone()))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Seek, Write};
+    use std::os::fd::AsRawFd;
+
+    /// What is run after standard input was read reads it again: as ops
+    /// does when it runs itself under sudo.
+    #[test]
+    fn what_was_read_from_standard_input_is_there_for_what_runs_next() {
+        // more than a pipe holds, so that it is a file and no pipe that is
+        // put back
+        let text = "amends \"orbital:/treefile.pkl\"\n".repeat(4096);
+        let mut given = tempfile::tempfile().unwrap();
+        given.write_all(text.as_bytes()).unwrap();
+        given.rewind().unwrap();
+        // SAFETY: both are open, and no other test reads standard input.
+        unsafe {
+            assert_eq!(libc::dup2(given.as_raw_fd(), 0), 0);
+        }
+        assert_eq!(read_stdin().as_deref(), Some(text.as_str()));
+        // one that inherits standard input, as what is run again does
+        let again = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::inherit())
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(again.stdout).unwrap(), text);
+        // and once more: each that is run starts where the one before
+        // left, so it is read once by whatever runs again
+        let after = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::inherit())
+            .output()
+            .unwrap();
+        assert_eq!(after.stdout, b"");
+    }
 }

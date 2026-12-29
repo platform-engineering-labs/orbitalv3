@@ -170,8 +170,8 @@ fn a_tree_is_opened_to_read_or_to_change() {
             said(),
             [
                 format!("arch={}", machine.arch()),
+                "history=5".to_string(),
                 format!("os={}", machine.os()),
-                "reversible=5".to_string(),
                 "security=default".to_string()
             ]
         );

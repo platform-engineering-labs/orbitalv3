@@ -1512,7 +1512,7 @@ class Props {{
   tool: Boolean = false
 
   /// How many transactions can be reversed.
-  reversible: UInt16 = 5
+  history: UInt16 = 5
 
   /// The version of the app. Left out, the newest.
   @Flag {{ name = "app-version" }}
@@ -1525,7 +1525,7 @@ class Props {{
 
 os = "linux"
 arch = "arm64"
-reversible = properties.reversible
+history = properties.history
 
 repositories {{
   new {{
@@ -1595,13 +1595,7 @@ packages {{
                     Some("stable"),
                     false
                 ),
-                (
-                    "reversible",
-                    "reversible",
-                    PropertyKind::Int,
-                    Some("5"),
-                    false
-                ),
+                ("history", "history", PropertyKind::Int, Some("5"), false),
                 ("token", "token", PropertyKind::String, None, true),
                 ("tool", "tool", PropertyKind::Boolean, Some("false"), false),
             ]
@@ -1618,6 +1612,26 @@ packages {{
             []
         );
 
+        // and so does one that does not amend the schema at all, which is a
+        // Treefile still
+        let bare = tempfile::tempdir().unwrap();
+        let bare_path = bare.path().join("Treefile");
+        std::fs::write(
+            &bare_path,
+            "os = \"linux\"\narch = \"arm64\"\npackages = new Listing { \"a.example/app\" }\n",
+        )
+        .unwrap();
+        assert_eq!(Treefile::properties(&bare_path).unwrap(), []);
+        let (said, keep) = Treefile::resolve(&bare_path, &[], &given(&[])).unwrap();
+        assert_eq!(said.packages.len(), 1);
+        assert!(keep.is_empty());
+        assert_eq!(
+            Treefile::load_with(&bare_path, &given(&[("channel", "beta")]))
+                .unwrap_err()
+                .code(),
+            "invalid-treefile"
+        );
+
         // with nothing given it is its defaults, and the tree keeps nothing
         let packages = |file: &Treefile| -> Vec<String> {
             file.packages.iter().map(ToString::to_string).collect()
@@ -1632,7 +1646,7 @@ packages {{
             .with_treefile_at(Some(&path), &given(&[]), false)
             .unwrap();
         assert_eq!(packages(&file), ["a.example/app"]);
-        assert_eq!(file.reversible, 5);
+        assert_eq!(file.history, 5);
         assert_eq!(kept(&orbital), [] as [String; 0]);
         drop(orbital);
 
@@ -1644,7 +1658,7 @@ packages {{
                 &given(&[
                     ("channel", "beta"),
                     ("tool", "true"),
-                    ("reversible", "9"),
+                    ("history", "9"),
                     ("app-version", "1.0.0"),
                     ("token", "s3cr3t"),
                 ]),
@@ -1652,7 +1666,7 @@ packages {{
             )
             .unwrap();
         assert_eq!(packages(&file), ["a.example/app@1.0.0", "a.example/tool"]);
-        assert_eq!(file.reversible, 9);
+        assert_eq!(file.history, 9);
         assert_eq!(
             file.repositories[0].fetch_credential.as_deref(),
             Some("token")
@@ -1662,11 +1676,11 @@ packages {{
             [
                 "app-version:String=1.0.0",
                 "channel:String=beta",
-                "reversible:Int=9",
+                "history:Int=9",
                 "tool:Boolean=true"
             ]
         );
-        assert_eq!(orbital.tree().config().reversible, 9);
+        assert_eq!(orbital.tree().config().history, 9);
         drop(orbital);
 
         // given nothing the next time, it is what the tree kept: and one
@@ -1675,7 +1689,7 @@ packages {{
             .with_treefile_at(Some(&path), &given(&[("tool", "false")]), false)
             .unwrap();
         assert_eq!(packages(&file), ["a.example/app@1.0.0"]);
-        assert_eq!(file.reversible, 9);
+        assert_eq!(file.history, 9);
         // the token was not kept, so the repository has none now
         assert_eq!(file.repositories[0].fetch_credential, None);
         assert_eq!(
@@ -1683,16 +1697,16 @@ packages {{
             [
                 "app-version:String=1.0.0",
                 "channel:String=beta",
-                "reversible:Int=9",
+                "history:Int=9",
                 "tool:Boolean=false"
             ]
         );
         // to see what applying would do keeps nothing
         let seen = orbital
-            .treefile_at(Some(&path), &given(&[("reversible", "2")]), false)
+            .treefile_at(Some(&path), &given(&[("history", "2")]), false)
             .unwrap();
-        assert_eq!(seen.reversible, 2);
-        assert_eq!(kept(&orbital)[2], "reversible:Int=9");
+        assert_eq!(seen.history, 2);
+        assert_eq!(kept(&orbital)[2], "history:Int=9");
         drop(orbital);
 
         // The tree keeps the Treefile it was applied with, and applies it
@@ -1726,10 +1740,10 @@ packages {{
         // and the tree is as it was
         for (name, value, code) in [
             ("channel", "nightly", "pkl"),
-            ("reversible", "70000", "pkl"),
+            ("history", "70000", "pkl"),
             ("app-version", "latest", "pkl"),
             // nothing that is given is evaluated
-            ("reversible", "1 + 1", "invalid-treefile"),
+            ("history", "1 + 1", "invalid-treefile"),
             ("tool", "read(\"env:HOME\") != null", "invalid-treefile"),
             ("tool", "maybe", "invalid-treefile"),
             ("chanel", "beta", "invalid-treefile"),
@@ -1854,9 +1868,9 @@ packages {{
         // another file: what it lists that is missing comes, what it does
         // not list and nothing needs goes, and what stays is asked for as
         // the file has it
-        let file = treefile(dir.path(), &["tool", "lib"], "reversible = 2\n");
+        let file = treefile(dir.path(), &["tool", "lib"], "history = 2\n");
         let mut orbital = open().with_treefile(&file).unwrap();
-        assert_eq!(orbital.tree().config().reversible, 2);
+        assert_eq!(orbital.tree().config().history, 2);
         let proposal = orbital.propose_treefile(&file).unwrap();
         assert_eq!(
             written(proposal.operations()),
@@ -1873,7 +1887,7 @@ packages {{
         drop(orbital);
         // the configuration was written, and is what the tree is opened with
         let reader = open().open().unwrap();
-        assert_eq!(reader.tree().config().reversible, 2);
+        assert_eq!(reader.tree().config().history, 2);
         // what a Treefile did is a transaction, and is reversed as one
         assert_eq!(reader.transactions().unwrap().len(), 2);
         assert!(made < changed);
@@ -1881,7 +1895,7 @@ packages {{
 
         // only what is asked for changes: nothing is installed or removed,
         // and what is installed is recorded as the file has it
-        let file = treefile(dir.path(), &["tool"], "reversible = 2\n");
+        let file = treefile(dir.path(), &["tool"], "history = 2\n");
         let mut orbital = open().with_treefile(&file).unwrap();
         orbital.freeze(&[named("lib")]).unwrap();
         // a frozen package that the file does not want stops it
@@ -1892,9 +1906,9 @@ packages {{
         orbital.thaw(&[named("lib")]).unwrap();
         orbital.apply_treefile(&file).unwrap().transaction.unwrap();
         assert_eq!(installed(orbital.tree()), ["tool@1.0.0!"]);
-        let file = treefile(dir.path(), &["tool", "lib"], "reversible = 2\n");
+        let file = treefile(dir.path(), &["tool", "lib"], "history = 2\n");
         orbital.apply_treefile(&file).unwrap().transaction.unwrap();
-        let file = treefile(dir.path(), &["tool", "app"], "reversible = 2\n");
+        let file = treefile(dir.path(), &["tool", "app"], "history = 2\n");
         let proposal = orbital.propose_treefile(&file).unwrap();
         assert_eq!(written(proposal.operations()), ["+app@1.0.0!"]);
         orbital.apply(&proposal).unwrap().transaction.unwrap();
@@ -1924,7 +1938,7 @@ packages {{
         let nothing = Treefile::load(&path).unwrap();
         let mut orbital = open().with_treefile(&nothing).unwrap();
         assert!(listed(&orbital).is_empty());
-        assert_eq!(orbital.tree().config().reversible, 5);
+        assert_eq!(orbital.tree().config().history, 5);
         let proposal = orbital.propose_treefile(&nothing).unwrap();
         assert_eq!(
             written(proposal.operations()),

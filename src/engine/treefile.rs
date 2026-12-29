@@ -28,7 +28,7 @@ pub struct Treefile {
     /// The architecture the tree's packages are for, where it is said.
     pub arch: Option<Arch>,
     pub security: Security,
-    pub reversible: u16,
+    pub history: u16,
     /// The tree's repositories: all of them.
     pub repositories: Vec<TrustEntry>,
     /// The tree's packages, each with its publisher: these and what they
@@ -164,9 +164,11 @@ pub fn module_uri(path: &str) -> String {
 /// evaluates to `properties`, a mapping from each property's name to what
 /// is said of it.
 pub fn asking_module(uri: &str) -> String {
-    // the class is found by its name, which is why it has one
+    // The class is found by its name, which is why it has one. A Treefile
+    // that does not amend the schema has no `properties` at all, and takes
+    // none.
     format!(
-        "import \"pkl:reflect\"\nimport {} as t\n\nproperties = if (t.properties == null) new Mapping {{}} else t.described(reflect.Class(t.Props))\n",
+        "import \"pkl:reflect\"\nimport {} as t\n\nproperties = if (t.toMap().getOrNull(\"properties\") == null) new Mapping {{}} else t.described(reflect.Class(t.Props))\n",
         quoted(uri)
     )
 }
@@ -442,7 +444,8 @@ impl Treefile {
     /// - What the tree kept for a property the Treefile does not have any
     ///   more is not used, and is not kept again.
     /// - The value of a property that is sensitive is not kept: it is given
-    ///   each time, or is its default.
+    ///   each time, or is its default, and where it is not given that is
+    ///   warned of.
     ///
     /// # Errors
     ///
@@ -459,6 +462,17 @@ impl Treefile {
                 values
                     .entry(property.name.clone())
                     .or_insert_with(|| setting.value.clone());
+            }
+        }
+        // A value that is sensitive is not kept, so one that is not given
+        // is its default, whatever it was the last time: that is said, since
+        // nothing else would show it.
+        for property in &properties {
+            if property.sensitive && !values.contains_key(&property.name) {
+                log::warn!(
+                    "the Treefile's property `{}` is sensitive, and is not remembered by the tree: it was not given, so its default is used",
+                    property.name
+                );
             }
         }
         let file = Treefile::load_with(path, &values)?;
@@ -507,8 +521,8 @@ impl Treefile {
                 )));
             }
         };
-        let reversible = fields
-            .number("reversible", u64::from(u16::MAX))?
+        let history = fields
+            .number("history", u64::from(u16::MAX))?
             .map_or(5, |count| count as u16);
 
         let mut repositories: Vec<TrustEntry> = Vec::new();
@@ -578,7 +592,7 @@ impl Treefile {
             os,
             arch,
             security,
-            reversible,
+            history,
             repositories,
             packages,
         };
@@ -647,7 +661,7 @@ impl Treefile {
         )?;
         Ok(TreeConfig {
             security: self.security,
-            reversible: self.reversible,
+            history: self.history,
             ..TreeConfig::new(platform)?
         })
     }

@@ -28,7 +28,7 @@ struct Outcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     security: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    reversible: Option<u16>,
+    history: Option<u16>,
     /// For `ok`: the repositories, each written as a line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repositories: Option<Vec<String>>,
@@ -82,7 +82,7 @@ impl Case {
                 )),
                 platform: Some(config.platform.to_string()),
                 security: Some(config.security.as_str().to_string()),
-                reversible: Some(config.reversible),
+                history: Some(config.history),
                 repositories: Some(file.repositories.iter().map(line).collect()),
                 packages: Some(file.packages.iter().map(ToString::to_string).collect()),
             })
@@ -97,7 +97,7 @@ fn err_outcome(code: &str) -> Outcome {
         said: None,
         platform: None,
         security: None,
-        reversible: None,
+        history: None,
         repositories: None,
         packages: None,
     }
@@ -129,7 +129,7 @@ struct Ok<'a> {
     said: &'a str,
     platform: &'a str,
     security: &'a str,
-    reversible: u16,
+    history: u16,
     repositories: &'a [&'a str],
     packages: &'a [&'a str],
 }
@@ -139,7 +139,7 @@ const NOTHING: Ok = Ok {
     said: "---",
     platform: "linux-arm64",
     security: "default",
-    reversible: 5,
+    history: 5,
     repositories: &[],
     packages: &[],
 };
@@ -155,7 +155,7 @@ fn ok_on(name: &str, machine: &str, text: String, expect: Ok) -> Case {
             said: Some(expect.said.to_string()),
             platform: Some(expect.platform.to_string()),
             security: Some(expect.security.to_string()),
-            reversible: Some(expect.reversible),
+            history: Some(expect.history),
             repositories: Some(owned(expect.repositories)),
             packages: Some(owned(expect.packages)),
         },
@@ -193,7 +193,7 @@ fn cases() -> Vec<Case> {
         ok(
             "everything-a-treefile-says",
             amending(
-                "os = \"linux\"\narch = \"x8664\"\nsecurity = \"offline\"\nreversible = 2\n\
+                "os = \"linux\"\narch = \"x8664\"\nsecurity = \"offline\"\nhistory = 2\n\
                  repositories {\n  new {\n    address = \"https://r.example/a.example/main\"\n    \
                  publish = \"s3://bucket/a.example/main\"\n    channels { \"stable\"; \"dev\" }\n    \
                  priority = 3\n    prune = 4\n    enabled = false\n    fetchCredential = \"reader\"\n    \
@@ -206,7 +206,7 @@ fn cases() -> Vec<Case> {
                 said: "linux-x8664",
                 platform: "linux-x8664",
                 security: "offline",
-                reversible: 2,
+                history: 2,
                 repositories: &[
                     "https://r.example/a.example/main channels=dev,stable priority=3 prune=4 \
                      enabled=false publish=s3://bucket/a.example/main fetch-credential=reader \
@@ -289,7 +289,7 @@ fn cases() -> Vec<Case> {
         ),
         err(
             "more-reversed-than-a-number-holds",
-            amending("reversible = 65536\n"),
+            amending("history = 65536\n"),
             "pkl",
         ),
         err(
@@ -417,13 +417,13 @@ fn cases() -> Vec<Case> {
         // --- what is evaluated is checked again ---
         ok(
             "a-module-that-does-not-amend-the-schema",
-            "os = \"linux\"\nreversible = 1\nrepositories {\n  new {\n    \
+            "os = \"linux\"\nhistory = 1\nrepositories {\n  new {\n    \
              address = \"https://r.example/a.example/main\"\n    channels { \"stable\" }\n  }\n}\n\
              packages { \"a.example/app\" }\n"
                 .to_string(),
             Ok {
                 said: "linux--",
-                reversible: 1,
+                history: 1,
                 repositories: &[&main_stable],
                 packages: &["a.example/app"],
                 ..NOTHING
@@ -431,7 +431,7 @@ fn cases() -> Vec<Case> {
         ),
         ok(
             "a-module-that-says-nothing",
-            "reversible = 5\n".to_string(),
+            "history = 5\n".to_string(),
             NOTHING,
         ),
         err(
@@ -456,7 +456,7 @@ fn cases() -> Vec<Case> {
         ),
         err(
             "a-module-with-a-count-that-is-not-one",
-            "reversible = 65536\n".to_string(),
+            "history = 65536\n".to_string(),
             "invalid-treefile",
         ),
         err(

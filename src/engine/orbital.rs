@@ -971,7 +971,7 @@ impl Orbital {
     ///
     /// **The namespace [`TREE`] is what the tree itself is,** and is held
     /// to what a tree may be: `security` is `default` or `offline`, and
-    /// `reversible` a number from 0 to 65535, or it is
+    /// `history` a number from 0 to 65535, or it is
     /// [`Error::InvalidTree`]. `os` and `arch` are what a tree is for, and
     /// are not changed: either is [`Error::InvalidPlatform`] unless it is
     /// what the tree is already. Any other name is [`Error::InvalidTree`].
@@ -983,7 +983,7 @@ impl Orbital {
         let mut config = *self.tree.config();
         match setting.name.as_str() {
             "security" => config.security = TreeConfig::security_of(&setting.value)?,
-            "reversible" => config.reversible = TreeConfig::reversible_of(&setting.value)?,
+            "history" => config.history = TreeConfig::history_of(&setting.value)?,
             "os" | "arch" => {
                 let held = match setting.name.as_str() {
                     "os" => config.platform.os().to_string(),
@@ -998,7 +998,7 @@ impl Orbital {
             }
             other => {
                 return Err(Error::InvalidTree(format!(
-                    "the tree's configuration has no setting `{other}`: it has os, arch, security and reversible"
+                    "the tree's configuration has no setting `{other}`: it has os, arch, security and history"
                 )));
             }
         }
@@ -1026,7 +1026,7 @@ impl Orbital {
         let mut config = was;
         match name {
             "security" => config.security = new.security,
-            "reversible" => config.reversible = new.reversible,
+            "history" => config.history = new.history,
             "os" | "arch" => {
                 return Err(Error::InvalidPlatform(
                     was.platform.to_string(),
@@ -1035,7 +1035,7 @@ impl Orbital {
             }
             other => {
                 return Err(Error::InvalidTree(format!(
-                    "the tree's configuration has no setting `{other}`: it has os, arch, security and reversible"
+                    "the tree's configuration has no setting `{other}`: it has os, arch, security and history"
                 )));
             }
         }

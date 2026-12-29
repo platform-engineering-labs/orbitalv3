@@ -52,7 +52,7 @@ fn refreshed(out: &Out, orbital: &mut Orbital) -> Result<()> {
 }
 
 /// The Treefile at `file`, or the one on standard input for `-`.
-pub(super) fn treefile_path(file: &std::path::Path) -> Result<std::path::PathBuf> {
+pub(super) fn treefile_path(file: &std::path::Path) -> Result<crate::properties::Source> {
     Ok(crate::properties::path_of(file)?)
 }
 
@@ -146,7 +146,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             let open = super::tree(cli, out);
             let created = !open.ready();
             let (mut orbital, file) = open.writable().switch_user().with_treefile_at(
-                path.as_deref(),
+                path.as_ref().map(|source| source.path()),
                 &cli.properties,
                 *reset_properties,
             )?;
@@ -187,8 +187,11 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                 } => {
                     no_conflict(cli)?;
                     let path = file.as_deref().map(treefile_path).transpose()?;
-                    let planned =
-                        orbital.treefile_at(path.as_deref(), &cli.properties, *reset_properties)?;
+                    let planned = orbital.treefile_at(
+                        path.as_ref().map(|source| source.path()),
+                        &cli.properties,
+                        *reset_properties,
+                    )?;
                     match file {
                         Some(given) => super::of_treefile(given, false),
                         None => {

@@ -1858,6 +1858,54 @@ not started.
          one to take a line out of it. It now passes each line on as `ops` says it.
 - **Last step:** archive pelx and pel-manager once the migration is complete.
 
+### After layer 10 was begun: what a tree is told, 2026-12-29
+
+Built in Rust and in Go together, and not released when this was written. Both are to be
+released as v0.14.0, and **from here the two repositories carry the same version**, so that
+the same number is the same behaviour and the same vectors: orbital-go passes over 0.13.
+
+- **A Treefile takes properties** (decided with the user, modelled on formae's forma). They
+  are the members of a class named `Props` in a Treefile that extends the schema.
+  - **Not as formae does it underneath.** formae's forma fills its properties in from external
+    properties, by amending itself. `pklr` cannot do that yet: it has no `toTyped`, and a
+    module that is amended as a value is a `Dynamic`. So whoever applies a Treefile asks it
+    what its properties are, and writes the values into a module that amends it. The
+    Treefile's own types check them, and it reads nothing.
+  - **Each property is an option of the command,** as formae has them, and one with the name
+    of an option of `ops` is an error (the user's decisions).
+  - **The class is named `Props`,** since `pklr` finds a class by its name and not through a
+    value of it. To be looked at again when `pklr` can.
+  - Reported to `pklr` on the way, as jdx/pklr 601 to 611 (609 and 610 apart): no place in an
+    error of evaluation, three things it takes that Pkl refuses, and what it lacks of
+    `pkl:reflect`, `toTyped`, `filterIsInstance`, and amending a module as a value.
+- **A tree's database is version 2,** with a table `config` of namespace, name, type and
+  value (the user's design). A database of version 1 is read as it is, and made version 2
+  when it is opened to be changed. An orbital from before does not open one of version 2.
+  - `properties` is the values the tree's Treefile was applied with. One that is not given
+    again is the one that was kept. A sensitive one is not kept, and that is warned of.
+  - `tree` is what the tree itself is.
+- **`tree.pkl` is gone** (the user's decision), and what it said is the namespace `tree`. A
+  tree is opened with no Pkl, which is what a Go program that embeds orbital-go gains: it had
+  to carry Pkl or be told the configuration, and neither is so any more.
+  - **Nothing is migrated** (the user's decision: nobody uses it yet). A tree that does not
+    say what it is in its database is as a new tree is, for the machine it is on.
+  - A directory is a tree by its database, and not by a file beside it.
+  - `Open::config`, `open_given` and their like in Go are removed, with nothing left for them
+    to do.
+- **`reversible` is `history`** (the user's name). It is how many of the last transactions
+  keep what they removed in the cache, and never was whether a transaction could be
+  reversed.
+- **`ops cfg show`, `set` and `unset`** are how what a tree is told is seen and changed, and
+  `tree config` is gone (the user's decisions).
+- **A tree keeps the Treefile it was applied with,** as `.ops/Treefile`, and `apply` with no
+  path applies it (the user's design).
+  - `apply` does not look for a `Treefile` where it is run from any more.
+  - One that imports files beside it is not kept: a copy of it alone does not say what it
+    says. It is told by evaluating the copy.
+- **Not done:** `setup.sh` and the setup-orbital action pass no properties on, which is put
+  off: see the TODO list. Nothing of
+  this was run on a tree that root owns, but for what the tests of who may write cover.
+
 ## Pkl in one place
 
 **Changed 2026-12-24** (orbital-go v0.7.0): what a program embeds has no Pkl in it. In Go,
@@ -1966,6 +2014,21 @@ through it, and each says only what its file may read.
     with the packages they have installed left as they are;
   - the temporary one is kept, read-only, for as long as an `ops` that knows only it may
     still be in use, and then taken down.
+- **A Treefile's properties, given to the setup script and to the setup-orbital action**
+  (put off 2026-12-29, the user's decision). `ops apply` takes each property as an option of
+  its name. `setup.sh` and the action take none, so a tree that either makes is made with the
+  Treefile's defaults, and is given other values afterwards, with `ops apply` and the
+  options, or `ops cfg set properties.<name>`. To look at again:
+  - **The script passing on what it does not know** to `ops apply`, as options by their
+    names. It has options of its own, `--channel` among them, which a property may well be
+    named: it would have to learn the Treefile's properties to refuse one that is, as `ops`
+    does, and `ops` has no command that lists them for a program yet.
+  - **The action** has to declare its inputs, so it would take the properties as lines of
+    `name=value` in one input.
+  - **Or `ops` writing an installer for a Treefile** (the user's thought): a script, for
+    `sh` or for the Ion shell, that is made for one Treefile and so has its properties as its
+    own options, with what the Treefile says of each as its help. That would take the place
+    of teaching one script every Treefile. Not designed.
 
 ## Still to decide
 

@@ -181,7 +181,7 @@ fn cases() -> Vec<Case> {
             "ask",
             "ask",
             URI,
-            "import \"pkl:reflect\"\nimport \"file:///srv/Treefile\" as t\n\nproperties = if (t.properties == null) new Mapping {} else t.described(reflect.Class(t.Props))\n",
+            "import \"pkl:reflect\"\nimport \"file:///srv/Treefile\" as t\n\nproperties = if (t.toMap().getOrNull(\"properties\") == null) new Mapping {} else t.described(reflect.Class(t.Props))\n",
         ),
         // each as its type is written, in the order of the names, by the
         // member it is
@@ -191,11 +191,11 @@ fn cases() -> Vec<Case> {
                 "channel:String",
                 "formae-version=formaeVersion:String",
                 "plugins:Boolean",
-                "reversible:Int",
+                "history:Int",
                 "ratio:Float",
             ],
             &[
-                ("reversible", "9"),
+                ("history", "9"),
                 ("channel", "beta"),
                 ("plugins", "false"),
                 ("formae-version", "0.86.2"),
@@ -204,9 +204,9 @@ fn cases() -> Vec<Case> {
             Ok(&[
                 "channel = \"beta\"",
                 "formaeVersion = \"0.86.2\"",
+                "history = 9",
                 "plugins = false",
                 "ratio = 0.5",
-                "reversible = 9",
             ]),
         ),
         // a string is a string, whatever is in it

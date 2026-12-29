@@ -476,7 +476,8 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     // given now, and what it is given is kept by the tree it becomes
     super::packages::no_conflict(cli)?;
     let treefile_at = super::packages::treefile_path(file)?;
-    let (treefile, keep) = orbital::engine::Treefile::resolve(&treefile_at, &[], &cli.properties)?;
+    let (treefile, keep) =
+        orbital::engine::Treefile::resolve(treefile_at.path(), &[], &cli.properties)?;
     treefile.validate()?;
     if treefile.repositories.is_empty() {
         return Err(usage(
@@ -494,7 +495,7 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
 
     let staged = stage(&root, &treefile.repositories, |config| {
         config.security = treefile.security;
-        config.reversible = treefile.reversible;
+        config.history = treefile.history;
     })
     .map_err(usage)?;
     let (adopted, notes) = (staged.packages, staged.notes.clone());
@@ -519,7 +520,7 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     // not have is installed. Nothing is removed for not being listed.
     let mut orbital = progress(Orbital::at(&root).writable()).open()?;
     orbital.keep_properties(&keep)?;
-    orbital.keep_treefile(&treefile_at)?;
+    orbital.keep_treefile(treefile_at.path())?;
     let mut changes = orbital.update(&[])?.changes();
     let installed: std::collections::BTreeSet<orbital::PackageName> = orbital
         .installed()?

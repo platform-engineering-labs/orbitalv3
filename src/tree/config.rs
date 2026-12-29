@@ -44,7 +44,7 @@ pub struct TreeConfig {
     pub security: Security,
     /// How many of the last transactions can be reversed without fetching:
     /// cleaning the cache keeps the archives of what they removed.
-    pub reversible: u16,
+    pub history: u16,
 }
 
 fn invalid(why: impl std::fmt::Display) -> Error {
@@ -68,7 +68,7 @@ impl TreeConfig {
         Ok(TreeConfig {
             platform,
             security: Security::Default,
-            reversible: 5,
+            history: 5,
         })
     }
 
@@ -84,7 +84,7 @@ impl TreeConfig {
     }
 
     /// The configuration as the tree's database has it: `os`, `arch`,
-    /// `security` and `reversible`, in that order.
+    /// `security` and `history`, in that order.
     pub fn settings(&self) -> Vec<Setting> {
         let one = |name: &str, kind: &str, value: String| Setting {
             name: name.to_string(),
@@ -95,7 +95,7 @@ impl TreeConfig {
             one("os", "String", self.platform.os().to_string()),
             one("arch", "String", self.platform.arch().to_string()),
             one("security", "String", self.security.as_str().to_string()),
-            one("reversible", "Int", self.reversible.to_string()),
+            one("history", "Int", self.history.to_string()),
         ]
     }
 
@@ -111,13 +111,13 @@ impl TreeConfig {
     /// platform that is not a machine's.
     pub fn from_settings(settings: &[Setting], machine: Option<Platform>) -> Result<TreeConfig> {
         let (mut os, mut arch) = (None, None);
-        let (mut security, mut reversible) = (Security::Default, 5);
+        let (mut security, mut history) = (Security::Default, 5);
         for setting in settings {
             match setting.name.as_str() {
                 "os" => os = Some(setting.value.parse()?),
                 "arch" => arch = Some(setting.value.parse()?),
                 "security" => security = TreeConfig::security_of(&setting.value)?,
-                "reversible" => reversible = TreeConfig::reversible_of(&setting.value)?,
+                "history" => history = TreeConfig::history_of(&setting.value)?,
                 other => return Err(invalid(format!("unknown setting `{other}`"))),
             }
         }
@@ -133,7 +133,7 @@ impl TreeConfig {
         };
         Ok(TreeConfig {
             security,
-            reversible,
+            history,
             ..TreeConfig::new(platform)?
         })
     }
@@ -158,11 +158,11 @@ impl TreeConfig {
     /// # Errors
     ///
     /// [`Error::InvalidTree`] for anything else.
-    pub fn reversible_of(text: &str) -> Result<u16> {
+    pub fn history_of(text: &str) -> Result<u16> {
         match text.bytes().all(|b| b.is_ascii_digit()) {
             true => text.parse().ok(),
             false => None,
         }
-        .ok_or_else(|| invalid("`reversible` must be an integer from 0 to 65535"))
+        .ok_or_else(|| invalid("`history` must be an integer from 0 to 65535"))
     }
 }

@@ -122,7 +122,7 @@ impl Tree {
         let transactions = state.transactions()?;
         let last = transactions
             .len()
-            .saturating_sub(usize::from(self.config().reversible));
+            .saturating_sub(usize::from(self.config().history));
         for (index, (id, status)) in transactions.iter().enumerate() {
             let open = *status == Status::Open;
             if !open && index < last {
@@ -149,7 +149,7 @@ impl Tree {
     ///   the platforms the tree takes packages of;
     /// - the archives of the packages that are installed;
     /// - the archives of the packages that the last transactions removed,
-    ///   as many transactions as the tree's `reversible` says, so that they
+    ///   as many transactions as the tree's `history` says, so that they
     ///   can be reversed;
     /// - the archives of every package of a transaction that is open.
     ///

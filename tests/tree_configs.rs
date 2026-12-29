@@ -25,7 +25,7 @@ struct Outcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     security: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    reversible: Option<u16>,
+    history: Option<u16>,
     /// For `ok`: the configuration as a tree's database has it, each
     /// `name:type=value`, in the order it is written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -64,7 +64,7 @@ impl Case {
                 result: "ok".to_string(),
                 platform: Some(config.platform.to_string()),
                 security: Some(config.security.as_str().to_string()),
-                reversible: Some(config.reversible),
+                history: Some(config.history),
                 written: config
                     .settings()
                     .iter()
@@ -75,7 +75,7 @@ impl Case {
                 result: pelz::Code::code(&error).to_string(),
                 platform: None,
                 security: None,
-                reversible: None,
+                history: None,
                 written: Vec::new(),
             },
         }
@@ -90,7 +90,7 @@ fn ok(
     machine: Option<&str>,
     platform: &str,
     security: &str,
-    reversible: u16,
+    history: u16,
 ) -> Case {
     let (os, arch) = platform.split_once('-').unwrap();
     Case {
@@ -101,12 +101,12 @@ fn ok(
             result: "ok".to_string(),
             platform: Some(platform.to_string()),
             security: Some(security.to_string()),
-            reversible: Some(reversible),
+            history: Some(history),
             written: vec![
                 format!("os:String={os}"),
                 format!("arch:String={arch}"),
                 format!("security:String={security}"),
-                format!("reversible:Int={reversible}"),
+                format!("history:Int={history}"),
             ],
         },
     }
@@ -121,7 +121,7 @@ fn err(name: &str, settings: &[&str], machine: Option<&str>, code: &str) -> Case
             result: code.to_string(),
             platform: None,
             security: None,
-            reversible: None,
+            history: None,
             written: Vec::new(),
         },
     }
@@ -135,7 +135,7 @@ fn cases() -> Vec<Case> {
     vec![
         ok(
             "a-tree",
-            &with(&["security=default", "reversible=5"]),
+            &with(&["security=default", "history=5"]),
             None,
             "linux-arm64",
             "default",
@@ -143,7 +143,7 @@ fn cases() -> Vec<Case> {
         ),
         ok(
             "in-any-order",
-            &["reversible=5", "security=default", "arch=arm64", "os=linux"],
+            &["history=5", "security=default", "arch=arm64", "os=linux"],
             None,
             "linux-arm64",
             "default",
@@ -167,7 +167,7 @@ fn cases() -> Vec<Case> {
         ),
         ok(
             "offline-and-nothing-reversed",
-            &with(&["security=offline", "reversible=0"]),
+            &with(&["security=offline", "history=0"]),
             None,
             "linux-arm64",
             "offline",
@@ -175,7 +175,7 @@ fn cases() -> Vec<Case> {
         ),
         ok(
             "the-most-that-can-be-reversed",
-            &with(&["reversible=65535"]),
+            &with(&["history=65535"]),
             None,
             "linux-arm64",
             "default",
@@ -201,7 +201,7 @@ fn cases() -> Vec<Case> {
         ),
         ok(
             "no-platform-with-the-rest-said",
-            &["security=offline", "reversible=2"],
+            &["security=offline", "history=2"],
             Some("linux-x8664"),
             "linux-x8664",
             "offline",
@@ -273,31 +273,31 @@ fn cases() -> Vec<Case> {
         ),
         err(
             "fewer-than-none-reversed",
-            &with(&["reversible=-1"]),
+            &with(&["history=-1"]),
             None,
             "invalid-tree",
         ),
         err(
             "more-reversed-than-a-number-holds",
-            &with(&["reversible=65536"]),
+            &with(&["history=65536"]),
             None,
             "invalid-tree",
         ),
         err(
             "a-count-that-is-not-one",
-            &with(&["reversible=five"]),
+            &with(&["history=five"]),
             None,
             "invalid-tree",
         ),
         err(
             "a-count-with-a-sign",
-            &with(&["reversible=+5"]),
+            &with(&["history=+5"]),
             None,
             "invalid-tree",
         ),
         err(
             "a-count-that-is-nothing",
-            &with(&["reversible="]),
+            &with(&["history="]),
             None,
             "invalid-tree",
         ),
@@ -316,13 +316,13 @@ vector_tests!("testdata/vectors/tree_configs.json", Layout::Pretty);
 fn what_is_written_is_read_back() {
     for platform in ["linux-arm64", "linux-x8664", "darwin-arm64"] {
         let mut config = TreeConfig::new(platform.parse().unwrap()).unwrap();
-        for (security, reversible) in [
+        for (security, history) in [
             (Security::Default, 5),
             (Security::Offline, 0),
             (Security::Default, 12),
         ] {
             config.security = security;
-            config.reversible = reversible;
+            config.history = history;
             assert_eq!(
                 TreeConfig::from_settings(&config.settings(), None).unwrap(),
                 config

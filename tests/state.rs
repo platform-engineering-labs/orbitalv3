@@ -1625,7 +1625,7 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
             value: "beta".to_string(),
         },
         Setting {
-            name: "reversible".to_string(),
+            name: "history".to_string(),
             kind: "Int".to_string(),
             value: "9".to_string(),
         },
@@ -1656,8 +1656,8 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
         state.config("other").unwrap(),
         std::slice::from_ref(&channel)
     );
-    assert!(state.unset(PROPERTIES, "reversible").unwrap());
-    assert!(!state.unset(PROPERTIES, "reversible").unwrap());
+    assert!(state.unset(PROPERTIES, "history").unwrap());
+    assert!(!state.unset(PROPERTIES, "history").unwrap());
     assert!(!state.unset("none", "channel").unwrap());
     // all of it, by namespace and then by name
     assert_eq!(

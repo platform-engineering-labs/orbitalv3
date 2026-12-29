@@ -1257,7 +1257,7 @@ the tree's database, in the namespace `tree` of `config`: there is no file of it
   | `os` | `darwin` or `linux` | what the tree is made for |
   | `arch` | `arm64` or `x8664` | what the tree is made for |
   | `security` | `default` or `offline` | `default` |
-  | `reversible` | how many of the last transactions keep what they removed in the cache, so that they are reversed without fetching: 0 to 65535 | 5 |
+  | `history` | how many of the last transactions keep what they removed in the cache, so that they are reversed without fetching: 0 to 65535 | 5 |
 
 - **The platform is the tree's own.** It is said when the tree is made and is not taken from
   the machine the tree is on after that, so a tree for `linux-arm64` can be on a Mac. It is a
@@ -1265,16 +1265,16 @@ the tree's database, in the namespace `tree` of `config`: there is no file of it
   `invalid-platform`.
 - **It is read without Pkl,** and says the same to whoever reads it, as whichever user.
 - **It is held to what a tree may be when it is read:**
-  - a `security` that is neither, a `reversible` that is not digits from 0 to 65535, and a
+  - a `security` that is neither, a `history` that is not digits from 0 to 65535, and a
     name that is none of the four are `invalid-tree`;
   - `os` and `arch` are said together: one without the other is `invalid-tree`.
 - **What it does not say is as a new tree has it,** and the platform is then the machine's. A
   tree that is opened to be changed and does not say all four is made to say them. One that
   is only read is not written.
-- **`security` and `reversible` are changed** on a tree that was opened to be changed, by
+- **`security` and `history` are changed** on a tree that was opened to be changed, by
   setting them, and unset they are what a new tree has. **The platform is not changed:**
   setting `os` or `arch` to what the tree is not, and unsetting either, is `invalid-platform`.
-- What it is written as: `os`, `arch` and `security` as a `String`, and `reversible` as an
+- What it is written as: `os`, `arch` and `security` as a `String`, and `history` as an
   `Int`.
 
 ### A tree's own directory, and opening a tree
@@ -1576,7 +1576,7 @@ fetched again.
   - the archives of the packages that are installed, each for the platform it is installed
     for;
   - the archives of the packages that the last transactions removed, so that those can be
-    reversed: as many transactions as the tree's `reversible` says, counting every
+    reversed: as many transactions as the tree's `history` says, counting every
     transaction however it stands. An operation does not say which platform its package was
     for, so an archive of it for any platform the tree takes is kept;
   - the archives of every package of a transaction that is open, installed or removed.
@@ -2184,7 +2184,7 @@ not say is taken out.
   | `os` | `darwin` or `linux` | the machine's when a tree is made, and the tree's own after |
   | `arch` | `arm64` or `x8664` | as `os` |
   | `security` | `default` or `offline` | `default` |
-  | `reversible` | 0 to 65535 | 5 |
+  | `history` | 0 to 65535 | 5 |
   | `repositories` | the repositories, each as below | none |
   | `packages` | the packages, each `publisher/name` or `publisher/name@version` | none |
 
@@ -2271,7 +2271,9 @@ not say is taken out.
     the Treefile has no more is gone. A Treefile that takes no properties leaves the tree
     keeping none.
   - **The value of a sensitive property is not kept.** It is given each time, or is its
-    default: a tree's database is for everybody to read.
+    default: a tree's database is for everybody to read. Where one is not given that is
+    warned of each time, since it is its default whatever it was the time before, and
+    nothing else would show it.
   - **What was kept can be left out,** so that what is not given is its default again.
   - To see what applying would do keeps nothing.
   - A value that was kept and does not fit the Treefile any more is refused as one that is
@@ -2303,7 +2305,7 @@ not say is taken out.
     - Where there is one, it is opened to be changed, with the user switched where that was
       asked for. A file that says another operating system or architecture than the tree's is
       `invalid-platform`: a tree's platform is not changed. The tree's `security` and
-      `reversible` are made to be the file's.
+      `history` are made to be the file's.
     - The trust list is made to be the file's repositories, as it is made to be the
       repositories of a program that says its own.
     - A tree with a transaction open is `unfinished-transaction`, and nothing of it is changed.
@@ -2477,6 +2479,10 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
   is asked before it is destroyed says what will be deleted, however the tree was said.
 - **What is asked is asked where there is something to lose:** `tree init --force` asks only
   where a tree is there, and `keypair remove` asks before it deletes a key.
+- **A Treefile on standard input, `-`, is read once and is there to be read again.** `ops`
+  may run itself again under `sudo`, for a tree that root owns, and what runs again reads the
+  Treefile itself from the same standard input. So what was read is put back on standard
+  input, at its start, for whatever is run next.
 - **`apply` and `plan apply` take the Treefile's path, or none,** which is the Treefile the
   tree keeps. With none, `apply` says that it applied the tree's own, so that nobody takes
   it for one they have been editing. As JSON both say which, as `treefile`: its `path`, and

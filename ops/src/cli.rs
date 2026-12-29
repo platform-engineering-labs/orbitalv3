@@ -121,14 +121,14 @@ pub enum Command {
     /// A tree remembers values under NAMESPACE.NAME, where the namespace says what a value
     /// is for:
     ///
-    ///   tree        what the tree is: os, arch, security and reversible
+    ///   tree        what the tree is: os, arch, security and history
     ///   properties  the values of the tree's Treefile properties
     ///
     /// Any other namespace is free to use.
     ///
     /// In `tree`, `security` is how publisher keys are checked when verifying packages
     /// (`default` looks up keys that have expired or are missing, `offline` uses the stored
-    /// ones) and `reversible` is how many of the last transactions keep their removed
+    /// ones) and `history` is how many of the last transactions keep their removed
     /// packages in the cache. `os` and `arch` are set when the tree is created and cannot
     /// be changed.
     #[command(verbatim_doc_comment)]
@@ -371,7 +371,7 @@ pub enum Cfg {
     ///
     ///   ops cfg set properties.channel beta
     ///   ops cfg set tree.security offline
-    ///   ops cfg set tree.reversible 10
+    ///   ops cfg set tree.history 10
     #[command(verbatim_doc_comment)]
     Set {
         /// What to set, as NAMESPACE.NAME.

@@ -31,7 +31,7 @@ fn ops(home: &Path, args: &[&str]) -> Ran {
 }
 
 /// What `cfg show tree` said of a tree, as one object: its platform, and
-/// its security and reversible. What is no list of settings is as it is.
+/// its security and history. What is no list of settings is as it is.
 fn tree_config(ran: &Ran) -> Value {
     let said = json(ran);
     let Some(settings) = said["settings"].as_array() else {
@@ -47,7 +47,7 @@ fn tree_config(ran: &Ran) -> Value {
     serde_json::json!({
         "platform": format!("{}-{}", of("os"), of("arch")),
         "security": of("security"),
-        "reversible": of("reversible").parse::<u64>().unwrap(),
+        "history": of("history").parse::<u64>().unwrap(),
     })
 }
 
@@ -97,8 +97,8 @@ fn a_tree_is_made_listed_switched_to_and_destroyed() {
         let done = ops(home.path(), &["--json", "cfg", "set", name, value]);
         assert_eq!(done.code, 0, "{}{}", done.out, done.err);
     };
-    set("tree.reversible", "2");
-    assert_eq!(show()["reversible"], 2);
+    set("tree.history", "2");
+    assert_eq!(show()["history"], 2);
     // how keys are checked is said for one run, and the tree says what it
     // said: only setting it changes what the tree says
     let run = ops(home.path(), &["--security", "offline", "list"]);
@@ -110,8 +110,8 @@ fn a_tree_is_made_listed_switched_to_and_destroyed() {
     // what a tree is not is refused, and it is as it was
     for (name, value, code) in [
         ("tree.security", "none", "invalid-tree"),
-        ("tree.reversible", "many", "invalid-tree"),
-        ("tree.reversible", "70000", "invalid-tree"),
+        ("tree.history", "many", "invalid-tree"),
+        ("tree.history", "70000", "invalid-tree"),
         ("tree.os", "darwin", "invalid-platform"),
         ("tree.name", "main", "invalid-tree"),
     ] {
@@ -140,7 +140,7 @@ fn a_tree_is_made_listed_switched_to_and_destroyed() {
         false
     );
     assert_eq!(show()["security"], "default");
-    assert_eq!(show()["reversible"], 2);
+    assert_eq!(show()["history"], 2);
     assert_eq!(ops(home.path(), &["tree", "config"]).code, 2);
 
     // what would ask, with nobody to ask, says which flag goes on
@@ -1099,7 +1099,7 @@ properties: Props
 
 class Props {{
   /// How many transactions can be reversed.
-  reversible: UInt16 = 5
+  history: UInt16 = 5
 
   /// Whether keys are checked without looking them up.
   offline: Boolean = false
@@ -1107,11 +1107,15 @@ class Props {{
   /// The channel to install from.
   @Flag {{ name = "release-channel" }}
   channel: "stable"|"beta" = "stable"
+
+  /// What the repository is fetched with.
+  @Sensitive {{}}
+  token: String?
 {more}}}
 
 os = "linux"
 arch = "arm64"
-reversible = properties.reversible
+history = properties.history
 security = if (properties.offline) "offline" else "default"
 
 repositories {{
@@ -1165,26 +1169,37 @@ packages {{}}
     // with nothing given, its defaults
     let made = apply(&[]);
     assert_eq!(made.code, 0, "{}{}", made.out, made.err);
-    assert_eq!(config()["reversible"], 5);
+    // one that is sensitive is not remembered, so where it is not given
+    // that is said: and where it is given, it is not
+    assert!(
+        made.err.contains("property `token` is sensitive") && made.err.contains("not given"),
+        "{}",
+        made.err
+    );
+    let with = apply(&["--token", "s3cr3t"]);
+    assert_eq!(with.code, 0, "{}", with.err);
+    assert!(!with.err.contains("sensitive"), "{}", with.err);
+    assert!(!with.err.contains("s3cr3t") && !with.out.contains("s3cr3t"));
+    assert_eq!(config()["history"], 5);
     assert_eq!(channels(), serde_json::json!(["stable"]));
 
     // what is given is what it says
-    let given = apply(&["--reversible", "9", "--offline", "--release-channel=beta"]);
+    let given = apply(&["--history", "9", "--offline", "--release-channel=beta"]);
     assert_eq!(given.code, 0, "{}{}", given.out, given.err);
-    assert_eq!(config()["reversible"], 9);
+    assert_eq!(config()["history"], 9);
     assert_eq!(config()["security"], "offline");
     assert_eq!(channels(), serde_json::json!(["beta"]));
 
     // and is kept: given nothing, or one of them, the rest are as they were
     assert_eq!(apply(&["--offline=false"]).code, 0);
-    assert_eq!(config()["reversible"], 9);
+    assert_eq!(config()["history"], 9);
     assert_eq!(config()["security"], "default");
     assert_eq!(channels(), serde_json::json!(["beta"]));
 
     // a value that will not do is refused, and the tree is as it was
     for (bad, code) in [
-        (&["--reversible", "70000"][..], "pkl"),
-        (&["--reversible", "many"], "invalid-treefile"),
+        (&["--history", "70000"][..], "pkl"),
+        (&["--history", "many"], "invalid-treefile"),
         (&["--release-channel", "nightly"], "pkl"),
         (&["--offline=perhaps"], "invalid-treefile"),
     ] {
@@ -1192,7 +1207,7 @@ packages {{}}
         assert_eq!(refused.code, 1, "{bad:?}");
         assert_eq!(json(&refused)["error"]["code"], code, "{bad:?}");
     }
-    assert_eq!(config()["reversible"], 9);
+    assert_eq!(config()["history"], 9);
     // one it does not have is no option at all
     assert_eq!(apply(&["--chanel", "beta"]).code, 2);
 
@@ -1207,7 +1222,7 @@ packages {{}}
         args.extend_from_slice(more);
         ops(home.path(), &args)
     };
-    let again = alone(&["--reversible", "7"]);
+    let again = alone(&["--history", "7"]);
     assert_eq!(again.code, 0, "{}{}", again.out, again.err);
     // which Treefile it was is said to a program: the tree's own, or the
     // one that was named
@@ -1224,9 +1239,9 @@ packages {{}}
     let said = ops(home.path(), &["--yes", "--tree", tree, "apply"]);
     assert_eq!(said.code, 0, "{}", said.err);
     assert!(said.err.contains("the one the tree keeps"), "{}", said.err);
-    assert_eq!(config()["reversible"], 7);
+    assert_eq!(config()["history"], 7);
     assert_eq!(channels(), serde_json::json!(["beta"]));
-    assert_eq!(alone(&["--reversible", "9"]).code, 0);
+    assert_eq!(alone(&["--history", "9"]).code, 0);
     let help = ops(home.path(), &["--tree", tree, "apply", "--help"]).out;
     assert!(help.contains("--release-channel <VALUE>"), "{help}");
     let planned = ops(home.path(), &["--json", "--tree", tree, "plan", "apply"]);
@@ -1285,16 +1300,16 @@ packages {{}}
     assert_eq!(
         kept(),
         [
+            "properties.history:Int=9",
             "properties.offline:Boolean=false",
-            "properties.release-channel:String=beta",
-            "properties.reversible:Int=9"
+            "properties.release-channel:String=beta"
         ]
     );
-    let done = set(&["cfg", "set", "properties.reversible", "3"]);
+    let done = set(&["cfg", "set", "properties.history", "3"]);
     assert_eq!(done.code, 0, "{}", done.err);
     assert_eq!(
         json(&done),
-        serde_json::json!({"namespace": "properties", "name": "reversible", "type": "Int", "value": "3"})
+        serde_json::json!({"namespace": "properties", "name": "history", "type": "Int", "value": "3"})
     );
     // one of another namespace is kept beside them, and is nothing to a
     // Treefile
@@ -1314,8 +1329,8 @@ packages {{}}
     assert_eq!(
         kept(),
         [
+            "properties.history:Int=3",
             "properties.offline:Boolean=false",
-            "properties.reversible:Int=3",
             "site.count:Int=12",
             "site.owner:String=ops"
         ]
@@ -1331,7 +1346,7 @@ packages {{}}
     );
     let all = ops(home.path(), &["--tree", tree, "cfg", "show"]).out;
     assert!(
-        all.contains("site.count") && all.contains("properties.reversible"),
+        all.contains("site.count") && all.contains("properties.history"),
         "{all}"
     );
     // one that was asked for and is not set is an error
@@ -1351,13 +1366,13 @@ packages {{}}
     // the Treefile is applied with what was set, and its default for what
     // was unset: and what is of another namespace stays
     assert_eq!(apply(&[]).code, 0);
-    assert_eq!(config()["reversible"], 3);
+    assert_eq!(config()["history"], 3);
     assert_eq!(channels(), serde_json::json!(["stable"]));
     assert!(kept().contains(&"site.owner:String=ops".to_string()));
 
     // with what was kept left out, the defaults again
     assert_eq!(apply(&["--reset-properties"]).code, 0);
-    assert_eq!(config()["reversible"], 5);
+    assert_eq!(config()["history"], 5);
     assert_eq!(channels(), serde_json::json!(["stable"]));
 
     // a property with the name of an option of ops is refused

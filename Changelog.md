@@ -21,6 +21,8 @@ Added:
   no path applies it again. With the remembered properties, `ops apply --channel beta` or
   `ops cfg set properties.channel beta` followed by `ops apply` changes a tree with nothing
   else at hand. A Treefile that imports other files is not kept, and `ops` says so.
+- `ops` warns when a property marked `@Sensitive` is not given: it is not remembered, so it is
+  then its default, whatever it was the time before.
 - **`ops cfg`** shows and changes what a tree remembers by hand. `ops cfg set
   properties.channel beta` is used the next time a Treefile is applied without `--channel`,
   `ops cfg unset properties.channel` makes it the Treefile's default again, and `ops cfg show`
@@ -31,10 +33,15 @@ Added:
   `Open::with_treefile_at`, `Orbital::treefile_at`, `Orbital::properties` and
   `Orbital::keep_properties`.
 
+Fixed:
+
+- `ops apply -` on a tree that root owns: `ops` runs itself again under `sudo`, and what ran
+  again found nothing left on standard input. What was read is now put back for it.
+
 Changed:
 
 - **A tree's configuration is in its database, and `tree.pkl` is gone.** What a tree is (its
-  platform, `security` and `reversible`) is the namespace `tree` of `config`, so a tree is
+  platform, `security` and `history`) is the namespace `tree` of `config`, so a tree is
   opened without evaluating Pkl. A directory is a tree by having a tree's database at
   `.ops/state.db`. An existing tree's `tree.pkl` is not read: a tree that does not say what it
   is in its database is taken to be for this machine, with the defaults.
@@ -42,7 +49,11 @@ Changed:
   With no path they apply the Treefile the tree keeps, and fail with `no-treefile` where it
   keeps none. Name the file to apply one: `ops apply Treefile`.
 - **`ops tree config` is replaced by `ops cfg`**: `ops cfg show tree`, `ops cfg set
-  tree.security offline`, `ops cfg set tree.reversible 10`. The platform cannot be changed.
+  tree.security offline`, `ops cfg set tree.history 10`. The platform cannot be changed.
+- **`reversible` is `history`**, in a Treefile and as a tree's setting: how many of the last
+  transactions keep the packages they removed in the cache, so that they are reversed without
+  downloading. It was never whether a transaction could be reversed, which the old name said.
+  A Treefile that says `reversible` is refused, as any setting that is not known is.
 - In the library, `TreeConfig::load` and `to_pkl`, `Tree::open_given` and `init_given`, and
   `Open::config` are removed: there is nothing to give a tree that it does not keep itself.
 - **A tree's database is version 2**, with a `config` table for what a tree is told. A tree

@@ -56,8 +56,8 @@ struct Outcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Case {
     name: String,
-    /// The tree's `reversible`.
-    reversible: u16,
+    /// The tree's `history`.
+    history: u16,
     /// The addresses of the repositories in the trust list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     repositories: Vec<String>,
@@ -101,7 +101,7 @@ impl Case {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tree");
         let mut config = TreeConfig::new("linux-arm64".parse::<Platform>().unwrap()).unwrap();
-        config.reversible = self.reversible;
+        config.history = self.history;
         let mut tree = Tree::init(&root, &config).unwrap();
         let mut state = tree.state().unwrap();
         for address in &self.repositories {
@@ -196,16 +196,16 @@ fn done(id: &str, operations: &[String]) -> Changed {
 }
 
 struct Given {
-    reversible: u16,
+    history: u16,
     repositories: Vec<&'static str>,
     transactions: Vec<Changed>,
     files: Vec<String>,
     op: &'static str,
 }
 
-fn given(reversible: u16, transactions: Vec<Changed>, files: &[&String]) -> Given {
+fn given(history: u16, transactions: Vec<Changed>, files: &[&String]) -> Given {
     Given {
-        reversible,
+        history,
         repositories: Vec::new(),
         transactions,
         files: files.iter().map(|file| (*file).clone()).collect(),
@@ -230,7 +230,7 @@ fn case(name: &str, given: Given, removed: &[&String]) -> Case {
     }
     Case {
         name: name.to_string(),
-        reversible: given.reversible,
+        history: given.history,
         repositories: given.repositories.iter().map(ToString::to_string).collect(),
         transactions: given.transactions,
         files: given.files,
