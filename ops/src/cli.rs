@@ -69,13 +69,17 @@ pub enum Command {
     /// Treefile's, and packages are installed and removed until the tree has exactly the
     /// packages the Treefile lists, plus their dependencies.
     ///
+    /// The tree keeps the Treefile it was applied with, at `.ops/Treefile`, and applies it
+    /// again when no path is given: so `ops apply` alone brings a tree back to what its
+    /// Treefile says. A Treefile that imports other files is not kept.
+    ///
     /// A Treefile may declare properties, and each is an option here: run this with --help
-    /// and the Treefile to list them. The tree remembers the values it was applied with,
-    /// and uses them again when an option is not given.
+    /// to list them. The tree remembers the values it was applied with, and uses them again
+    /// when an option is not given.
     Apply {
-        /// Path to the Treefile, or - to read it from standard input.
-        #[arg(default_value = "Treefile")]
-        file: PathBuf,
+        /// Path to the Treefile, or - to read it from standard input [default: the Treefile
+        /// that was last applied to the tree].
+        file: Option<PathBuf>,
         /// Name to register the tree under if it is created [default: default].
         #[arg(long)]
         name: Option<String>,
@@ -312,9 +316,9 @@ pub enum Plan {
     /// The Treefile's properties are options here, as for `ops apply`. Nothing is
     /// remembered by a preview.
     Apply {
-        /// Path to the Treefile, or - to read it from standard input.
-        #[arg(default_value = "Treefile")]
-        file: PathBuf,
+        /// Path to the Treefile, or - to read it from standard input [default: the Treefile
+        /// that was last applied to the tree].
+        file: Option<PathBuf>,
         /// Ignore the property values the tree remembers: properties not given use the
         /// Treefile's defaults.
         #[arg(long)]

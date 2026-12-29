@@ -31,8 +31,8 @@ use crate::{
     solve::Installed,
     tree::{
         Access, Cleaned, PROPERTIES, Progress, RefreshReport, Registry, Remote, Setting, State,
-        Status, TREE, Transaction, TransactionId, Tree, TreeConfig, TrustEntry, become_owner,
-        is_tree, tree_of, user_dir,
+        Status, TREE, TREEFILE, Transaction, TransactionId, Tree, TreeConfig, TrustEntry,
+        become_owner, is_tree, tree_of, user_dir,
     },
 };
 use std::cell::RefCell;
@@ -426,7 +426,13 @@ impl Open {
     /// - **The trust list is made to be the file's repositories,** whatever
     ///   repositories were given otherwise.
     ///
-    /// The Treefile at `path` is evaluated with the values of its
+    /// **With no `path`, the Treefile is the one the tree keeps:** the one
+    /// that was last applied to it, at `.ops/Treefile`. Where there is no
+    /// tree, or it keeps none, that is [`Error::NoTreefile`], with nothing
+    /// made or changed. With a `path`, that Treefile is applied, and is the
+    /// one the tree keeps from then on: see [`Orbital::keep_treefile`].
+    ///
+    /// The Treefile is evaluated with the values of its
     /// properties: those `given`, each by the name it is given by, and for
     /// the rest those the tree kept from the last time, or with `forget`
     /// none of those. What it was evaluated with is kept by the tree, in
@@ -441,20 +447,28 @@ impl Open {
     /// transaction open, with nothing changed.
     pub fn with_treefile_at(
         self,
-        path: &Path,
+        path: Option<&Path>,
         given: &BTreeMap<String, String>,
         forget: bool,
     ) -> Result<(Orbital, Treefile)> {
         let root = self.root()?;
+        let there = is_tree(&root);
+        let source = match path {
+            Some(path) => path.to_path_buf(),
+            None => kept_treefile(&root, there)?,
+        };
         // what the tree kept is read before it is opened, since what the
         // Treefile says is what it is opened with
-        let kept = match is_tree(&root) && !forget {
+        let kept = match there && !forget {
             true => kept_properties(&root)?,
             false => Vec::new(),
         };
-        let (file, keep) = Treefile::resolve(path, &kept, given)?;
-        let orbital = self.with_treefile(&file)?;
+        let (file, keep) = Treefile::resolve(&source, &kept, given)?;
+        let mut orbital = self.with_treefile(&file)?;
         orbital.tree.state()?.set_config(PROPERTIES, &keep)?;
+        if path.is_some() {
+            orbital.keep_treefile(&source)?;
+        }
         Ok((orbital, file))
     }
 
@@ -614,6 +628,23 @@ fn reconcile(state: &mut State, declared: &[TrustEntry]) -> Result<()> {
         log::info!("tree repositories: {} {}", change.done, change.repository);
     }
     Ok(())
+}
+
+/// The Treefile the tree at `root` keeps, where `there` is a tree and it
+/// keeps one.
+fn kept_treefile(root: &Path, there: bool) -> Result<PathBuf> {
+    let path = root.join(crate::tree::DATA_DIR).join(TREEFILE);
+    match there && path.is_file() {
+        true => Ok(path),
+        false if there => Err(Error::NoTreefile(format!(
+            "none was given, and the tree at {} keeps none",
+            root.display()
+        ))),
+        false => Err(Error::NoTreefile(format!(
+            "none was given, and there is no tree at {} that keeps one",
+            root.display()
+        ))),
+    }
 }
 
 /// The values the tree at `root` kept from the last Treefile that was
@@ -1033,15 +1064,88 @@ impl Orbital {
     /// see [`Treefile::resolve`]. This is to see what applying it would do.
     pub fn treefile_at(
         &self,
-        path: &Path,
+        path: Option<&Path>,
         given: &BTreeMap<String, String>,
         forget: bool,
     ) -> Result<Treefile> {
+        let source = match path {
+            Some(path) => path.to_path_buf(),
+            None => kept_treefile(self.tree.root(), true)?,
+        };
         let kept = match forget {
             true => Vec::new(),
             false => self.properties()?,
         };
-        Ok(Treefile::resolve(path, &kept, given)?.0)
+        Ok(Treefile::resolve(&source, &kept, given)?.0)
+    }
+
+    /// Where the tree keeps the Treefile that was last applied to it, if it
+    /// keeps one.
+    pub fn kept_treefile(&self) -> Option<PathBuf> {
+        let path = self.tree.data_dir().join(TREEFILE);
+        path.is_file().then_some(path)
+    }
+
+    /// Keep the Treefile at `path` as the tree's own, at `.ops/Treefile`,
+    /// in the place of the one it kept: so that it is applied again with
+    /// none given. Whether it was kept is what is given.
+    ///
+    /// **It is kept only where the copy says what the Treefile says.** A
+    /// Treefile may import files beside it, which a copy of it alone does
+    /// not have: the copy is evaluated where it is kept, with the values
+    /// the tree keeps, and where that is not what the Treefile at `path`
+    /// evaluates to with them, nothing is kept, and what the tree kept
+    /// before is taken away too, so that an old one is not applied in its
+    /// place.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ReadOnly`] if the tree was opened to read, and what
+    /// evaluating the Treefile at `path` gives.
+    pub fn keep_treefile(&mut self, path: &Path) -> Result<bool> {
+        self.tree.writable()?;
+        let data = self.tree.data_dir();
+        let kept = data.join(TREEFILE);
+        // the one the tree keeps, applied again, is kept already
+        if std::fs::canonicalize(path).ok() == std::fs::canonicalize(&kept).ok() {
+            return Ok(true);
+        }
+        let values: BTreeMap<String, String> = self
+            .properties()?
+            .into_iter()
+            .map(|setting| (setting.name, setting.value))
+            .collect();
+        // sensitive values are not kept, so both are evaluated without
+        let known: Vec<String> = Treefile::properties(path)?
+            .into_iter()
+            .map(|property| property.name)
+            .collect();
+        let values: BTreeMap<String, String> = values
+            .into_iter()
+            .filter(|(name, _)| known.contains(name))
+            .collect();
+        let said = Treefile::load_with(path, &values)?;
+        let text = std::fs::read(path).map_err(crate::error::io_at(path))?;
+        let staged = tempfile::NamedTempFile::new_in(&data).map_err(crate::error::io_at(&data))?;
+        std::fs::write(staged.path(), text).map_err(crate::error::io_at(&data))?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o644))
+                .map_err(crate::error::io_at(&data))?;
+        }
+        staged
+            .persist(&kept)
+            .map_err(|error| crate::error::io_at(&kept)(error.error))?;
+        match Treefile::load_with(&kept, &values) {
+            Ok(copy) if copy == said => Ok(true),
+            _ => {
+                let _ = std::fs::remove_file(&kept);
+                log::warn!(
+                    "the Treefile is not kept by the tree: a copy of it alone does not say what it says, as one that imports files beside it does not"
+                );
+                Ok(false)
+            }
+        }
     }
 
     // --- reading ---

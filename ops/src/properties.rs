@@ -63,13 +63,29 @@ fn taking(matches: &ArgMatches) -> Option<(&'static [&'static str], &ArgMatches)
     })
 }
 
-fn file_of(matches: &ArgMatches) -> PathBuf {
+/// The Treefile the command names, if it names one.
+fn file_of(matches: &ArgMatches) -> Option<PathBuf> {
     matches
         .try_get_one::<PathBuf>("file")
         .ok()
         .flatten()
         .cloned()
-        .unwrap_or_else(|| PathBuf::from("Treefile"))
+}
+
+/// The Treefile the tree keeps, for a command that names none: the tree is
+/// the one that was named, or the one ops is in, or the current one.
+fn kept_of(matches: &ArgMatches) -> Option<PathBuf> {
+    let named = matches.try_get_one::<PathBuf>("tree").ok().flatten();
+    let open = match named {
+        Some(path) => orbital::engine::Orbital::at(path),
+        None => orbital::engine::Orbital::for_program(),
+    };
+    let kept = open
+        .root()
+        .ok()?
+        .join(orbital::tree::DATA_DIR)
+        .join(orbital::tree::TREEFILE);
+    kept.is_file().then_some(kept)
 }
 
 /// The option a property is.
@@ -152,12 +168,16 @@ pub fn with_options(command: Command, arguments: &[OsString]) -> (Command, Optio
         return (command, None);
     };
     // A value of an option that is not known yet may have been taken for
-    // the file: one that is no file is not it, and the file is the default.
-    let mut file = file_of(matches);
-    if file.as_os_str() != "-" && !file.is_file() {
-        file = PathBuf::from("Treefile");
-    }
-    let Ok(path) = path_of(&file) else {
+    // the file: one that is no file is not it. With none named, the
+    // Treefile is the one the tree keeps, and `tree upgrade` has its own
+    // default.
+    let named = file_of(matches).filter(|file| file.as_os_str() == "-" || file.is_file());
+    let file = match (named, names) {
+        (Some(file), _) => path_of(&file).ok(),
+        (None, ["tree", "upgrade"]) => Some(PathBuf::from("Treefile")),
+        (None, _) => kept_of(&lenient),
+    };
+    let Some(path) = file else {
         return (command, None);
     };
     let Ok(properties) = Treefile::properties(&path) else {

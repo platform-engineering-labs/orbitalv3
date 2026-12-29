@@ -22,6 +22,9 @@ use std::{
 
 /// The name of a tree's database, in its own directory.
 pub const STATE_FILE: &str = "state.db";
+/// The name of the Treefile a tree keeps, in its own directory: the one that
+/// was last applied to it.
+pub const TREEFILE: &str = "Treefile";
 /// The name of the file a change to a tree locks, in its own directory.
 pub const LOCK_FILE: &str = ".lock";
 /// The name of a tree's cache, in its own directory.

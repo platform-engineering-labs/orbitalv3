@@ -136,6 +136,9 @@ pub enum Error {
     /// There is no tree to act on: none is current, and none was named.
     #[error("no tree: {0}")]
     NoTree(String),
+    /// No Treefile was given, and the tree keeps none to apply again.
+    #[error("no Treefile: {0}")]
+    NoTreefile(String),
     /// The registry has no tree of a name, or at a path.
     #[error("tree {0} is not registered")]
     NoSuchTree(String),
@@ -399,6 +402,7 @@ impl Code for Error {
             Error::Privileged(_) => "privileged",
             Error::NotOwner(_) => "not-owner",
             Error::NoTree(_) => "no-tree",
+            Error::NoTreefile(_) => "no-treefile",
             Error::NoSuchTree(_) => "no-such-tree",
             Error::TreeExists(_) => "tree-exists",
             Error::InvalidTree(_) => "invalid-tree",

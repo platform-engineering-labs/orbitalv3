@@ -110,8 +110,30 @@ fn changing(cli: &Cli, out: &Out) -> Result<Orbital> {
     Ok(loosened(tree(cli, out).writable().switch_user().open()?))
 }
 
+thread_local! {
+    /// Which Treefile a proposal is of, where it is of one: said with the
+    /// proposal, and with what applying it did.
+    static TREEFILE: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Say which Treefile what follows is of: the one at `path`, which is the
+/// tree's own where `from_tree`.
+fn of_treefile(path: &std::path::Path, from_tree: bool) {
+    let said = json!({"path": path.display().to_string(), "from_tree": from_tree});
+    TREEFILE.with(|kept| *kept.borrow_mut() = Some(said));
+}
+
 /// A proposal, as a program reads it.
 fn proposal_json(proposal: &Proposal) -> Value {
+    let mut value = proposal_value(proposal);
+    // only what applies a Treefile says one: its keys are its own
+    if let Some(treefile) = TREEFILE.with(|kept| kept.borrow().clone()) {
+        value["treefile"] = treefile;
+    }
+    value
+}
+
+fn proposal_value(proposal: &Proposal) -> Value {
     json!({
         "operations": proposal.operations().iter().map(|operation| json!({
             "change": operation.change.as_str(),

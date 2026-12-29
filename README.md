@@ -135,6 +135,10 @@ packages {
 ops --tree ./tools apply Treefile
 ```
 
+The tree keeps the Treefile it was applied with, so `ops --tree ./tools apply` alone applies it
+again. A Treefile can also declare properties, which become options of `ops apply`: see
+`ops apply --help`.
+
 The setup script takes one too, to bootstrap a machine in a single step:
 
 ```sh

@@ -74,6 +74,10 @@ impl Failure {
     pub fn hint_of(error: &orbital::Error) -> Option<String> {
         use orbital::Error;
         match error {
+            Error::NoTreefile(_) => Some(
+                "give the path of a Treefile, as in `ops apply Treefile`: the tree keeps it for the next time"
+                    .to_string(),
+            ),
             Error::UnfinishedTransaction(id) => Some(format!(
                 "finish it with `ops transaction retry {id}`, or close it with `ops transaction abandon {id}`"
             )),

@@ -1628,7 +1628,9 @@ packages {{
                 .map(|one| format!("{}:{}={}", one.name, one.kind, one.value))
                 .collect()
         };
-        let (orbital, file) = open().with_treefile_at(&path, &given(&[]), false).unwrap();
+        let (orbital, file) = open()
+            .with_treefile_at(Some(&path), &given(&[]), false)
+            .unwrap();
         assert_eq!(packages(&file), ["a.example/app"]);
         assert_eq!(file.reversible, 5);
         assert_eq!(kept(&orbital), [] as [String; 0]);
@@ -1638,7 +1640,7 @@ packages {{
         // sensitive, which is used and not kept
         let (orbital, file) = open()
             .with_treefile_at(
-                &path,
+                Some(&path),
                 &given(&[
                     ("channel", "beta"),
                     ("tool", "true"),
@@ -1670,7 +1672,7 @@ packages {{
         // given nothing the next time, it is what the tree kept: and one
         // that is given takes the place of the one that was kept
         let (orbital, file) = open()
-            .with_treefile_at(&path, &given(&[("tool", "false")]), false)
+            .with_treefile_at(Some(&path), &given(&[("tool", "false")]), false)
             .unwrap();
         assert_eq!(packages(&file), ["a.example/app@1.0.0"]);
         assert_eq!(file.reversible, 9);
@@ -1687,11 +1689,38 @@ packages {{
         );
         // to see what applying would do keeps nothing
         let seen = orbital
-            .treefile_at(&path, &given(&[("reversible", "2")]), false)
+            .treefile_at(Some(&path), &given(&[("reversible", "2")]), false)
             .unwrap();
         assert_eq!(seen.reversible, 2);
         assert_eq!(kept(&orbital)[2], "reversible:Int=9");
         drop(orbital);
+
+        // The tree keeps the Treefile it was applied with, and applies it
+        // again with none given: with what it kept of its properties.
+        let kept_file = root.join(".ops/Treefile");
+        assert_eq!(
+            std::fs::read(&kept_file).unwrap(),
+            std::fs::read(&path).unwrap()
+        );
+        let (orbital, file) = open().with_treefile_at(None, &given(&[]), false).unwrap();
+        assert_eq!(packages(&file), ["a.example/app@1.0.0"]);
+        assert_eq!(
+            orbital.kept_treefile().as_deref(),
+            Some(kept_file.as_path())
+        );
+        // and to see what applying it would do, with one given
+        let seen = orbital
+            .treefile_at(None, &given(&[("tool", "true")]), false)
+            .unwrap();
+        assert_eq!(packages(&seen), ["a.example/app@1.0.0", "a.example/tool"]);
+        drop(orbital);
+        // where there is no tree there is none to apply
+        let nowhere = dir.path().join("nowhere");
+        let error = Orbital::at(nowhere.clone())
+            .with_treefile_at(None, &given(&[]), false)
+            .unwrap_err();
+        assert_eq!(error.code(), "no-treefile");
+        assert!(!nowhere.exists());
 
         // a value that will not do is refused by the Treefile's own types,
         // and the tree is as it was
@@ -1706,7 +1735,7 @@ packages {{
             ("chanel", "beta", "invalid-treefile"),
         ] {
             let error = open()
-                .with_treefile_at(&path, &given(&[(name, value)]), false)
+                .with_treefile_at(Some(&path), &given(&[(name, value)]), false)
                 .unwrap_err();
             assert_eq!(error.code(), code, "{name}={value}: {error}");
         }
@@ -1719,7 +1748,9 @@ packages {{
         assert!(file.is_ok(), "{file:?}");
 
         // with what was kept forgotten, it is its defaults again
-        let (orbital, file) = open().with_treefile_at(&path, &given(&[]), true).unwrap();
+        let (orbital, file) = open()
+            .with_treefile_at(Some(&path), &given(&[]), true)
+            .unwrap();
         assert_eq!(packages(&file), ["a.example/app"]);
         assert_eq!(kept(&orbital), [] as [String; 0]);
         drop(orbital);
@@ -1728,7 +1759,7 @@ packages {{
         // used, and is not kept again
         open()
             .with_treefile_at(
-                &path,
+                Some(&path),
                 &given(&[("channel", "beta"), ("tool", "true")]),
                 false,
             )
@@ -1743,21 +1774,55 @@ packages {{
             .replace("  when (properties.tool) { \"a.example/tool\" }\n", ""),
         )
         .unwrap();
-        let (orbital, file) = open().with_treefile_at(&path, &given(&[]), false).unwrap();
+        let (orbital, file) = open()
+            .with_treefile_at(Some(&path), &given(&[]), false)
+            .unwrap();
         assert_eq!(packages(&file), ["a.example/app"]);
         assert_eq!(kept(&orbital), ["channel:String=beta"]);
         drop(orbital);
+
+        // A Treefile that imports a file beside it is not kept, since a
+        // copy of it alone does not say what it says: and the one that was
+        // kept is taken away, so that an old one is not applied in its
+        // place.
+        let beside = tempfile::tempdir().unwrap();
+        std::fs::write(
+            beside.path().join("names.pkl"),
+            "names = new Listing { \"a.example/app\" }\n",
+        )
+        .unwrap();
+        let importing = beside.path().join("Treefile");
+        std::fs::write(
+            &importing,
+            "amends \"orbital:/treefile.pkl\"\nimport \"names.pkl\"\n\nos = \"linux\"\narch = \"arm64\"\n\
+             repositories {\n  new {\n    address = \"https://r.example/a.example/main\"\n    \
+             channels { \"stable\" }\n  }\n}\npackages = names.names\n",
+        )
+        .unwrap();
+        let (orbital, file) = open()
+            .with_treefile_at(Some(&importing), &given(&[]), false)
+            .unwrap();
+        assert_eq!(packages(&file), ["a.example/app"]);
+        assert_eq!(orbital.kept_treefile(), None);
+        drop(orbital);
+        assert_eq!(
+            open()
+                .with_treefile_at(None, &given(&[]), false)
+                .unwrap_err()
+                .code(),
+            "no-treefile"
+        );
 
         // and one that takes none leaves the tree keeping none
         let plain_path = plain.path().join("Treefile");
         treefile(plain.path(), &["app"], "");
         let (orbital, _) = open()
-            .with_treefile_at(&plain_path, &given(&[]), false)
+            .with_treefile_at(Some(&plain_path), &given(&[]), false)
             .unwrap();
         assert_eq!(kept(&orbital), [] as [String; 0]);
         assert_eq!(
             open()
-                .with_treefile_at(&plain_path, &given(&[("channel", "beta")]), false)
+                .with_treefile_at(Some(&plain_path), &given(&[("channel", "beta")]), false)
                 .unwrap_err()
                 .code(),
             "invalid-treefile"

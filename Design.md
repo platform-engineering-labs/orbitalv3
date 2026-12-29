@@ -335,6 +335,7 @@ Every failure has a code, shared with the Go implementation.
 | `privileged` | a tree that root owns is to be changed by a user who is not root |
 | `not-owner` | a tree is to be changed by a user who does not own it |
 | `no-tree` | there is no tree to act on: none is current, and none was named |
+| `no-treefile` | no Treefile was given, and the tree keeps none to apply again |
 | `no-such-tree` | the registry has no tree of a name, or at a path |
 | `tree-exists` | a tree is registered under a name, or at a path, already, or there is one where one is to be made |
 | `invalid-tree` | a directory is not a tree, or a registry is not one |
@@ -1283,6 +1284,7 @@ the tree's database, in the namespace `tree` of `config`: there is no file of it
   | Name | Is |
   |---|---|
   | `state.db` | the tree's database |
+  | `Treefile` | the Treefile that was last applied to the tree, if it keeps one |
   | `.lock` | the file a change to the tree locks |
   | `cache` | the copies of repositories' metadata, and archives that were fetched |
 
@@ -2245,6 +2247,20 @@ not say is taken out.
     string whatever is in it. Where what a property is written as cannot be told, a value that
     is a number or a Boolean is written as one, and any other as a string.
   - A name that is no property of the Treefile is `invalid-treefile`.
+- **A tree keeps the Treefile that was applied to it,** as `.ops/Treefile`, and it is the one
+  that is applied where none is given: so a tree is made again what its Treefile says, and is
+  given other values for its properties, with nothing but the tree at hand.
+  - **It is kept when it is applied,** in the place of the one that was kept, whole and for
+    everybody to read. To see what applying would do keeps nothing.
+  - **With none given and none kept it is `no-treefile`,** and so it is where there is no
+    tree, with nothing made. A Treefile in the directory this is run from is not looked for:
+    which one is applied does not follow from where one stands.
+  - **It is kept only where a copy of it says what it says.** A Treefile may import files
+    beside it, which a copy of it alone does not have. So the copy is evaluated where it is
+    kept, with the values the tree keeps, and where that is not what the Treefile itself
+    evaluates to, it is not kept, and that is said. The one that was kept before is then
+    taken away too: an older Treefile is not applied in the place of the last.
+  - The one the tree keeps, applied again, is kept as it is.
 - **A tree keeps the values its Treefile was applied with,** in the namespace `properties` of
   its database's `config`, each with its property's name, what it is written as, and the
   value.
@@ -2461,8 +2477,14 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
   is asked before it is destroyed says what will be deleted, however the tree was said.
 - **What is asked is asked where there is something to lose:** `tree init --force` asks only
   where a tree is there, and `keypair remove` asks before it deletes a key.
+- **`apply` and `plan apply` take the Treefile's path, or none,** which is the Treefile the
+  tree keeps. With none, `apply` says that it applied the tree's own, so that nobody takes
+  it for one they have been editing. As JSON both say which, as `treefile`: its `path`, and
+  `from_tree`, whether it is the tree's own. `tree upgrade` takes a path, which is `Treefile` where
+  none is said, since a tree of Orbital 0.2 keeps none: and the tree it becomes keeps it.
 - **A Treefile's properties are options of the command that takes it:** `apply`,
-  `plan apply` and `tree upgrade`. The Treefile is read before the command line is, and each
+  `plan apply` and `tree upgrade`. The Treefile is read before the command line is, the one
+  the tree keeps where none is named, and each
   property is an option of its name, with what the Treefile says of it as its help:
   `ops apply --channel beta`, and `ops apply --help` lists them.
   - A Boolean said alone is true: `--plugins`, or `--plugins=false`.

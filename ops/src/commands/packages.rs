@@ -141,14 +141,28 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             reset_properties,
         } => {
             no_conflict(cli)?;
-            let path = treefile_path(file)?;
+            let given = file.clone();
+            let path = file.as_deref().map(treefile_path).transpose()?;
             let open = super::tree(cli, out);
             let created = !open.ready();
             let (mut orbital, file) = open.writable().switch_user().with_treefile_at(
-                &path,
+                path.as_deref(),
                 &cli.properties,
                 *reset_properties,
             )?;
+            match (&path, orbital.kept_treefile()) {
+                (Some(_), _) => {
+                    super::of_treefile(given.as_deref().unwrap_or(std::path::Path::new("")), false);
+                }
+                (None, kept) => {
+                    // said, so that nobody takes it for the one they have
+                    // been editing
+                    out.notice(
+                        "no Treefile was given: applying the one the tree keeps, .ops/Treefile",
+                    );
+                    super::of_treefile(&kept.unwrap_or_default(), true);
+                }
+            }
             // A tree that was just created is registered, as `tree init` does.
             // The registry is the user's: what sudo runs registers nothing.
             if created && !on_behalf() {
@@ -172,11 +186,16 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     reset_properties,
                 } => {
                     no_conflict(cli)?;
-                    let file = orbital.treefile_at(
-                        &treefile_path(file)?,
-                        &cli.properties,
-                        *reset_properties,
-                    )?;
+                    let path = file.as_deref().map(treefile_path).transpose()?;
+                    let planned =
+                        orbital.treefile_at(path.as_deref(), &cli.properties, *reset_properties)?;
+                    match file {
+                        Some(given) => super::of_treefile(given, false),
+                        None => {
+                            super::of_treefile(&orbital.kept_treefile().unwrap_or_default(), true)
+                        }
+                    }
+                    let file = planned;
                     orbital.propose_treefile(&file)?
                 }
                 Plan::Reverse { id } => orbital.propose_reversal(&parse(id)?)?,

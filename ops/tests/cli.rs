@@ -1196,6 +1196,64 @@ packages {{}}
     // one it does not have is no option at all
     assert_eq!(apply(&["--chanel", "beta"]).code, 2);
 
+    // The tree keeps the Treefile it was applied with, and applies it again
+    // with none named: from wherever, with its properties as options still.
+    assert_eq!(
+        std::fs::read(root.join(".ops/Treefile")).unwrap(),
+        std::fs::read(&file).unwrap()
+    );
+    let alone = |more: &[&str]| {
+        let mut args = vec!["--json", "--yes", "--tree", tree, "apply"];
+        args.extend_from_slice(more);
+        ops(home.path(), &args)
+    };
+    let again = alone(&["--reversible", "7"]);
+    assert_eq!(again.code, 0, "{}{}", again.out, again.err);
+    // which Treefile it was is said to a program: the tree's own, or the
+    // one that was named
+    let kept_path = root.join(".ops/Treefile");
+    assert_eq!(
+        json(&again)["treefile"],
+        serde_json::json!({"path": kept_path.to_str().unwrap(), "from_tree": true})
+    );
+    assert_eq!(
+        json(&apply(&[]))["treefile"],
+        serde_json::json!({"path": treefile, "from_tree": false})
+    );
+    // said to a person, so that nobody takes it for a file they edited
+    let said = ops(home.path(), &["--yes", "--tree", tree, "apply"]);
+    assert_eq!(said.code, 0, "{}", said.err);
+    assert!(said.err.contains("the one the tree keeps"), "{}", said.err);
+    assert_eq!(config()["reversible"], 7);
+    assert_eq!(channels(), serde_json::json!(["beta"]));
+    assert_eq!(alone(&["--reversible", "9"]).code, 0);
+    let help = ops(home.path(), &["--tree", tree, "apply", "--help"]).out;
+    assert!(help.contains("--release-channel <VALUE>"), "{help}");
+    let planned = ops(home.path(), &["--json", "--tree", tree, "plan", "apply"]);
+    assert_eq!(planned.code, 0, "{}", planned.err);
+    assert_eq!(json(&planned)["treefile"]["from_tree"], true);
+    // what applies no Treefile says none
+    let listed = json(&ops(
+        home.path(),
+        &["--json", "--tree", tree, "plan", "update"],
+    ));
+    assert!(listed.get("treefile").is_none(), "{listed}");
+    // a tree that keeps none, and no tree at all, have none to apply
+    let other = home.path().join("other");
+    let none = ops(
+        home.path(),
+        &["--json", "--tree", other.to_str().unwrap(), "apply"],
+    );
+    assert_eq!(none.code, 1);
+    assert_eq!(json(&none)["error"]["code"], "no-treefile");
+    assert!(
+        json(&none)["error"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("ops apply Treefile")
+    );
+    assert!(!other.exists());
+
     // what the tree keeps is set and unset by hand too, and is listed
     let set = |more: &[&str]| {
         let mut args = vec!["--json", "--tree", tree];

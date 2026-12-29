@@ -17,11 +17,16 @@ Added:
 - **A tree remembers the values it was applied with** and uses them again when an option is
   not given. `--reset-properties` ignores them. A property marked `@Sensitive` is not
   remembered.
+- **A tree keeps the Treefile it was applied with,** at `.ops/Treefile`, and `ops apply` with
+  no path applies it again. With the remembered properties, `ops apply --channel beta` or
+  `ops cfg set properties.channel beta` followed by `ops apply` changes a tree with nothing
+  else at hand. A Treefile that imports other files is not kept, and `ops` says so.
 - **`ops cfg`** shows and changes what a tree remembers by hand. `ops cfg set
   properties.channel beta` is used the next time a Treefile is applied without `--channel`,
   `ops cfg unset properties.channel` makes it the Treefile's default again, and `ops cfg show`
   lists everything, one namespace, or one value.
-- In the library: `Orbital::set`, `Orbital::unset`, `Orbital::settings`,
+- In the library: `Orbital::keep_treefile`, `Orbital::kept_treefile`, `Orbital::set`,
+  `Orbital::unset`, `Orbital::settings`,
   `Treefile::properties`, `Treefile::load_with`, `Treefile::resolve`,
   `Open::with_treefile_at`, `Orbital::treefile_at`, `Orbital::properties` and
   `Orbital::keep_properties`.
@@ -33,6 +38,9 @@ Changed:
   opened without evaluating Pkl. A directory is a tree by having a tree's database at
   `.ops/state.db`. An existing tree's `tree.pkl` is not read: a tree that does not say what it
   is in its database is taken to be for this machine, with the defaults.
+- **`ops apply` and `ops plan apply` no longer read `Treefile` from the current directory.**
+  With no path they apply the Treefile the tree keeps, and fail with `no-treefile` where it
+  keeps none. Name the file to apply one: `ops apply Treefile`.
 - **`ops tree config` is replaced by `ops cfg`**: `ops cfg show tree`, `ops cfg set
   tree.security offline`, `ops cfg set tree.reversible 10`. The platform cannot be changed.
 - In the library, `TreeConfig::load` and `to_pkl`, `Tree::open_given` and `init_given`, and
