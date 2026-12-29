@@ -260,8 +260,12 @@ the version it has.
 
 ```toml
 [dependencies]
-orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.13.0", features = ["dns"] }
+orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.14.0", features = ["dns"] }
 ```
+
+The Go library, [orbital-go](https://github.com/platform-engineering-labs/orbital-go), has the
+same version: from v0.14.0 the two are released together, and one number is the same behaviour
+in both, held to the same test vectors.
 
 Building needs a C compiler and CMake, for the cryptography library.
 

@@ -1904,7 +1904,10 @@ the same number is the same behaviour and the same vectors: orbital-go passes ov
     says. It is told by evaluating the copy.
 - **Not done:** `setup.sh` and the setup-orbital action pass no properties on, which is put
   off: see the TODO list. Nothing of
-  this was run on a tree that root owns, but for what the tests of who may write cover.
+  this was run on a tree that root owns by a test. **Tried by the user, 2026-12-29,** with the
+  `ops` that was built and not yet released: a Treefile applied by root to make a tree, and
+  then applied to it again by the user from standard input, which runs `ops` again under
+  `sudo`. It went well.
 
 ## Pkl in one place
 
