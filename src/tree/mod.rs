@@ -49,8 +49,8 @@ pub use registry::{
 };
 pub use reverse::Reversal;
 pub use state::{
-    Change, Clash, Kind, Operation, Record, STATE_APPLICATION_ID, STATE_SCHEMA, STATE_VERSION,
-    State, Status, Transaction,
+    Change, Clash, Kind, Operation, PROPERTIES, Record, STATE_APPLICATION_ID, STATE_SCHEMA,
+    STATE_UPGRADE_1, STATE_VERSION, Setting, State, Status, Transaction,
 };
 pub use trust::{RepositoryChange, TrustChange, TrustEntry};
 #[cfg(unix)]

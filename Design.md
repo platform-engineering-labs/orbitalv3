@@ -1332,9 +1332,25 @@ it.
 ### What is installed
 
 A tree's database, `.ops/state.db`, is a SQLite database with application id 1330795348 and
-version 1, made with the statements of `sql/state.sql`. It is made the first time the tree is
+version 2, made with the statements of `sql/state.sql`. It is made the first time the tree is
 opened to be changed, for everybody to read, and what reads it opens it read-only. It keeps a
 journal beside it while it is being changed, and no log that a reader would write to.
+
+- **A database of version 1 is a tree's too.** It has every table but `config`, which version
+  2 added.
+  - Opened to be read, it is read as it is, and keeps nothing in `config`: whoever reads a
+    tree need not be who may change it.
+  - Opened to be changed, it is made version 2 first, with the statements of
+    `sql/state-1-to-2.sql`, and is then the same as one that was made so.
+  - Any other version is `unsupported-version`. So an Orbital from before version 2 does not
+    open a tree that a newer one has changed.
+- **What a tree was told that is no package and no repository is in `config`,** each a name, a
+  type and a value as text, under a namespace that says what it is for. The namespace
+  `properties` is the values the tree's Treefile was applied with, under Treefiles.
+  - One is set and unset by its namespace and name, with the rest as they were. A namespace
+    is also set whole, as applying a Treefile sets `properties`: what it had and is not said
+    again is gone.
+  - What a tree was told is read in the order of the namespaces, and then of the names.
 
 - **A package is installed once,** whatever its version: the row of a package is found by its
   publisher and name. The row has the package's whole manifest as it is written, and its header
@@ -2189,6 +2205,65 @@ not say is taken out.
 
 - **It reads nothing,** as a tree's configuration reads nothing, so that it says the same to
   whoever evaluates it, as whichever user.
+- **It may take properties:** values it is given when it is applied, so that one Treefile
+  makes more than one tree. A Treefile that takes them extends the schema where another
+  amends it, and declares them as the members of a class named `Props`:
+
+  ```pkl
+  extends "orbital:/treefile.pkl"
+
+  properties: Props
+
+  class Props {
+    /// The channel to install from.
+    channel: "stable"|"beta" = "stable"
+
+    /// The version of formae to install. Left out, the newest.
+    @Flag { name = "formae-version" }
+    formaeVersion: String(matches(Regex(#"\d+\.\d+\.\d+"#)))?
+
+    /// What the private repository is fetched with.
+    @Sensitive {}
+    token: String?
+  }
+
+  repositories {
+    new { address = "https://…/pel"; channels { properties.channel } }
+  }
+  ```
+
+  - **A member is a property.** Its name is the property's name, or the one `@Flag` gives it.
+    Its type and constraints are what a value must be, what it is set to is its default, and
+    its doc comment is what is said of it. `@Sensitive` marks one whose value is not shown and
+    not kept.
+  - **A member is a `String`, an `Int`, a `Float` or a `Boolean`,** nullable or constrained or
+    not, or a union of string literals. Those are what a value given as text can be written
+    as.
+  - **The class is named `Props`,** since it is found by its name.
+  - **The Treefile still reads nothing.** Whoever applies it asks it what its properties are,
+    and writes the values into a module that amends it, each as its type is written: a string
+    quoted, a number and a Boolean as they are. So the Treefile's own types say whether a value
+    will do, and one that will not is `pkl`.
+  - **Nothing that is given is evaluated.** A value for a number is a number and one for a
+    Boolean is `true` or `false`, or it is `invalid-treefile`, and a string is written as a
+    string whatever is in it. Where what a property is written as cannot be told, a value that
+    is a number or a Boolean is written as one, and any other as a string.
+  - A name that is no property of the Treefile is `invalid-treefile`.
+- **A tree keeps the values its Treefile was applied with,** in the namespace `properties` of
+  its database's `config`, each with its property's name, what it is written as, and the
+  value.
+  - **A property has the value that is given.** Where none is, it has the value the tree
+    kept, and where the tree kept none, its default.
+  - **What is kept is what it was evaluated with,** in place of what was kept before: so a
+    value that is given is kept, one that was kept stays, and one that was kept for a property
+    the Treefile has no more is gone. A Treefile that takes no properties leaves the tree
+    keeping none.
+  - **The value of a sensitive property is not kept.** It is given each time, or is its
+    default: a tree's database is for everybody to read.
+  - **What was kept can be left out,** so that what is not given is its default again.
+  - To see what applying would do keeps nothing.
+  - A value that was kept and does not fit the Treefile any more is refused as one that is
+    given is: it is given anew, or what was kept is left out.
 - **What it evaluates to is checked again.** A file that does not amend the schema is still a
   Treefile if it says nothing that is not known: what it leaves out is as the schema has it, but
   for a repository's address and channels. Otherwise it is `invalid-treefile`, and a value that
@@ -2403,6 +2478,30 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
   is asked before it is destroyed says what will be deleted, however the tree was said.
 - **What is asked is asked where there is something to lose:** `tree init --force` asks only
   where a tree is there, and `keypair remove` asks before it deletes a key.
+- **A Treefile's properties are options of the command that takes it:** `apply`,
+  `plan apply` and `tree upgrade`. The Treefile is read before the command line is, and each
+  property is an option of its name, with what the Treefile says of it as its help:
+  `ops apply --channel beta`, and `ops apply --help` lists them.
+  - A Boolean said alone is true: `--plugins`, or `--plugins=false`.
+  - **A property with the name of an option the command already has is an error,** and
+    nothing is done: it is renamed, or given another name with `@Flag`.
+  - `--reset-properties` leaves out what the tree kept.
+  - A Treefile that cannot be read adds no options, and the command says why it cannot.
+- **What a tree keeps is shown and changed by hand** with `cfg show`, `cfg set
+  NAMESPACE.NAME VALUE` and `cfg unset NAMESPACE.NAME`. The namespace is what is before the
+  first `.`, and both are letters, digits, `-`, `_` and `.`.
+  - `cfg show` shows all of it, `cfg show NAMESPACE` one namespace, and `cfg show
+    NAMESPACE.NAME` one value, which is said alone so that a script can take it. One that is
+    asked for by its name and is not set is an error; a namespace with nothing in it is
+    not.
+  - In `properties` it is the value of a Treefile's property, used the next time a Treefile
+    is applied without that option: so a tree's values are changed without a Treefile at
+    hand, and one that is unset is its default again.
+  - **What a value is** is what `--type` says, and it is then held to be that. Without, it is
+    what it was set as before where the value is still that, and otherwise what it looks
+    like: an integer, a Boolean, a number, or a string. For a property this is a record
+    only: when a Treefile is applied, the Treefile says what its properties are.
+  - Unsetting what was not set is no error, and says so.
 - **A tree is looked at and put right** with `tree verify` and `tree repair`, each for every
   installed package or for those named. `tree verify` fails with status 1 where anything
   differs, as `repo verify` does, and `tree repair` where anything could not be put right.

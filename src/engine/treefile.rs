@@ -8,10 +8,14 @@
 
 use crate::{
     Arch, Error, Os, Platform, Request, Requirement, Result, schema,
-    tree::{Security, TreeConfig, TrustEntry},
+    tree::{Security, Setting, TreeConfig, TrustEntry},
 };
 use serde_json::{Map, Value};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    path::Path,
+};
 
 /// The name a Treefile has.
 pub const FILE_NAME: &str = "Treefile";
@@ -30,6 +34,255 @@ pub struct Treefile {
     /// The tree's packages, each with its publisher: these and what they
     /// need are all the tree has.
     pub packages: Vec<Request>,
+}
+
+/// What a value of a property is written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PropertyKind {
+    String,
+    Int,
+    Float,
+    Boolean,
+    /// It could not be told: a value that is a number or a Boolean is
+    /// written as one, and anything else as a string.
+    Unknown,
+}
+
+impl PropertyKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PropertyKind::String => "String",
+            PropertyKind::Int => "Int",
+            PropertyKind::Float => "Float",
+            PropertyKind::Boolean => "Boolean",
+            PropertyKind::Unknown => "unknown",
+        }
+    }
+
+    /// What `value` looks like: an integer, a Boolean, a number, or
+    /// otherwise a string.
+    pub fn looks(value: &str) -> PropertyKind {
+        [
+            PropertyKind::Int,
+            PropertyKind::Boolean,
+            PropertyKind::Float,
+        ]
+        .into_iter()
+        .find(|kind| kind.fits(value))
+        .unwrap_or(PropertyKind::String)
+    }
+
+    /// Whether `value` is one of this kind, as a value that is given is
+    /// read: see [`Property::literal`].
+    pub fn fits(self, value: &str) -> bool {
+        let property = Property {
+            name: String::new(),
+            member: String::new(),
+            kind: self,
+            default: None,
+            sensitive: false,
+            about: None,
+        };
+        property.literal(value).is_ok()
+    }
+
+    /// The kind a name says: `unknown` for one that is none.
+    pub fn of(text: &str) -> PropertyKind {
+        match text {
+            "String" => PropertyKind::String,
+            "Int" => PropertyKind::Int,
+            "Float" => PropertyKind::Float,
+            "Boolean" => PropertyKind::Boolean,
+            _ => PropertyKind::Unknown,
+        }
+    }
+}
+
+impl fmt::Display for PropertyKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A property a Treefile takes: a member of its class `Props`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Property {
+    /// The name it is given by: the member's, or the one its `@Flag` says.
+    pub name: String,
+    /// The member of `Props` it is.
+    pub member: String,
+    pub kind: PropertyKind,
+    /// What it is where no value is given, as text, if it has a default.
+    pub default: Option<String>,
+    /// Whether its value is not to be shown, and is not kept by a tree.
+    pub sensitive: bool,
+    /// What the Treefile says of it: the member's doc comment.
+    pub about: Option<String>,
+}
+
+/// A string as Pkl writes one.
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The URI of the file at `path`, as Pkl names a module.
+fn file_uri(path: &Path) -> Result<String> {
+    let whole = std::fs::canonicalize(path).map_err(crate::error::io_at(path))?;
+    Ok(module_uri(&whole.to_string_lossy()))
+}
+
+/// The URI of a file whose whole path is `path`, as Pkl names a module:
+/// every byte that is not a letter, a digit or one of `/-_.~` is written
+/// `%XX`.
+pub fn module_uri(path: &str) -> String {
+    let mut uri = String::from("file://");
+    for byte in path.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                uri.push(byte as char);
+            }
+            other => uri.push_str(&format!("%{other:02X}")),
+        }
+    }
+    uri
+}
+
+/// The module that asks the Treefile at `uri` what its properties are. It
+/// evaluates to `properties`, a mapping from each property's name to what
+/// is said of it.
+pub fn asking_module(uri: &str) -> String {
+    // the class is found by its name, which is why it has one
+    format!(
+        "import \"pkl:reflect\"\nimport {} as t\n\nproperties = if (t.properties == null) new Mapping {{}} else t.described(reflect.Class(t.Props))\n",
+        quoted(uri)
+    )
+}
+
+/// The module that is the Treefile at `uri` with `values` for its
+/// `properties`, each by the name it is given by, in the order of the names.
+///
+/// # Errors
+///
+/// [`Error::InvalidTreefile`] for a name that is none of `properties`, and
+/// for a value that is not what its property is.
+pub fn amending_module(
+    uri: &str,
+    properties: &[Property],
+    values: &BTreeMap<String, String>,
+) -> Result<String> {
+    let mut lines = String::new();
+    for (name, value) in values {
+        let Some(property) = properties.iter().find(|one| one.name == *name) else {
+            let has: Vec<&str> = properties.iter().map(|one| one.name.as_str()).collect();
+            return Err(invalid(match has.is_empty() {
+                true => format!("the Treefile takes no properties, and was given {name}"),
+                false => format!(
+                    "the Treefile has no property {name}: it has {}",
+                    has.join(", ")
+                ),
+            }));
+        };
+        lines.push_str(&format!(
+            "  {} = {}\n",
+            property.member,
+            property.literal(value)?
+        ));
+    }
+    Ok(format!(
+        "amends {}\n\nproperties {{\n{lines}}}\n",
+        quoted(uri)
+    ))
+}
+
+/// Evaluate a module that is written here, and reads the Treefile.
+fn evaluate_beside(source: &str) -> Result<Value> {
+    let kept = tempfile::tempdir()?;
+    let path = kept.path().join("treefile.pkl");
+    std::fs::write(&path, source).map_err(crate::error::io_at(&path))?;
+    schema::evaluate(
+        &path,
+        schema::Options {
+            what: "the Treefile",
+            ..schema::Options::default()
+        },
+    )
+}
+
+impl Property {
+    /// `value` as it is written in Pkl for this property. A number and a
+    /// Boolean are written as they are, so they are held to be exactly
+    /// that: nothing that was given is ever evaluated.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidTreefile`] for a value that is not what the property
+    /// is.
+    pub fn literal(&self, value: &str) -> Result<String> {
+        let not = |what: &str| invalid(format!("property {}: {value:?} is not {what}", self.name));
+        // A number is digits, with a `-` before them where it is less than
+        // nothing: and for one that is no integer, a fraction after a `.`
+        // and an exponent after an `e`. Nothing else is read as one, so
+        // that every implementation reads the same.
+        let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        let unsigned = value.strip_prefix('-').unwrap_or(value);
+        let int = || {
+            digits(unsigned)
+                .then(|| value.parse::<i64>().ok())
+                .flatten()
+                .map(|number| number.to_string())
+        };
+        let float = || {
+            let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+                Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+                None => (unsigned, None),
+            };
+            let (whole, fraction) = match mantissa.split_once('.') {
+                Some((whole, fraction)) => (whole, Some(fraction)),
+                None => (mantissa, None),
+            };
+            let exponent_fits = exponent.is_none_or(|exponent| {
+                digits(exponent.strip_prefix(['+', '-']).unwrap_or(exponent))
+            });
+            if !digits(whole) || !fraction.is_none_or(digits) || !exponent_fits {
+                return None;
+            }
+            let number = value
+                .parse::<f64>()
+                .ok()
+                .filter(|number| number.is_finite())?;
+            // in full, with no exponent, and with its fraction: as Pkl
+            // reads a number that is no integer
+            let written = number.to_string();
+            Some(match written.contains('.') {
+                true => written,
+                false => format!("{written}.0"),
+            })
+        };
+        let boolean = || matches!(value, "true" | "false").then(|| value.to_string());
+        match self.kind {
+            PropertyKind::String => Ok(quoted(value)),
+            PropertyKind::Int => int().ok_or_else(|| not("an integer")),
+            PropertyKind::Float => float().ok_or_else(|| not("a number")),
+            PropertyKind::Boolean => boolean().ok_or_else(|| not("true or false")),
+            PropertyKind::Unknown => Ok(int()
+                .or_else(boolean)
+                .or_else(float)
+                .unwrap_or_else(|| quoted(value))),
+        }
+    }
 }
 
 fn invalid(why: impl std::fmt::Display) -> Error {
@@ -122,7 +375,112 @@ impl Treefile {
                 ..schema::Options::default()
             },
         )?;
+        Treefile::read(evaluated)
+    }
+
+    /// The properties the Treefile at `path` takes, in the order of their
+    /// names: none, for one that declares none.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Pkl`] when the Treefile cannot be evaluated.
+    pub fn properties(path: &Path) -> Result<Vec<Property>> {
+        let asked = asking_module(&file_uri(path)?);
+        let evaluated = evaluate_beside(&asked)?;
+        let Some(Value::Object(described)) = evaluated.get("properties") else {
+            return Ok(Vec::new());
+        };
+        let mut properties = Vec::new();
+        for (name, about) in described {
+            let text = |field: &str| about.get(field).and_then(Value::as_str);
+            properties.push(Property {
+                name: name.clone(),
+                member: text("name").unwrap_or(name).to_string(),
+                kind: PropertyKind::of(text("type").unwrap_or_default()),
+                default: match about.get("fallback") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(text)) => Some(text.clone()),
+                    Some(other) => Some(other.to_string()),
+                },
+                sensitive: about.get("sensitive") == Some(&Value::Bool(true)),
+                about: text("about").map(|said| said.trim().to_string()),
+            });
+        }
+        properties.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(properties)
+    }
+
+    /// Evaluate the Treefile at `path` with `values` for its properties,
+    /// each by the name it is given by. A property that has none is its
+    /// default.
+    ///
+    /// The values are written into a module that amends the Treefile, each
+    /// as its type is written, so the Treefile's own types say whether a
+    /// value will do. Nothing is read, and nothing that was given is
+    /// evaluated.
+    ///
+    /// # Errors
+    ///
+    /// As [`Treefile::load`], and [`Error::InvalidTreefile`] for a name
+    /// that is no property of the Treefile and for a value that is not
+    /// what its property is.
+    pub fn load_with(path: &Path, values: &BTreeMap<String, String>) -> Result<Treefile> {
+        if values.is_empty() {
+            return Treefile::load(path);
+        }
+        let properties = Treefile::properties(path)?;
+        let amending = amending_module(&file_uri(path)?, &properties, values)?;
+        Treefile::read(evaluate_beside(&amending)?)
+    }
+
+    /// Evaluate the Treefile at `path` for a tree that kept `kept` from the
+    /// last time one was applied to it, with `given` now, each by the name
+    /// it is given by. Gives what it says, and what the tree is to keep.
+    ///
+    /// - A property has the value that is given. Where none is, it has the
+    ///   one the tree kept, and where the tree kept none, its default.
+    /// - What the tree kept for a property the Treefile does not have any
+    ///   more is not used, and is not kept again.
+    /// - The value of a property that is sensitive is not kept: it is given
+    ///   each time, or is its default.
+    ///
+    /// # Errors
+    ///
+    /// As [`Treefile::load_with`].
+    pub fn resolve(
+        path: &Path,
+        kept: &[Setting],
+        given: &BTreeMap<String, String>,
+    ) -> Result<(Treefile, Vec<Setting>)> {
+        let properties = Treefile::properties(path)?;
+        let mut values = given.clone();
+        for property in &properties {
+            if let Some(setting) = kept.iter().find(|setting| setting.name == property.name) {
+                values
+                    .entry(property.name.clone())
+                    .or_insert_with(|| setting.value.clone());
+            }
+        }
+        let file = Treefile::load_with(path, &values)?;
+        let keep = properties
+            .iter()
+            .filter(|property| !property.sensitive)
+            .filter_map(|property| {
+                Some(Setting {
+                    name: property.name.clone(),
+                    kind: property.kind.as_str().to_string(),
+                    value: values.get(&property.name)?.clone(),
+                })
+            })
+            .collect();
+        Ok((file, keep))
+    }
+
+    /// What an evaluated Treefile says.
+    fn read(evaluated: Value) -> Result<Treefile> {
         let mut fields = Fields::new(evaluated, "the Treefile")?;
+        // what it was given is in what it says by now
+        fields.take("properties");
 
         let os = match fields.string("os")? {
             Some(text) => Some(text.parse::<Os>()?),

@@ -21,7 +21,25 @@ use std::{
 pub const STATE_APPLICATION_ID: i64 = 1_330_795_348;
 /// The version of the database's tables that this implementation reads and
 /// writes.
-pub const STATE_VERSION: i64 = 1;
+pub const STATE_VERSION: i64 = 2;
+/// The version before, which is read as it is, and made this one when it is
+/// opened to be changed: it has no `config` table.
+const STATE_VERSION_1: i64 = 1;
+/// The statements that make a database of version 1 one of version 2.
+pub const STATE_UPGRADE_1: &str = include_str!("../../sql/state-1-to-2.sql");
+/// The namespace of `config` that holds the values a Treefile was applied
+/// with.
+pub const PROPERTIES: &str = "properties";
+
+/// Something a tree was told, as its `config` table has it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Setting {
+    pub name: String,
+    /// What the value is written as: for a property, `String`, `Int`,
+    /// `Float`, `Boolean` or `unknown`.
+    pub kind: String,
+    pub value: String,
+}
 /// The statements that make the database's tables.
 pub const STATE_SCHEMA: &str = include_str!("../../sql/state.sql");
 
@@ -107,6 +125,8 @@ impl fmt::Display for Clash {
 #[derive(Debug)]
 pub struct State {
     pub(super) conn: Connection,
+    /// The version of the database's tables.
+    version: i64,
 }
 
 pub(super) fn db(error: rusqlite::Error) -> Error {
@@ -163,9 +183,38 @@ impl State {
             (Access::Writable, true) => OpenFlags::SQLITE_OPEN_READ_WRITE,
             (Access::Writable, false) => return State::create(path),
         };
-        let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        let mut conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
             .map_err(db)?;
+        // One of the version before is made this one where it may be
+        // written. Where it is only read it is read as it is: whoever reads
+        // a tree need not be who may change it.
+        if access == Access::Writable {
+            State::upgrade(&mut conn)?;
+        }
         State::checked(conn)
+    }
+
+    /// Make a database of the version before one of this version. One that
+    /// is no tree's, or of any other version, is left as it is, and is said
+    /// when it is checked.
+    fn upgrade(conn: &mut Connection) -> Result<()> {
+        let pragma = |conn: &Connection, name: &str| -> Result<i64> {
+            conn.pragma_query_value(None, name, |row| row.get(0))
+                .map_err(db)
+        };
+        if pragma(conn, "application_id")? != STATE_APPLICATION_ID
+            || pragma(conn, "user_version")? != STATE_VERSION_1
+        {
+            return Ok(());
+        }
+        let tx = conn.transaction().map_err(db)?;
+        // looked at again, now that nobody else is writing
+        if pragma(&tx, "user_version")? == STATE_VERSION_1 {
+            tx.execute_batch(STATE_UPGRADE_1).map_err(db)?;
+            tx.pragma_update(None, "user_version", STATE_VERSION)
+                .map_err(db)?;
+        }
+        tx.commit().map_err(db)
     }
 
     fn create(path: &Path) -> Result<State> {
@@ -208,7 +257,7 @@ impl State {
             return Err(invalid("the file is not a tree database"));
         }
         let version = pragma("user_version")?;
-        if version != STATE_VERSION {
+        if version != STATE_VERSION && version != STATE_VERSION_1 {
             return Err(Error::UnsupportedVersion(
                 u64::try_from(version).unwrap_or(u64::MAX),
             ));
@@ -225,14 +274,122 @@ impl State {
             "SELECT publisher, snapshot FROM trust LIMIT 0",
             "SELECT tx, seq, kind, target, dependents FROM tx_job LIMIT 0",
             "SELECT tx, seq, change, package, requested, frozen, done FROM tx_operation LIMIT 0",
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            (version == STATE_VERSION)
+                .then_some("SELECT namespace, name, type, value FROM config LIMIT 0"),
+        ) {
             conn.prepare(probe).map_err(|error| {
                 invalid(format!(
                     "the tables do not match the expected schema: {error}"
                 ))
             })?;
         }
-        Ok(State { conn })
+        Ok(State { conn, version })
+    }
+
+    /// What the tree was told in `namespace`, in the order of the names. A
+    /// database of the version before has none.
+    pub fn config(&self, namespace: &str) -> Result<Vec<Setting>> {
+        if self.version == STATE_VERSION_1 {
+            return Ok(Vec::new());
+        }
+        let mut read = self
+            .conn
+            .prepare("SELECT name, type, value FROM config WHERE namespace = ?1 ORDER BY name")
+            .map_err(db)?;
+        let rows = read
+            .query_map([namespace], |row| {
+                Ok(Setting {
+                    name: row.get(0)?,
+                    kind: row.get(1)?,
+                    value: row.get(2)?,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    /// Everything the tree was told, each with its namespace, in the order
+    /// of the namespaces and then of the names.
+    pub fn settings(&self) -> Result<Vec<(String, Setting)>> {
+        if self.version == STATE_VERSION_1 {
+            return Ok(Vec::new());
+        }
+        let mut read = self
+            .conn
+            .prepare("SELECT namespace, name, type, value FROM config ORDER BY namespace, name")
+            .map_err(db)?;
+        let rows = read
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    Setting {
+                        name: row.get(1)?,
+                        kind: row.get(2)?,
+                        value: row.get(3)?,
+                    },
+                ))
+            })
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    /// Tell the tree `setting` in `namespace`, in place of what it had
+    /// there of that name. The rest of the namespace is as it was.
+    pub fn set(&mut self, namespace: &str, setting: &Setting) -> Result<()> {
+        self.changeable()?;
+        self.conn
+            .execute(
+                "INSERT INTO config (namespace, name, type, value) VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (namespace, name) DO UPDATE SET type = excluded.type, value = excluded.value",
+                [namespace, &setting.name, &setting.kind, &setting.value],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    /// Take out what the tree was told in `namespace` by `name`: whether
+    /// there was anything.
+    pub fn unset(&mut self, namespace: &str, name: &str) -> Result<bool> {
+        self.changeable()?;
+        let gone = self
+            .conn
+            .execute(
+                "DELETE FROM config WHERE namespace = ?1 AND name = ?2",
+                [namespace, name],
+            )
+            .map_err(db)?;
+        Ok(gone > 0)
+    }
+
+    /// A database of the version before has no `config` to write to, and
+    /// is one only where it was opened to be read.
+    fn changeable(&self) -> Result<()> {
+        match self.version == STATE_VERSION_1 {
+            true => Err(invalid(
+                "the database is of an older version, and was not opened to be changed",
+            )),
+            false => Ok(()),
+        }
+    }
+
+    /// Make what the tree was told in `namespace` be `settings`, and
+    /// nothing else: what it had there and is not among them is gone.
+    pub fn set_config(&mut self, namespace: &str, settings: &[Setting]) -> Result<()> {
+        self.changeable()?;
+        let tx = self.conn.transaction().map_err(db)?;
+        tx.execute("DELETE FROM config WHERE namespace = ?1", [namespace])
+            .map_err(db)?;
+        for setting in settings {
+            tx.execute(
+                "INSERT INTO config (namespace, name, type, value) VALUES (?1, ?2, ?3, ?4)",
+                [namespace, &setting.name, &setting.kind, &setting.value],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
     }
 
     /// What is installed, as the solver takes it, in the order of the names:

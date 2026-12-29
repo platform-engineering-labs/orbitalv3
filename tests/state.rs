@@ -1573,3 +1573,108 @@ fn a_database_is_read_by_everybody_and_made_only_to_be_changed() {
     assert_eq!(code(State::open(&path, Access::ReadOnly)), "invalid-tree");
     assert_eq!(code(State::open(&path, Access::Writable)), "invalid-tree");
 }
+
+/// A database of the version before has every table but `config`. It is
+/// read as it is, and made this version when it is opened to be changed.
+#[test]
+fn a_database_of_the_version_before_is_read_and_then_upgraded() {
+    use orbital::tree::{Access, PROPERTIES, STATE_VERSION, Setting, State};
+    let dir = tempfile::tempdir().unwrap();
+    let schema = |path: &std::path::Path| -> Vec<String> {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let mut read = conn
+            .prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
+            .unwrap();
+        let rows = read.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    let version = |path: &std::path::Path| -> i64 {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        conn.pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap()
+    };
+    // one as it is made now
+    let new = dir.path().join("new.db");
+    drop(State::open(&new, Access::Writable).unwrap());
+    assert_eq!(version(&new), STATE_VERSION);
+
+    // and one as it was made before: without the table, and saying so
+    let old = dir.path().join("old.db");
+    drop(State::open(&old, Access::Writable).unwrap());
+    {
+        let conn = rusqlite::Connection::open(&old).unwrap();
+        conn.execute_batch("DROP TABLE config; PRAGMA user_version = 1;")
+            .unwrap();
+    }
+    // read as it is: it keeps nothing, and is not changed by being read
+    let reader = State::open(&old, Access::ReadOnly).unwrap();
+    assert_eq!(reader.config(PROPERTIES).unwrap(), []);
+    assert_eq!(reader.installed().unwrap().len(), 0);
+    drop(reader);
+    assert_eq!(version(&old), 1);
+
+    // opened to be changed, it is this version, with the same tables as
+    // one that was made so
+    let mut state = State::open(&old, Access::Writable).unwrap();
+    assert_eq!(version(&old), STATE_VERSION);
+    assert_eq!(schema(&old), schema(&new));
+    let settings = [
+        Setting {
+            name: "channel".to_string(),
+            kind: "String".to_string(),
+            value: "beta".to_string(),
+        },
+        Setting {
+            name: "reversible".to_string(),
+            kind: "Int".to_string(),
+            value: "9".to_string(),
+        },
+    ];
+    state.set_config(PROPERTIES, &settings).unwrap();
+    // each namespace is its own
+    state.set_config("other", &settings[..1]).unwrap();
+    assert_eq!(state.config(PROPERTIES).unwrap(), settings);
+    // what a namespace is set to is all it has
+    state.set_config(PROPERTIES, &settings[1..]).unwrap();
+    assert_eq!(state.config(PROPERTIES).unwrap(), settings[1..]);
+    assert_eq!(state.config("other").unwrap(), settings[..1]);
+    assert_eq!(state.config("none").unwrap(), []);
+
+    // one is set and unset alone, and the rest are as they were
+    let channel = Setting {
+        name: "channel".to_string(),
+        kind: "String".to_string(),
+        value: "dev".to_string(),
+    };
+    state.set(PROPERTIES, &channel).unwrap();
+    state.set("other", &channel).unwrap();
+    assert_eq!(
+        state.config(PROPERTIES).unwrap(),
+        [channel.clone(), settings[1].clone()]
+    );
+    assert_eq!(
+        state.config("other").unwrap(),
+        std::slice::from_ref(&channel)
+    );
+    assert!(state.unset(PROPERTIES, "reversible").unwrap());
+    assert!(!state.unset(PROPERTIES, "reversible").unwrap());
+    assert!(!state.unset("none", "channel").unwrap());
+    // all of it, by namespace and then by name
+    assert_eq!(
+        state.settings().unwrap(),
+        [
+            ("other".to_string(), channel.clone()),
+            (PROPERTIES.to_string(), channel.clone())
+        ]
+    );
+
+    // a version that is neither is refused, to read and to change
+    {
+        let conn = rusqlite::Connection::open(&old).unwrap();
+        conn.execute_batch("PRAGMA user_version = 3;").unwrap();
+    }
+    for access in [Access::ReadOnly, Access::Writable] {
+        let error = State::open(&old, access).unwrap_err();
+        assert_eq!(pelz::Code::code(&error), "unsupported-version");
+    }
+}

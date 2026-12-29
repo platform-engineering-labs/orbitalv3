@@ -1027,3 +1027,236 @@ fn ops_acts_on_the_tree_it_is_in() {
     let back = run(&inside, &["tree", "switch", "default"]);
     assert!(!back.err.contains("does not contain ops"), "{}", back.err);
 }
+
+/// A Treefile's properties are options of the command that takes it, and
+/// the tree keeps what it was applied with.
+#[test]
+fn a_treefile_takes_properties_as_options() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("tree");
+    let file = home.path().join("Treefile");
+    let write = |more: &str| {
+        std::fs::write(
+            &file,
+            format!(
+                r##"extends "orbital:/treefile.pkl"
+
+properties: Props
+
+class Props {{
+  /// How many transactions can be reversed.
+  reversible: UInt16 = 5
+
+  /// Whether keys are checked without looking them up.
+  offline: Boolean = false
+
+  /// The channel to install from.
+  @Flag {{ name = "release-channel" }}
+  channel: "stable"|"beta" = "stable"
+{more}}}
+
+os = "linux"
+arch = "arm64"
+reversible = properties.reversible
+security = if (properties.offline) "offline" else "default"
+
+repositories {{
+  new {{
+    address = "file://{}/repo/a.example/main"
+    channels {{ properties.channel }}
+  }}
+}}
+
+packages {{}}
+"##,
+                home.path().display()
+            ),
+        )
+        .unwrap();
+    };
+    write("");
+    let (tree, treefile) = (root.to_str().unwrap(), file.to_str().unwrap());
+    let apply = |more: &[&str]| {
+        let mut args = vec!["--json", "--yes", "--tree", tree, "apply", treefile];
+        args.extend_from_slice(more);
+        ops(home.path(), &args)
+    };
+    let config = || {
+        json(&ops(
+            home.path(),
+            &["--json", "--tree", tree, "tree", "config"],
+        ))
+    };
+    let channels = || {
+        json(&ops(
+            home.path(),
+            &["--json", "--tree", tree, "repo", "list"],
+        ))["repositories"][0]["channels"]
+            .clone()
+    };
+
+    // they are listed in the help of the command, for this Treefile
+    let help = ops(home.path(), &["apply", treefile, "--help"]).out;
+    assert!(help.contains("Treefile Properties:"), "{help}");
+    assert!(help.contains("--release-channel <VALUE>"), "{help}");
+    assert!(
+        help.contains("How many transactions can be reversed. [default: 5]"),
+        "{help}"
+    );
+    assert!(help.contains("--offline[=<BOOL>]"), "{help}");
+    // and not in the help of a command with no Treefile to read
+    let none = ops(home.path(), &["apply", "nowhere/Treefile", "--help"]).out;
+    assert!(!none.contains("Treefile Properties:"), "{none}");
+
+    // with nothing given, its defaults
+    let made = apply(&[]);
+    assert_eq!(made.code, 0, "{}{}", made.out, made.err);
+    assert_eq!(config()["reversible"], 5);
+    assert_eq!(channels(), serde_json::json!(["stable"]));
+
+    // what is given is what it says
+    let given = apply(&["--reversible", "9", "--offline", "--release-channel=beta"]);
+    assert_eq!(given.code, 0, "{}{}", given.out, given.err);
+    assert_eq!(config()["reversible"], 9);
+    assert_eq!(config()["security"], "offline");
+    assert_eq!(channels(), serde_json::json!(["beta"]));
+
+    // and is kept: given nothing, or one of them, the rest are as they were
+    assert_eq!(apply(&["--offline=false"]).code, 0);
+    assert_eq!(config()["reversible"], 9);
+    assert_eq!(config()["security"], "default");
+    assert_eq!(channels(), serde_json::json!(["beta"]));
+
+    // a value that will not do is refused, and the tree is as it was
+    for (bad, code) in [
+        (&["--reversible", "70000"][..], "pkl"),
+        (&["--reversible", "many"], "invalid-treefile"),
+        (&["--release-channel", "nightly"], "pkl"),
+        (&["--offline=perhaps"], "invalid-treefile"),
+    ] {
+        let refused = apply(bad);
+        assert_eq!(refused.code, 1, "{bad:?}");
+        assert_eq!(json(&refused)["error"]["code"], code, "{bad:?}");
+    }
+    assert_eq!(config()["reversible"], 9);
+    // one it does not have is no option at all
+    assert_eq!(apply(&["--chanel", "beta"]).code, 2);
+
+    // what the tree keeps is set and unset by hand too, and is listed
+    let set = |more: &[&str]| {
+        let mut args = vec!["--json", "--tree", tree];
+        args.extend_from_slice(more);
+        ops(home.path(), &args)
+    };
+    let kept = || -> Vec<String> {
+        json(&ops(
+            home.path(),
+            &["--json", "--tree", tree, "cfg", "show"],
+        ))["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| {
+                format!(
+                    "{}.{}:{}={}",
+                    one["namespace"].as_str().unwrap(),
+                    one["name"].as_str().unwrap(),
+                    one["type"].as_str().unwrap(),
+                    one["value"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        kept(),
+        [
+            "properties.offline:Boolean=false",
+            "properties.release-channel:String=beta",
+            "properties.reversible:Int=9"
+        ]
+    );
+    let done = set(&["cfg", "set", "properties.reversible", "3"]);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(
+        json(&done),
+        serde_json::json!({"namespace": "properties", "name": "reversible", "type": "Int", "value": "3"})
+    );
+    // one of another namespace is kept beside them, and is nothing to a
+    // Treefile
+    assert_eq!(
+        set(&["cfg", "set", "site.owner", "ops", "--type", "string"]).code,
+        0
+    );
+    assert_eq!(set(&["cfg", "set", "site.count", "12"]).code, 0);
+    assert_eq!(
+        json(&set(&["cfg", "unset", "properties.release-channel"]))["removed"],
+        true
+    );
+    assert_eq!(
+        json(&set(&["cfg", "unset", "properties.release-channel"]))["removed"],
+        false
+    );
+    assert_eq!(
+        kept(),
+        [
+            "properties.offline:Boolean=false",
+            "properties.reversible:Int=3",
+            "site.count:Int=12",
+            "site.owner:String=ops"
+        ]
+    );
+    // shown whole, by a namespace, and one alone: which is said by itself
+    let shown = |key: &str| json(&set(&["cfg", "show", key]))["settings"].clone();
+    assert_eq!(shown("site").as_array().unwrap().len(), 2);
+    assert_eq!(shown("site.owner")[0]["value"], "ops");
+    assert_eq!(shown("nothing").as_array().unwrap().len(), 0);
+    assert_eq!(
+        ops(home.path(), &["--tree", tree, "cfg", "show", "site.owner"]).out,
+        "ops\n"
+    );
+    let all = ops(home.path(), &["--tree", tree, "cfg", "show"]).out;
+    assert!(
+        all.contains("site.count") && all.contains("properties.reversible"),
+        "{all}"
+    );
+    // one that was asked for and is not set is an error
+    let unset = set(&["cfg", "show", "site.nothing"]);
+    assert_eq!(unset.code, 1);
+    assert_eq!(json(&unset)["error"]["code"], "usage");
+
+    // a value that is not what was said, and a name that is not one
+    assert_eq!(
+        set(&["cfg", "set", "site.count", "x", "--type", "int"]).code,
+        1
+    );
+    for bad in ["nodot", ".name", "space.", "a b.c"] {
+        let refused = set(&["cfg", "set", bad, "x"]);
+        assert_eq!(json(&refused)["error"]["code"], "usage", "{bad}");
+    }
+    // the Treefile is applied with what was set, and its default for what
+    // was unset: and what is of another namespace stays
+    assert_eq!(apply(&[]).code, 0);
+    assert_eq!(config()["reversible"], 3);
+    assert_eq!(channels(), serde_json::json!(["stable"]));
+    assert!(kept().contains(&"site.owner:String=ops".to_string()));
+
+    // with what was kept left out, the defaults again
+    assert_eq!(apply(&["--reset-properties"]).code, 0);
+    assert_eq!(config()["reversible"], 5);
+    assert_eq!(channels(), serde_json::json!(["stable"]));
+
+    // a property with the name of an option of ops is refused
+    write("\n  /// What the tree is called.\n  name: String = \"main\"\n");
+    let clash = apply(&[]);
+    assert_eq!(clash.code, 1);
+    let said = json(&clash)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        said.contains("property `name`") && said.contains("--name"),
+        "{said}"
+    );
+    write("\n  /// Whether to print JSON.\n  json: Boolean = false\n");
+    assert_eq!(json(&apply(&[]))["error"]["code"], "usage");
+}

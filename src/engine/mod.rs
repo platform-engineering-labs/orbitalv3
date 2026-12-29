@@ -54,11 +54,13 @@ pub use query::Query;
 pub use read::PackageStatus;
 pub use releases::{PackageChange, Release, Releases, Standing};
 pub use repos::{Listed, TrustedRepository, View};
-pub use treefile::Treefile;
+pub use treefile::{Property, PropertyKind, Treefile, amending_module, asking_module, module_uri};
 
 // what looking at a tree finds, and what putting it right did
 #[cfg(unix)]
 pub use crate::tree::{Fault, Issue, Repaired, Unrepaired};
+// what a tree is told, and the namespace of what a Treefile is applied with
+pub use crate::tree::{PROPERTIES, Setting};
 // what a program gives the engine, and what it hears, which are a tree's
 pub use crate::tree::{
     Backends, Event, Fetcher, Progress, Provided, RefreshReport, Remote, RepositoryRefresh,

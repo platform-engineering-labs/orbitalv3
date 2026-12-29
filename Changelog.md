@@ -3,6 +3,35 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## Unreleased
+
+Added:
+
+- **A Treefile can take properties**, so that one Treefile makes more than one tree. It
+  extends `orbital:/treefile.pkl` and declares them as the members of a class `Props`, each
+  with its type, constraints, default and doc comment, and reads them as
+  `properties.<name>`. Treefiles that amend the schema are as they were.
+- **Each property is an option of `ops apply`, `ops plan apply` and `ops tree upgrade`** for
+  that Treefile: `ops apply --channel beta`. `--help` lists them with what the Treefile says
+  of each. A property named as an option of `ops` is refused.
+- **A tree remembers the values it was applied with** and uses them again when an option is
+  not given. `--reset-properties` ignores them. A property marked `@Sensitive` is not
+  remembered.
+- **`ops cfg`** shows and changes what a tree remembers by hand. `ops cfg set
+  properties.channel beta` is used the next time a Treefile is applied without `--channel`,
+  `ops cfg unset properties.channel` makes it the Treefile's default again, and `ops cfg show`
+  lists everything, one namespace, or one value.
+- In the library: `Orbital::set`, `Orbital::unset`, `Orbital::settings`,
+  `Treefile::properties`, `Treefile::load_with`, `Treefile::resolve`,
+  `Open::with_treefile_at`, `Orbital::treefile_at`, `Orbital::properties` and
+  `Orbital::keep_properties`.
+
+Changed:
+
+- **A tree's database is version 2**, with a `config` table for what a tree is told. A tree
+  from before is read as it is, and upgraded the first time it is opened to be changed.
+  **An `ops` older than this cannot open a tree once a newer one has changed it.**
+
 ## v0.13.0 - 2026-12-29
 
 Added:

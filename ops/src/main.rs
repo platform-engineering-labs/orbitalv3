@@ -9,6 +9,7 @@ mod commands;
 mod out;
 mod progress;
 mod prompt;
+mod properties;
 mod v2;
 
 use std::process::ExitCode;
@@ -142,12 +143,18 @@ impl log::Log for Logger {
 
 fn main() -> ExitCode {
     use clap::{FromArgMatches, parser::ValueSource};
-    let matches = cli::command().get_matches();
+    // A Treefile's properties are options of the command that takes it, so
+    // it is read before the command line is.
+    let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let (command, conflict) = properties::with_options(cli::command(), &arguments);
+    let matches = command.get_matches_from(&arguments);
     let mut cli = match cli::Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(error) => error.exit(),
     };
     cli.tree_was_said = matches.value_source("tree") == Some(ValueSource::CommandLine);
+    cli.properties = properties::values(&matches);
+    cli.property_conflict = conflict;
     let level = match cli.verbose {
         0 => log::LevelFilter::Warn,
         1 => log::LevelFilter::Info,

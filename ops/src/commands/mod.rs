@@ -44,6 +44,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         | Command::Info { .. }
         | Command::Contents { .. }
         | Command::Refresh
+        | Command::Cfg { .. }
         | Command::Cache { .. } => packages::run(cli, out),
         Command::Tree { command } => trees::run(cli, out, command),
         Command::Transaction { command } => transactions::run(cli, out, command),

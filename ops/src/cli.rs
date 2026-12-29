@@ -41,6 +41,13 @@ pub struct Cli {
     /// or not at all: it is then passed on as it was where ops runs again.
     #[arg(skip)]
     pub tree_was_said: bool,
+    /// The values of the Treefile's properties that were given, each by its
+    /// property's name: see `properties.rs`.
+    #[arg(skip)]
+    pub properties: std::collections::BTreeMap<String, String>,
+    /// Why the Treefile cannot be used with this command, if it cannot.
+    #[arg(skip)]
+    pub property_conflict: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -61,6 +68,10 @@ pub enum Command {
     /// The tree is created if it does not exist. Its repositories are set to the
     /// Treefile's, and packages are installed and removed until the tree has exactly the
     /// packages the Treefile lists, plus their dependencies.
+    ///
+    /// A Treefile may declare properties, and each is an option here: run this with --help
+    /// and the Treefile to list them. The tree remembers the values it was applied with,
+    /// and uses them again when an option is not given.
     Apply {
         /// Path to the Treefile, or - to read it from standard input.
         #[arg(default_value = "Treefile")]
@@ -68,6 +79,10 @@ pub enum Command {
         /// Name to register the tree under if it is created [default: default].
         #[arg(long)]
         name: Option<String>,
+        /// Ignore the property values the tree remembers: properties not given use the
+        /// Treefile's defaults.
+        #[arg(long)]
+        reset_properties: bool,
     },
     /// Download package archives to a directory without installing them.
     Fetch(Fetch),
@@ -97,6 +112,14 @@ pub enum Command {
     },
     /// Refresh package metadata from the tree's repositories.
     Refresh,
+    /// Show and change what the tree remembers.
+    ///
+    /// A tree remembers values under NAMESPACE.NAME, where the namespace says what a value
+    /// is for. `properties` holds the values of the tree's Treefile properties.
+    Cfg {
+        #[command(subcommand)]
+        command: Cfg,
+    },
     /// Manage trees (package installation roots).
     Tree {
         #[command(subcommand)]
@@ -273,10 +296,17 @@ pub enum Plan {
     /// Preview an update.
     Update(Names),
     /// Preview applying a Treefile.
+    ///
+    /// The Treefile's properties are options here, as for `ops apply`. Nothing is
+    /// remembered by a preview.
     Apply {
         /// Path to the Treefile, or - to read it from standard input.
         #[arg(default_value = "Treefile")]
         file: PathBuf,
+        /// Ignore the property values the tree remembers: properties not given use the
+        /// Treefile's defaults.
+        #[arg(long)]
+        reset_properties: bool,
     },
     /// Preview reversing a transaction.
     Reverse {
@@ -302,6 +332,56 @@ pub struct Fetch {
     /// Refresh repository metadata first.
     #[arg(long)]
     pub refresh: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Cfg {
+    /// Show what the tree remembers: all of it, one namespace, or one value
+    ///
+    ///   ops cfg show
+    ///   ops cfg show properties
+    ///   ops cfg show properties.channel
+    #[command(verbatim_doc_comment)]
+    Show {
+        /// What to show, as NAMESPACE or NAMESPACE.NAME [default: everything].
+        #[arg(value_name = "NAMESPACE[.NAME]")]
+        key: Option<String>,
+    },
+    /// Remember a value in the tree, under NAMESPACE.NAME
+    ///
+    /// In `properties` it is the value of a Treefile property: one that is set is used the
+    /// next time a Treefile is applied without that option.
+    ///
+    ///   ops cfg set properties.channel beta
+    #[command(verbatim_doc_comment)]
+    Set {
+        /// What to set, as NAMESPACE.NAME.
+        #[arg(value_name = "NAMESPACE.NAME")]
+        key: String,
+        /// The value.
+        value: String,
+        /// What the value is [default: what it was set as before, or what it looks like].
+        #[arg(long = "type", value_enum, value_name = "TYPE")]
+        kind: Option<ValueType>,
+    },
+    /// Forget a value the tree remembers, under NAMESPACE.NAME.
+    ///
+    /// A Treefile property that is unset uses the Treefile's default the next time it is
+    /// applied without that option.
+    Unset {
+        /// What to forget, as NAMESPACE.NAME.
+        #[arg(value_name = "NAMESPACE.NAME")]
+        key: String,
+    },
+}
+
+/// What a value that is set is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ValueType {
+    String,
+    Int,
+    Float,
+    Boolean,
 }
 
 #[derive(Debug, Subcommand)]
@@ -736,6 +816,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "transaction",
             "refresh",
             "cache",
+            "cfg",
         ],
     ),
     ("Query packages", &["list", "status", "info", "contents"]),

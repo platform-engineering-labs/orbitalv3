@@ -30,11 +30,13 @@ use crate::{
     repository::{Channel, RepositoryName},
     solve::Installed,
     tree::{
-        Access, Cleaned, Progress, RefreshReport, Registry, Remote, State, Status, Transaction,
-        TransactionId, Tree, TreeConfig, TrustEntry, become_owner, is_tree, tree_of, user_dir,
+        Access, Cleaned, PROPERTIES, Progress, RefreshReport, Registry, Remote, Setting, State,
+        Status, Transaction, TransactionId, Tree, TreeConfig, TrustEntry, become_owner, is_tree,
+        tree_of, user_dir,
     },
 };
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::{
     cell::OnceCell,
     ffi::OsString,
@@ -456,6 +458,12 @@ impl Open {
     /// - **The trust list is made to be the file's repositories,** whatever
     ///   repositories were given otherwise.
     ///
+    /// The Treefile at `path` is evaluated with the values of its
+    /// properties: those `given`, each by the name it is given by, and for
+    /// the rest those the tree kept from the last time, or with `forget`
+    /// none of those. What it was evaluated with is kept by the tree, in
+    /// place of what it kept: see [`Treefile::resolve`].
+    ///
     /// # Errors
     ///
     /// What [`Open::init`] and [`Open::open`] give;
@@ -463,6 +471,28 @@ impl Open {
     /// than the file says, or the machine's is not one a tree may be for;
     /// and [`Error::UnfinishedTransaction`] where the tree has a
     /// transaction open, with nothing changed.
+    pub fn with_treefile_at(
+        self,
+        path: &Path,
+        given: &BTreeMap<String, String>,
+        forget: bool,
+    ) -> Result<(Orbital, Treefile)> {
+        let root = self.root()?;
+        // what the tree kept is read before it is opened, since what the
+        // Treefile says is what it is opened with
+        let kept = match is_tree(&root) && !forget {
+            true => kept_properties(&root)?,
+            false => Vec::new(),
+        };
+        let (file, keep) = Treefile::resolve(path, &kept, given)?;
+        let orbital = self.with_treefile(&file)?;
+        orbital.tree.state()?.set_config(PROPERTIES, &keep)?;
+        Ok((orbital, file))
+    }
+
+    /// Make the tree, or open it, and make it be what `file` says: see
+    /// [`Open::with_treefile_at`], which this is for a Treefile that was
+    /// read already.
     pub fn with_treefile(mut self, file: &Treefile) -> Result<Orbital> {
         // said before a tree is made or anything of one is changed
         file.validate()?;
@@ -622,6 +652,15 @@ fn reconcile(state: &mut State, declared: &[TrustEntry]) -> Result<()> {
         log::info!("tree repositories: {} {}", change.done, change.repository);
     }
     Ok(())
+}
+
+/// The values the tree at `root` kept from the last Treefile that was
+/// applied to it, read without opening the tree.
+fn kept_properties(root: &Path) -> Result<Vec<Setting>> {
+    let path = root
+        .join(crate::tree::DATA_DIR)
+        .join(crate::tree::STATE_FILE);
+    State::open(&path, Access::ReadOnly)?.config(PROPERTIES)
 }
 
 /// The contents of an archive, given only where a file is the one that was
@@ -903,6 +942,71 @@ impl Orbital {
                 error => format!("its package could not be fetched: {error}"),
             })
         })
+    }
+
+    // --- what a tree is told ---
+
+    /// Everything the tree was told that is no package and no repository,
+    /// each with its namespace, in the order of the namespaces and then of
+    /// the names: see [`State::settings`].
+    pub fn settings(&self) -> Result<Vec<(String, Setting)>> {
+        self.tree.state()?.settings()
+    }
+
+    /// Tell the tree `setting` in `namespace`, in place of what it had
+    /// there of that name. In the namespace [`PROPERTIES`] it is the value
+    /// of a property, which the next Treefile that is applied has where it
+    /// is given none.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ReadOnly`] if the tree was opened to read.
+    pub fn set(&mut self, namespace: &str, setting: &Setting) -> Result<()> {
+        self.tree.writable()?;
+        self.tree.state()?.set(namespace, setting)
+    }
+
+    /// Take out what the tree was told in `namespace` by `name`: whether
+    /// there was anything.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ReadOnly`] if the tree was opened to read.
+    pub fn unset(&mut self, namespace: &str, name: &str) -> Result<bool> {
+        self.tree.writable()?;
+        self.tree.state()?.unset(namespace, name)
+    }
+
+    // --- what a Treefile was applied with ---
+
+    /// The values the tree kept from the last Treefile that was applied to
+    /// it, in the order of their names.
+    pub fn properties(&self) -> Result<Vec<Setting>> {
+        self.tree.state()?.config(PROPERTIES)
+    }
+
+    /// Make the values the tree keeps be `settings`, and nothing else: what
+    /// [`Open::with_treefile_at`] does, for a Treefile that was evaluated
+    /// by [`Treefile::resolve`] and applied another way.
+    pub fn keep_properties(&mut self, settings: &[Setting]) -> Result<()> {
+        self.tree.writable()?;
+        self.tree.state()?.set_config(PROPERTIES, settings)
+    }
+
+    /// Evaluate the Treefile at `path` as applying it to this tree would,
+    /// with the values `given` and those the tree kept, and keep nothing:
+    /// see [`Treefile::resolve`]. This is to see what applying it would do.
+    pub fn treefile_at(
+        &self,
+        path: &Path,
+        given: &BTreeMap<String, String>,
+        forget: bool,
+    ) -> Result<Treefile> {
+        let kept = match forget {
+            true => Vec::new(),
+            false => self.properties()?,
+        };
+        Ok(Treefile::resolve(path, &kept, given)?.0)
     }
 
     // --- reading ---

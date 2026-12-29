@@ -11,7 +11,9 @@ use crate::{
 };
 use orbital::{
     Platform, Reference, Request,
-    engine::{Dependents, InstallTarget, Orbital, Proposal, Treefile, foundation::on_behalf},
+    engine::{
+        Dependents, InstallTarget, Orbital, PropertyKind, Proposal, Setting, foundation::on_behalf,
+    },
 };
 use serde_json::{Value, json};
 
@@ -50,17 +52,33 @@ fn refreshed(out: &Out, orbital: &mut Orbital) -> Result<()> {
 }
 
 /// The Treefile at `file`, or the one on standard input for `-`.
-pub(super) fn treefile(file: &std::path::Path) -> Result<Treefile> {
-    if file.as_os_str() != "-" {
-        return Ok(Treefile::load(file)?);
+pub(super) fn treefile_path(file: &std::path::Path) -> Result<std::path::PathBuf> {
+    Ok(crate::properties::path_of(file)?)
+}
+
+/// The namespace and the name of what is set, from `NAMESPACE.NAME`: the
+/// namespace is what is before the first `.`.
+fn key_of(key: &str) -> Result<(&str, &str)> {
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    match key.split_once('.') {
+        Some((namespace, name)) if plain(namespace) && plain(name) => Ok((namespace, name)),
+        _ => Err(crate::Failure::Usage(format!(
+            "{key:?} is not NAMESPACE.NAME: letters, digits, `-` and `_`, with a `.` between the two, as in properties.channel"
+        ))),
     }
-    // it is kept as a file for as long as it is read
-    let mut text = String::new();
-    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
-    let kept = tempfile::tempdir()?;
-    let path = kept.path().join("Treefile");
-    std::fs::write(&path, text)?;
-    Ok(Treefile::load(&path)?)
+}
+
+/// Refuse a Treefile that has a property named as an option of ops is.
+pub(super) fn no_conflict(cli: &Cli) -> Result<()> {
+    match &cli.property_conflict {
+        Some(conflict) => Err(crate::Failure::Usage(conflict.clone())),
+        None => Ok(()),
+    }
 }
 
 /// Register a tree that was just created, under the name that was given or
@@ -117,11 +135,20 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             let proposal = orbital.propose_update(&names(&update.packages)?)?;
             carry_out(cli, out, &mut orbital, &proposal)
         }
-        Command::Apply { file, name } => {
-            let file = treefile(file)?;
+        Command::Apply {
+            file,
+            name,
+            reset_properties,
+        } => {
+            no_conflict(cli)?;
+            let path = treefile_path(file)?;
             let open = super::tree(cli, out);
             let created = !open.ready();
-            let mut orbital = open.writable().switch_user().with_treefile(&file)?;
+            let (mut orbital, file) = open.writable().switch_user().with_treefile_at(
+                &path,
+                &cli.properties,
+                *reset_properties,
+            )?;
             // A tree that was just created is registered, as `tree init` does.
             // The registry is the user's: what sudo runs registers nothing.
             if created && !on_behalf() {
@@ -140,7 +167,18 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     orbital.propose_remove(&names(&remove.packages)?, dependents(remove))?
                 }
                 Plan::Update(update) => orbital.propose_update(&names(&update.packages)?)?,
-                Plan::Apply { file } => orbital.propose_treefile(&treefile(file)?)?,
+                Plan::Apply {
+                    file,
+                    reset_properties,
+                } => {
+                    no_conflict(cli)?;
+                    let file = orbital.treefile_at(
+                        &treefile_path(file)?,
+                        &cli.properties,
+                        *reset_properties,
+                    )?;
+                    orbital.propose_treefile(&file)?
+                }
                 Plan::Reverse { id } => orbital.propose_reversal(&parse(id)?)?,
             };
             show(out, &proposal);
@@ -511,6 +549,125 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             out.say(contents_json(&manifest), |out| {
                 contents_text(out, &manifest)
             });
+            Ok(())
+        }
+        Command::Cfg {
+            command: cli::Cfg::Show { key },
+        } => {
+            // all of it, one namespace, or one value
+            let wanted = match key.as_deref() {
+                None => None,
+                Some(key) if key.contains('.') => {
+                    let (namespace, name) = key_of(key)?;
+                    Some((namespace, Some(name)))
+                }
+                Some(namespace) => {
+                    // held to what the namespace of a key is
+                    key_of(&format!("{namespace}.x"))?;
+                    Some((namespace, None))
+                }
+            };
+            let settings: Vec<(String, Setting)> = reading(cli, out)?
+                .settings()?
+                .into_iter()
+                .filter(|(namespace, setting)| match wanted {
+                    None => true,
+                    Some((of, name)) => {
+                        namespace == of && name.is_none_or(|name| name == setting.name)
+                    }
+                })
+                .collect();
+            // one that was asked for by its name and is not there is said
+            if let (Some((namespace, Some(name))), true) = (wanted, settings.is_empty()) {
+                return Err(crate::Failure::Usage(format!(
+                    "{namespace}.{name} is not set"
+                )));
+            }
+            out.say(
+                json!({"settings": settings.iter().map(|(namespace, setting)| json!({
+                    "namespace": namespace,
+                    "name": setting.name,
+                    "type": setting.kind,
+                    "value": setting.value,
+                })).collect::<Vec<_>>()}),
+                |out| match (settings.is_empty(), wanted) {
+                    (true, _) => "Nothing is set".to_string(),
+                    // one value, asked for by its name, is said alone
+                    (false, Some((_, Some(_)))) => settings[0].1.value.clone(),
+                    (false, _) => out.table(
+                        &["name", "type", "value"],
+                        settings
+                            .iter()
+                            .map(|(namespace, setting)| {
+                                vec![
+                                    format!("{namespace}.{}", setting.name),
+                                    setting.kind.clone(),
+                                    setting.value.clone(),
+                                ]
+                            })
+                            .collect(),
+                    ),
+                },
+            );
+            Ok(())
+        }
+        Command::Cfg {
+            command: cli::Cfg::Set { key, value, kind },
+        } => {
+            let (namespace, name) = key_of(key)?;
+            let mut orbital = changing(cli, out)?;
+            // What it is: as was said, or as it was set before, or as the
+            // value looks.
+            let before = orbital
+                .settings()?
+                .into_iter()
+                .find(|(of, setting)| of == namespace && setting.name == name)
+                .map(|(_, setting)| PropertyKind::of(&setting.kind));
+            let said = kind.map(|kind| match kind {
+                cli::ValueType::String => PropertyKind::String,
+                cli::ValueType::Int => PropertyKind::Int,
+                cli::ValueType::Float => PropertyKind::Float,
+                cli::ValueType::Boolean => PropertyKind::Boolean,
+            });
+            let kind = said
+                .or(before.filter(|kind| *kind != PropertyKind::Unknown))
+                .filter(|kind| kind.fits(value) || said.is_some())
+                .unwrap_or_else(|| PropertyKind::looks(value));
+            if !kind.fits(value) {
+                return Err(crate::Failure::Usage(format!(
+                    "{value:?} is not {}",
+                    match kind {
+                        PropertyKind::Int => "an integer",
+                        PropertyKind::Float => "a number",
+                        _ => "true or false",
+                    }
+                )));
+            }
+            let setting = Setting {
+                name: name.to_string(),
+                kind: kind.as_str().to_string(),
+                value: value.clone(),
+            };
+            orbital.set(namespace, &setting)?;
+            out.did(
+                json!({"namespace": namespace, "name": name, "type": setting.kind, "value": value}),
+                |_| format!("Set {namespace}.{name} to {value}"),
+            );
+            Ok(())
+        }
+        Command::Cfg {
+            command: cli::Cfg::Unset { key },
+        } => {
+            let (namespace, name) = key_of(key)?;
+            let mut orbital = changing(cli, out)?;
+            let removed = orbital.unset(namespace, name)?;
+            out.did(
+                json!({"namespace": namespace, "name": name, "removed": removed}),
+                |_| match removed {
+                    true => format!("Unset {namespace}.{name}"),
+                    false => format!("{namespace}.{name} was not set"),
+                },
+            );
             Ok(())
         }
         Command::Refresh => {

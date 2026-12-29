@@ -1497,6 +1497,273 @@ mod obtaining {
         }
     }
 
+    /// A Treefile that takes properties, with `more` among them.
+    fn with_properties(dir: &Path, more: &str) -> PathBuf {
+        let text = format!(
+            r##"extends "orbital:/treefile.pkl"
+
+properties: Props
+
+class Props {{
+  /// The channel to install from.
+  channel: "stable"|"beta" = "stable"
+
+  /// Whether the tool is installed too.
+  tool: Boolean = false
+
+  /// How many transactions can be reversed.
+  reversible: UInt16 = 5
+
+  /// The version of the app. Left out, the newest.
+  @Flag {{ name = "app-version" }}
+  appVersion: String(matches(Regex(#"\d+\.\d+\.\d+"#)))?
+
+  /// What the private repository is fetched with.
+  @Sensitive {{}}
+  token: String?
+{more}}}
+
+os = "linux"
+arch = "arm64"
+reversible = properties.reversible
+
+repositories {{
+  new {{
+    address = "https://r.example/a.example/main"
+    channels {{ properties.channel }}
+    when (properties.token != null) {{ fetchCredential = "token" }}
+  }}
+}}
+
+packages {{
+  "a.example/app" + (if (properties.appVersion != null) "@\(properties.appVersion)" else "")
+  when (properties.tool) {{ "a.example/tool" }}
+}}
+"##
+        );
+        let path = dir.join("Treefile");
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_treefile_is_given_properties_and_the_tree_keeps_them() {
+        use orbital::engine::PropertyKind;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let outside = std::rc::Rc::new(publisher_only());
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Orbital::at(root.clone()).remote(remote).clock(now)
+        };
+        let given = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect()
+        };
+        let path = with_properties(dir.path(), "");
+
+        // what it takes: each by the name it is given by, in their order
+        let properties = Treefile::properties(&path).unwrap();
+        let said: Vec<(&str, &str, PropertyKind, Option<&str>, bool)> = properties
+            .iter()
+            .map(|one| {
+                (
+                    one.name.as_str(),
+                    one.member.as_str(),
+                    one.kind,
+                    one.default.as_deref(),
+                    one.sensitive,
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (
+                    "app-version",
+                    "appVersion",
+                    PropertyKind::String,
+                    None,
+                    false
+                ),
+                (
+                    "channel",
+                    "channel",
+                    PropertyKind::String,
+                    Some("stable"),
+                    false
+                ),
+                (
+                    "reversible",
+                    "reversible",
+                    PropertyKind::Int,
+                    Some("5"),
+                    false
+                ),
+                ("token", "token", PropertyKind::String, None, true),
+                ("tool", "tool", PropertyKind::Boolean, Some("false"), false),
+            ]
+        );
+        assert_eq!(
+            properties[1].about.as_deref(),
+            Some("The channel to install from.")
+        );
+        // one that amends, and declares none, takes none
+        let plain = tempfile::tempdir().unwrap();
+        treefile(plain.path(), &["app"], "");
+        assert_eq!(
+            Treefile::properties(&plain.path().join("Treefile")).unwrap(),
+            []
+        );
+
+        // with nothing given it is its defaults, and the tree keeps nothing
+        let packages = |file: &Treefile| -> Vec<String> {
+            file.packages.iter().map(ToString::to_string).collect()
+        };
+        let kept = |orbital: &Orbital| -> Vec<String> {
+            let all = orbital.properties().unwrap();
+            all.iter()
+                .map(|one| format!("{}:{}={}", one.name, one.kind, one.value))
+                .collect()
+        };
+        let (orbital, file) = open().with_treefile_at(&path, &given(&[]), false).unwrap();
+        assert_eq!(packages(&file), ["a.example/app"]);
+        assert_eq!(file.reversible, 5);
+        assert_eq!(kept(&orbital), [] as [String; 0]);
+        drop(orbital);
+
+        // what is given is what it says, and is kept: but for what is
+        // sensitive, which is used and not kept
+        let (orbital, file) = open()
+            .with_treefile_at(
+                &path,
+                &given(&[
+                    ("channel", "beta"),
+                    ("tool", "true"),
+                    ("reversible", "9"),
+                    ("app-version", "1.0.0"),
+                    ("token", "s3cr3t"),
+                ]),
+                false,
+            )
+            .unwrap();
+        assert_eq!(packages(&file), ["a.example/app@1.0.0", "a.example/tool"]);
+        assert_eq!(file.reversible, 9);
+        assert_eq!(
+            file.repositories[0].fetch_credential.as_deref(),
+            Some("token")
+        );
+        assert_eq!(
+            kept(&orbital),
+            [
+                "app-version:String=1.0.0",
+                "channel:String=beta",
+                "reversible:Int=9",
+                "tool:Boolean=true"
+            ]
+        );
+        assert_eq!(orbital.tree().config().reversible, 9);
+        drop(orbital);
+
+        // given nothing the next time, it is what the tree kept: and one
+        // that is given takes the place of the one that was kept
+        let (orbital, file) = open()
+            .with_treefile_at(&path, &given(&[("tool", "false")]), false)
+            .unwrap();
+        assert_eq!(packages(&file), ["a.example/app@1.0.0"]);
+        assert_eq!(file.reversible, 9);
+        // the token was not kept, so the repository has none now
+        assert_eq!(file.repositories[0].fetch_credential, None);
+        assert_eq!(
+            kept(&orbital),
+            [
+                "app-version:String=1.0.0",
+                "channel:String=beta",
+                "reversible:Int=9",
+                "tool:Boolean=false"
+            ]
+        );
+        // to see what applying would do keeps nothing
+        let seen = orbital
+            .treefile_at(&path, &given(&[("reversible", "2")]), false)
+            .unwrap();
+        assert_eq!(seen.reversible, 2);
+        assert_eq!(kept(&orbital)[2], "reversible:Int=9");
+        drop(orbital);
+
+        // a value that will not do is refused by the Treefile's own types,
+        // and the tree is as it was
+        for (name, value, code) in [
+            ("channel", "nightly", "pkl"),
+            ("reversible", "70000", "pkl"),
+            ("app-version", "latest", "pkl"),
+            // nothing that is given is evaluated
+            ("reversible", "1 + 1", "invalid-treefile"),
+            ("tool", "read(\"env:HOME\") != null", "invalid-treefile"),
+            ("tool", "maybe", "invalid-treefile"),
+            ("chanel", "beta", "invalid-treefile"),
+        ] {
+            let error = open()
+                .with_treefile_at(&path, &given(&[(name, value)]), false)
+                .unwrap_err();
+            assert_eq!(error.code(), code, "{name}={value}: {error}");
+        }
+        // and a string is a string, whatever is in it
+        let odd = "a \"quoted\" \\(1 + 1) \\ and\nmore";
+        let file = Treefile::load_with(
+            &with_properties(plain.path(), "  note: String = \"\"\n"),
+            &given(&[("note", odd)]),
+        );
+        assert!(file.is_ok(), "{file:?}");
+
+        // with what was kept forgotten, it is its defaults again
+        let (orbital, file) = open().with_treefile_at(&path, &given(&[]), true).unwrap();
+        assert_eq!(packages(&file), ["a.example/app"]);
+        assert_eq!(kept(&orbital), [] as [String; 0]);
+        drop(orbital);
+
+        // what was kept for a property the Treefile has no more is not
+        // used, and is not kept again
+        open()
+            .with_treefile_at(
+                &path,
+                &given(&[("channel", "beta"), ("tool", "true")]),
+                false,
+            )
+            .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(
+            &path,
+            text.replace(
+                "  /// Whether the tool is installed too.\n  tool: Boolean = false\n",
+                "",
+            )
+            .replace("  when (properties.tool) { \"a.example/tool\" }\n", ""),
+        )
+        .unwrap();
+        let (orbital, file) = open().with_treefile_at(&path, &given(&[]), false).unwrap();
+        assert_eq!(packages(&file), ["a.example/app"]);
+        assert_eq!(kept(&orbital), ["channel:String=beta"]);
+        drop(orbital);
+
+        // and one that takes none leaves the tree keeping none
+        let plain_path = plain.path().join("Treefile");
+        treefile(plain.path(), &["app"], "");
+        let (orbital, _) = open()
+            .with_treefile_at(&plain_path, &given(&[]), false)
+            .unwrap();
+        assert_eq!(kept(&orbital), [] as [String; 0]);
+        assert_eq!(
+            open()
+                .with_treefile_at(&plain_path, &given(&[("channel", "beta")]), false)
+                .unwrap_err()
+                .code(),
+            "invalid-treefile"
+        );
+    }
+
     #[test]
     fn a_treefile_makes_a_tree_and_makes_it_be_what_it_says() {
         let dir = tempfile::tempdir().unwrap();

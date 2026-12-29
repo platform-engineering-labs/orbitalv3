@@ -500,7 +500,14 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
         return Err(as_root(cli, &root));
     }
 
-    let treefile = super::packages::treefile(file)?;
+    // a tree of the old orbital kept no values: the Treefile is what it is
+    // given now, and what it is given is kept by the tree it becomes
+    super::packages::no_conflict(cli)?;
+    let (treefile, keep) = orbital::engine::Treefile::resolve(
+        &super::packages::treefile_path(file)?,
+        &[],
+        &cli.properties,
+    )?;
     treefile.validate()?;
     if treefile.repositories.is_empty() {
         return Err(usage(
@@ -542,6 +549,7 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     // packages are updated, and what the Treefile lists and the tree does
     // not have is installed. Nothing is removed for not being listed.
     let mut orbital = progress(Orbital::at(&root).writable()).open()?;
+    orbital.keep_properties(&keep)?;
     let mut changes = orbital.update(&[])?.changes();
     let installed: std::collections::BTreeSet<orbital::PackageName> = orbital
         .installed()?
