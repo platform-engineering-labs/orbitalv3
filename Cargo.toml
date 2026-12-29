@@ -50,13 +50,13 @@ azure = [
 ]
 # The engine: what makes the rest one thing, for a program that embeds the
 # library and for `ops`.
-engine = ["tree"]
+engine = ["tree", "pkl"]
 # Looking a publisher's trust up in DNS, with DNSSEC, and reaching the
 # repositories of a trust list. This brings a resolver, which runs on tokio,
 # so it is not on unless it is asked for.
 dns = ["engine", "https", "opki/dns", "dep:tokio"]
 # Trees: what is installed, and the transactions that changed it.
-tree = ["pkl", "repository", "solve", "dep:libc", "dep:log", "dep:svix-ksuid"]
+tree = ["repository", "solve", "dep:libc", "dep:log", "dep:svix-ksuid"]
 # Solving: which packages to install and remove, found with osat.
 solve = ["dep:osat"]
 # Opkgfiles, which are written in Pkl and evaluated in process.

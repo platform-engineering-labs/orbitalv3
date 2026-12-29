@@ -30,6 +30,27 @@ fn ops(home: &Path, args: &[&str]) -> Ran {
     }
 }
 
+/// What `cfg show tree` said of a tree, as one object: its platform, and
+/// its security and reversible. What is no list of settings is as it is.
+fn tree_config(ran: &Ran) -> Value {
+    let said = json(ran);
+    let Some(settings) = said["settings"].as_array() else {
+        return said;
+    };
+    let of = |name: &str| -> String {
+        settings
+            .iter()
+            .find(|one| one["name"] == name)
+            .map(|one| one["value"].as_str().unwrap().to_string())
+            .unwrap_or_default()
+    };
+    serde_json::json!({
+        "platform": format!("{}-{}", of("os"), of("arch")),
+        "security": of("security"),
+        "reversible": of("reversible").parse::<u64>().unwrap(),
+    })
+}
+
 fn json(ran: &Ran) -> Value {
     serde_json::from_str(ran.out.trim()).unwrap_or_else(|_| panic!("not JSON: {}", ran.out))
 }
@@ -69,35 +90,58 @@ fn a_tree_is_made_listed_switched_to_and_destroyed() {
     assert_eq!(trees[1]["current"], false);
 
     assert_eq!(ops(home.path(), &["tree", "switch", "two"]).code, 0);
-    let config = json(&ops(home.path(), &["--json", "tree", "config"]));
+    let config = tree_config(&ops(home.path(), &["--json", "cfg", "show", "tree"]));
     assert_eq!(config["platform"], "linux-arm64");
-    let changed = json(&ops(
-        home.path(),
-        &["--json", "tree", "config", "--reversible", "2"],
-    ));
-    assert_eq!(changed["reversible"], 2);
+    let show = || tree_config(&ops(home.path(), &["--json", "cfg", "show", "tree"]));
+    let set = |name: &str, value: &str| {
+        let done = ops(home.path(), &["--json", "cfg", "set", name, value]);
+        assert_eq!(done.code, 0, "{}{}", done.out, done.err);
+    };
+    set("tree.reversible", "2");
+    assert_eq!(show()["reversible"], 2);
     // how keys are checked is said for one run, and the tree says what it
-    // said: only `tree config` changes what the tree says
+    // said: only setting it changes what the tree says
     let run = ops(home.path(), &["--security", "offline", "list"]);
     assert_eq!(run.code, 0, "{}", run.err);
     assert!(run.err.contains("--security offline"), "{}", run.err);
-    let config = json(&ops(home.path(), &["--json", "tree", "config"]));
-    assert_eq!(config["security"], "default");
-    let changed = json(&ops(
-        home.path(),
-        &["--json", "tree", "config", "--security", "offline"],
-    ));
-    assert_eq!(changed["security"], "offline");
-    let config = json(&ops(
-        home.path(),
-        &["--json", "--security", "default", "tree", "list"],
-    ));
-    assert!(config["trees"].is_array());
-    let changed = json(&ops(
-        home.path(),
-        &["--json", "tree", "config", "--security", "default"],
-    ));
-    assert_eq!(changed["security"], "default");
+    assert_eq!(show()["security"], "default");
+    set("tree.security", "offline");
+    assert_eq!(show()["security"], "offline");
+    // what a tree is not is refused, and it is as it was
+    for (name, value, code) in [
+        ("tree.security", "none", "invalid-tree"),
+        ("tree.reversible", "many", "invalid-tree"),
+        ("tree.reversible", "70000", "invalid-tree"),
+        ("tree.os", "darwin", "invalid-platform"),
+        ("tree.name", "main", "invalid-tree"),
+    ] {
+        let refused = ops(home.path(), &["--json", "cfg", "set", name, value]);
+        assert_eq!(json(&refused)["error"]["code"], code, "{name}={value}");
+    }
+    // the platform it has can be said again, and is not taken away
+    set("tree.os", "linux");
+    assert_eq!(
+        json(&ops(home.path(), &["--json", "cfg", "unset", "tree.arch"]))["error"]["code"],
+        "invalid-platform"
+    );
+    // unset, a setting is what a new tree has
+    assert_eq!(
+        json(&ops(
+            home.path(),
+            &["--json", "cfg", "unset", "tree.security"]
+        ))["removed"],
+        true
+    );
+    assert_eq!(
+        json(&ops(
+            home.path(),
+            &["--json", "cfg", "unset", "tree.security"]
+        ))["removed"],
+        false
+    );
+    assert_eq!(show()["security"], "default");
+    assert_eq!(show()["reversible"], 2);
+    assert_eq!(ops(home.path(), &["tree", "config"]).code, 2);
 
     // what would ask, with nobody to ask, says which flag goes on
     let asked = ops(home.path(), &["tree", "destroy", "one"]);
@@ -910,7 +954,10 @@ fn ops_acts_on_the_tree_it_is_in() {
     // two trees, made by naming each, with an ops put in the first: nothing
     // is registered for this, so that what follows has no registry to ask
     for tree in [&one, &two] {
-        let made = run(built, &["--tree", tree.to_str().unwrap(), "tree", "config"]);
+        let made = run(
+            built,
+            &["--tree", tree.to_str().unwrap(), "cfg", "show", "tree"],
+        );
         assert_eq!(made.code, 1, "there is no tree yet");
         std::fs::create_dir_all(tree).unwrap();
     }
@@ -955,16 +1002,23 @@ fn ops_acts_on_the_tree_it_is_in() {
     std::fs::copy(built, &inside).unwrap();
 
     // an ops that is in no tree, with none current and none named, has none
-    let none = run(built, &["--json", "tree", "config"]);
+    let none = run(built, &["--json", "cfg", "show", "tree"]);
     assert_eq!(json(&none)["error"]["code"], "no-tree");
     // the one in a tree acts on that tree, with no registry and no symlink
-    let own = json(&run(&inside, &["--json", "tree", "config"]));
+    let own = tree_config(&run(&inside, &["--json", "cfg", "show", "tree"]));
     assert_eq!(own["platform"], "linux-arm64");
     assert!(!registry.exists());
     // and on the tree that is named, where one is
-    let named = json(&run(
+    let named = tree_config(&run(
         &inside,
-        &["--json", "--tree", two.to_str().unwrap(), "tree", "config"],
+        &[
+            "--json",
+            "--tree",
+            two.to_str().unwrap(),
+            "cfg",
+            "show",
+            "tree",
+        ],
     ));
     assert_eq!(named["platform"], "linux-x8664");
     // a directory with a bin and no tree is not one it is in
@@ -972,7 +1026,7 @@ fn ops_acts_on_the_tree_it_is_in() {
     std::fs::create_dir_all(stray.parent().unwrap()).unwrap();
     std::fs::copy(built, &stray).unwrap();
     assert_eq!(
-        json(&run(&stray, &["--json", "tree", "config"]))["error"]["code"],
+        tree_config(&run(&stray, &["--json", "cfg", "show", "tree"]))["error"]["code"],
         "no-tree"
     );
 
@@ -990,12 +1044,12 @@ fn ops_acts_on_the_tree_it_is_in() {
     // ops is the first tree's, and acts on it
     let by_name = current.join("bin/ops");
     assert_eq!(
-        json(&run(&by_name, &["--json", "tree", "config"]))["platform"],
+        tree_config(&run(&by_name, &["--json", "cfg", "show", "tree"]))["platform"],
         "linux-arm64"
     );
     // an ops in no tree acts on the current tree
     assert_eq!(
-        json(&run(built, &["--json", "tree", "config"]))["platform"],
+        tree_config(&run(built, &["--json", "cfg", "show", "tree"]))["platform"],
         "linux-arm64"
     );
 
@@ -1015,12 +1069,12 @@ fn ops_acts_on_the_tree_it_is_in() {
     assert!(switched.err.contains("current/bin"), "{}", switched.err);
     // the ops in the first tree still acts on the first tree, whatever is current
     assert_eq!(
-        json(&run(&inside, &["--json", "tree", "config"]))["platform"],
+        tree_config(&run(&inside, &["--json", "cfg", "show", "tree"]))["platform"],
         "linux-arm64"
     );
     // and one in no tree now acts on the second
     assert_eq!(
-        json(&run(built, &["--json", "tree", "config"]))["platform"],
+        tree_config(&run(built, &["--json", "cfg", "show", "tree"]))["platform"],
         "linux-x8664"
     );
     // back, by its name: nothing is said of ops, which the first tree has
@@ -1082,9 +1136,9 @@ packages {{}}
         ops(home.path(), &args)
     };
     let config = || {
-        json(&ops(
+        tree_config(&ops(
             home.path(),
-            &["--json", "--tree", tree, "tree", "config"],
+            &["--json", "--tree", tree, "cfg", "show", "tree"],
         ))
     };
     let channels = || {
@@ -1156,6 +1210,9 @@ packages {{}}
             .as_array()
             .unwrap()
             .iter()
+            // what the tree itself is is among them, and is not looked at
+            // here
+            .filter(|one| one["namespace"] != "tree")
             .map(|one| {
                 format!(
                     "{}.{}:{}={}",

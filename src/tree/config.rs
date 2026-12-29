@@ -1,13 +1,12 @@
-//! A tree's configuration, `tree.pkl`.
+//! A tree's configuration: what the tree is.
 //!
 //! It says what the tree is and nothing about what is in it: the platform its
 //! packages are for, how they are verified, and how many transactions can be
-//! reversed. It is written in Pkl, amends `orbital:/tree.pkl`, which this
-//! crate carries, and is evaluated in process.
+//! reversed. It is kept in the tree's database, in the namespace `tree` of
+//! `config`, each as a name, a type and a value.
 
-use crate::{Error, Platform, Result, schema};
-use serde_json::Value;
-use std::path::Path;
+use super::state::Setting;
+use crate::{Error, Platform, Result};
 
 /// How what is installed is verified.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,7 +34,7 @@ impl std::fmt::Display for Security {
     }
 }
 
-/// What a tree's `tree.pkl` says.
+/// What a tree is: what the namespace `tree` of its `config` says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TreeConfig {
     /// The platform the tree's packages are for: a machine's, with an
@@ -49,7 +48,7 @@ pub struct TreeConfig {
 }
 
 fn invalid(why: impl std::fmt::Display) -> Error {
-    Error::InvalidTree(format!("tree.pkl: {why}"))
+    Error::InvalidTree(format!("the tree's configuration: {why}"))
 }
 
 impl TreeConfig {
@@ -84,77 +83,86 @@ impl TreeConfig {
         TreeConfig::new(self.platform).map(|_| ())
     }
 
-    /// The configuration as the text of a `tree.pkl`. What is as the schema
-    /// has it is left out.
-    pub fn to_pkl(&self) -> String {
-        let mut text = format!(
-            "amends \"orbital:/tree.pkl\"\n\nos = \"{}\"\narch = \"{}\"\n",
-            self.platform.os(),
-            self.platform.arch()
-        );
-        if self.security != Security::Default {
-            text.push_str(&format!("security = \"{}\"\n", self.security.as_str()));
-        }
-        if self.reversible != 5 {
-            text.push_str(&format!("reversible = {}\n", self.reversible));
-        }
-        text
+    /// The configuration as the tree's database has it: `os`, `arch`,
+    /// `security` and `reversible`, in that order.
+    pub fn settings(&self) -> Vec<Setting> {
+        let one = |name: &str, kind: &str, value: String| Setting {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            value,
+        };
+        vec![
+            one("os", "String", self.platform.os().to_string()),
+            one("arch", "String", self.platform.arch().to_string()),
+            one("security", "String", self.security.as_str().to_string()),
+            one("reversible", "Int", self.reversible.to_string()),
+        ]
     }
 
-    /// Evaluate the `tree.pkl` at `path`.
-    ///
-    /// It may import the schema, Pkl's own modules and files. It reads
-    /// nothing: not the environment, not a property and not a file.
+    /// The configuration that `settings` say, which are the namespace
+    /// `tree` of a tree's `config`. What they do not say is as a new tree
+    /// has it, and the platform is then `machine`'s.
     ///
     /// # Errors
     ///
-    /// [`Error::Pkl`] when it cannot be evaluated, [`Error::InvalidTree`]
-    /// when what it evaluates to is not a tree's configuration, and
-    /// [`Error::InvalidPlatform`] for a platform that is not a machine's.
-    pub fn load(path: &Path) -> Result<TreeConfig> {
-        // with nothing allowed to be read
-        let evaluated = schema::evaluate(
-            path,
-            schema::Options {
-                what: "tree.pkl",
-                ..schema::Options::default()
-            },
-        )?;
-        let Value::Object(mut fields) = evaluated else {
-            return Err(invalid("expected an object"));
-        };
-        let mut text = |name: &str| -> Result<String> {
-            match fields.remove(name) {
-                Some(Value::String(text)) => Ok(text),
-                Some(_) => Err(invalid(format!("`{name}` must be a string"))),
-                None => Err(invalid(format!("missing `{name}`"))),
+    /// [`Error::InvalidTree`] for a name that is none of the four, for a
+    /// value that is not what its name takes, and where the platform is not
+    /// said and there is no `machine`; [`Error::InvalidPlatform`] for a
+    /// platform that is not a machine's.
+    pub fn from_settings(settings: &[Setting], machine: Option<Platform>) -> Result<TreeConfig> {
+        let (mut os, mut arch) = (None, None);
+        let (mut security, mut reversible) = (Security::Default, 5);
+        for setting in settings {
+            match setting.name.as_str() {
+                "os" => os = Some(setting.value.parse()?),
+                "arch" => arch = Some(setting.value.parse()?),
+                "security" => security = TreeConfig::security_of(&setting.value)?,
+                "reversible" => reversible = TreeConfig::reversible_of(&setting.value)?,
+                other => return Err(invalid(format!("unknown setting `{other}`"))),
             }
-        };
-        let os = text("os")?.parse()?;
-        let arch = text("arch")?.parse()?;
-        let security = match text("security")?.as_str() {
-            "default" => Security::Default,
-            "offline" => Security::Offline,
-            other => {
-                return Err(invalid(format!(
-                    "`security` must be \"default\" or \"offline\", found {other:?}"
-                )));
-            }
-        };
-        let reversible = match fields.remove("reversible") {
-            Some(Value::Number(count)) => count
-                .as_u64()
-                .and_then(|count| u16::try_from(count).ok())
-                .ok_or_else(|| invalid("`reversible` must be an integer from 0 to 65535"))?,
-            _ => return Err(invalid("`reversible` is missing or not a number")),
-        };
-        if let Some(name) = fields.keys().next() {
-            return Err(invalid(format!("unknown field `{name}`")));
         }
+        let platform = match (os, arch, machine) {
+            (Some(os), Some(arch), _) => Platform::new(os, arch)?,
+            (None, None, Some(machine)) => machine,
+            (None, None, None) => {
+                return Err(invalid(
+                    "the platform is not set, and this machine's is not one a tree may be for",
+                ));
+            }
+            _ => return Err(invalid("`os` and `arch` are set together")),
+        };
         Ok(TreeConfig {
             security,
             reversible,
-            ..TreeConfig::new(Platform::new(os, arch)?)?
+            ..TreeConfig::new(platform)?
         })
+    }
+
+    /// How a tree verifies, as its name: `default` or `offline`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidTree`] for any other.
+    pub fn security_of(text: &str) -> Result<Security> {
+        match text {
+            "default" => Ok(Security::Default),
+            "offline" => Ok(Security::Offline),
+            other => Err(invalid(format!(
+                "`security` must be `default` or `offline`, found {other:?}"
+            ))),
+        }
+    }
+
+    /// How many transactions can be reversed, as digits: 0 to 65535.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidTree`] for anything else.
+    pub fn reversible_of(text: &str) -> Result<u16> {
+        match text.bytes().all(|b| b.is_ascii_digit()) {
+            true => text.parse().ok(),
+            false => None,
+        }
+        .ok_or_else(|| invalid("`reversible` must be an integer from 0 to 65535"))
     }
 }

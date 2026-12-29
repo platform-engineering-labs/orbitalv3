@@ -407,7 +407,13 @@ mod interop {
         }
         let tree = user.parent().unwrap().join("tree");
         std::fs::create_dir_all(tree.join(".ops")).unwrap();
-        std::fs::write(tree.join(".ops/tree.pkl"), "").unwrap();
+        drop(
+            orbital::tree::State::open(
+                &tree.join(".ops/state.db"),
+                orbital::tree::Access::Writable,
+            )
+            .unwrap(),
+        );
         let mut registry = Registry::open_or_create(&user).unwrap();
         let name = "work".parse().unwrap();
         registry.add(&name, &tree).unwrap();

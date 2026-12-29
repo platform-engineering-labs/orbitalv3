@@ -28,6 +28,15 @@ Added:
 
 Changed:
 
+- **A tree's configuration is in its database, and `tree.pkl` is gone.** What a tree is (its
+  platform, `security` and `reversible`) is the namespace `tree` of `config`, so a tree is
+  opened without evaluating Pkl. A directory is a tree by having a tree's database at
+  `.ops/state.db`. An existing tree's `tree.pkl` is not read: a tree that does not say what it
+  is in its database is taken to be for this machine, with the defaults.
+- **`ops tree config` is replaced by `ops cfg`**: `ops cfg show tree`, `ops cfg set
+  tree.security offline`, `ops cfg set tree.reversible 10`. The platform cannot be changed.
+- In the library, `TreeConfig::load` and `to_pkl`, `Tree::open_given` and `init_given`, and
+  `Open::config` are removed: there is nothing to give a tree that it does not keep itself.
 - **A tree's database is version 2**, with a `config` table for what a tree is told. A tree
   from before is read as it is, and upgraded the first time it is opened to be changed.
   **An `ops` older than this cannot open a tree once a newer one has changed it.**

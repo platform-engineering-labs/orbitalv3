@@ -1170,7 +1170,7 @@ written as it is built.
 
 ### The registry of trees
 
-- **A tree** is a directory with a configuration at `.ops/tree.pkl`.
+- **A tree** is a directory with a tree's database at `.ops/state.db`.
 - **The registry is the user's.** It is in the user's directory for orbital: `orbital` under
   `XDG_CONFIG_HOME`, or under `.config` in the user's home where that is not set. The directory
   is for its user alone, mode `0700`: it also holds the user's keys. In it are:
@@ -1246,43 +1246,35 @@ written as it is built.
 
 ### A tree's configuration
 
-A tree's configuration is `.ops/tree.pkl`. It says what the tree is, and nothing about what is in
-it.
-
-- **It is written in Pkl** and amends `orbital:/tree.pkl`, which each implementation carries, as
-  an Opkgfile amends its schema:
-
-  ```pkl
-  amends "orbital:/tree.pkl"
-
-  os = "linux"
-  arch = "arm64"
-  ```
+A tree's configuration says what the tree is, and nothing about what is in it. It is kept in
+the tree's database, in the namespace `tree` of `config`: there is no file of it.
 
 - **What it says:**
 
-  | Setting | Is | Left out |
+  | Setting | Is | A new tree has |
   |---|---|---|
-  | `os` | `darwin` or `linux` | it must be said |
-  | `arch` | `arm64` or `x8664` | it must be said |
+  | `os` | `darwin` or `linux` | what the tree is made for |
+  | `arch` | `arm64` or `x8664` | what the tree is made for |
   | `security` | `default` or `offline` | `default` |
-  | `reversible` | how many of the last transactions can be reversed, 0 to 65535 | 5 |
+  | `reversible` | how many of the last transactions keep what they removed in the cache, so that they are reversed without fetching: 0 to 65535 | 5 |
 
-- **The platform is the tree's own.** It is said in the file and is not taken from the machine
-  the tree is on, so a tree for `linux-arm64` can be on a Mac. It is a machine's platform: `all`
-  is not one, and neither is `darwin` with `x8664`, which is `invalid-platform`.
-- **It reads nothing:** not the environment, not a property and not a file. So it says the same
-  to whoever evaluates it, as whichever user. It may import the schema, Pkl's own modules and
-  files.
-- **What it evaluates to is checked again,** as for an Opkgfile: a file that does not amend the
-  schema is still a configuration if it says each of the four settings and nothing more.
-  Otherwise it is `invalid-tree`. A file that cannot be evaluated is `pkl`.
-- **A configuration is written** as a file that amends the schema and says `os` and `arch`, and
-  then `security` and `reversible` where they are not what the schema has.
-- **A configuration is written again** on a tree that was opened to be changed, whole and in the
-  place of the one that was there. Its platform is the tree's: another is `invalid-platform`.
-- **A tree is opened without the file being evaluated** where its configuration is given by the
-  program that opens it: see Orbital on a tree.
+- **The platform is the tree's own.** It is said when the tree is made and is not taken from
+  the machine the tree is on after that, so a tree for `linux-arm64` can be on a Mac. It is a
+  machine's platform: `all` is not one, and neither is `darwin` with `x8664`, which is
+  `invalid-platform`.
+- **It is read without Pkl,** and says the same to whoever reads it, as whichever user.
+- **It is held to what a tree may be when it is read:**
+  - a `security` that is neither, a `reversible` that is not digits from 0 to 65535, and a
+    name that is none of the four are `invalid-tree`;
+  - `os` and `arch` are said together: one without the other is `invalid-tree`.
+- **What it does not say is as a new tree has it,** and the platform is then the machine's. A
+  tree that is opened to be changed and does not say all four is made to say them. One that
+  is only read is not written.
+- **`security` and `reversible` are changed** on a tree that was opened to be changed, by
+  setting them, and unset they are what a new tree has. **The platform is not changed:**
+  setting `os` or `arch` to what the tree is not, and unsetting either, is `invalid-platform`.
+- What it is written as: `os`, `arch` and `security` as a `String`, and `reversible` as an
+  `Int`.
 
 ### A tree's own directory, and opening a tree
 
@@ -1290,7 +1282,6 @@ it.
 
   | Name | Is |
   |---|---|
-  | `tree.pkl` | the tree's configuration |
   | `state.db` | the tree's database |
   | `.lock` | the file a change to the tree locks |
   | `cache` | the copies of repositories' metadata, and archives that were fetched |
@@ -1299,8 +1290,12 @@ it.
   with mode `0755` and files with `0644`, whatever the mask of the process that makes them. It
   holds no secret: the keys are the user's and are not in a tree.
 - **A tree is made** by making its root if it is not there, then `.ops` with `cache` and `.lock`
-  in it, and last `tree.pkl`, whole: that is what makes a directory a tree. A root that has a
-  `.ops` already is `tree-exists`. A root that has other things in it is made a tree as it is.
+  in it, and last `state.db`, whole and with the configuration in it: that is what makes a
+  directory a tree. A root that has a `.ops` already is `tree-exists`. A root that has other
+  things in it is made a tree as it is.
+- **A directory is a tree by its database:** a file at `.ops/state.db` whose first bytes say it
+  is a SQLite database with the application id of a tree's. Nothing else is read to tell. A
+  tree of Orbital 0.2 has a `state.db` that is no SQLite file, and is no tree of this one.
 - **A tree is opened to read it or to change it,** and every operation is one or the other.
   - **To read,** nothing is locked, and whoever can read can. Any number read at once, and
     while a change is made.
@@ -2203,8 +2198,9 @@ not say is taken out.
   | `enabled` | whether the tree uses it | `true` |
   | `fetchCredential`, `publishCredential` | the names of credentials | what the machine has |
 
-- **It reads nothing,** as a tree's configuration reads nothing, so that it says the same to
-  whoever evaluates it, as whichever user.
+- **It reads nothing:** not the environment, not a property and not a file. So it says the
+  same to whoever evaluates it, as whichever user. It may import the schema, Pkl's own modules
+  and files.
 - **It may take properties:** values it is given when it is applied, so that one Treefile
   makes more than one tree. A Treefile that takes them extends the schema where another
   amends it, and declares them as the members of a class named `Props`:
@@ -2291,8 +2287,7 @@ not say is taken out.
     - Where there is one, it is opened to be changed, with the user switched where that was
       asked for. A file that says another operating system or architecture than the tree's is
       `invalid-platform`: a tree's platform is not changed. The tree's `security` and
-      `reversible` are made to be the file's, and its `tree.pkl` is written again where they
-      differ.
+      `reversible` are made to be the file's.
     - The trust list is made to be the file's repositories, as it is made to be the
       repositories of a program that says its own.
     - A tree with a transaction open is `unfinished-transaction`, and nothing of it is changed.
@@ -2320,20 +2315,8 @@ has what is said above as calls of one thing, and it is where a tree is found, m
   - that the user is to be switched, and the `sudo` to run where it is not where it is looked
     for;
   - who chooses when a name without a publisher is more than one package;
-  - the tree's configuration, and the channels every repository is read in;
+  - the channels every repository is read in;
   - what reaches outside the tree; and what the time is, where it is not the machine's.
-- **A configuration that is given is not read.** A program that keeps the configuration of its
-  tree itself gives it when the tree is opened, and `tree.pkl` is then not evaluated: nothing of
-  Pkl is needed to open the tree, to read it or to change it.
-  - A tree that is opened has the configuration that was given, whatever its file says. The
-    file is not looked at, and is not written.
-  - A tree that is made is made with it, and its file is written as for any tree. Making a tree
-    with another configuration than the one that was given is `invalid-request`, with nothing
-    made.
-  - A tree that is opened with a Treefile has the Treefile's configuration, as it has
-    otherwise, and its own file is still not read.
-  - A directory is a tree by having the file, given a configuration or not.
-  - Without one, the file is evaluated, as under A tree's configuration.
 - **The channels every repository is read in** may be said when a tree is opened: at least one,
   and none at all is `invalid-channel`. Each repository of the trust list is then read as if its
   entry had exactly these channels.
@@ -2464,7 +2447,7 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
     is warned of each time: keys that have run out or were withdrawn are not found out.
   - There is no environment variable for it: it is said each time, so that it is never left on
     without being seen.
-  - With `tree config` it is what the tree is to say from then on, and is written.
+  - What the tree is to say from then on is set with `cfg set tree.security`.
   - In the library it is said for what is opened, as the channels are.
 - **How it ends.** With 0 where what was asked was done; with 1 where it was not; and with 2
   where the user was asked and said no, or the command was not one `ops` takes. The help of
@@ -2494,6 +2477,9 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
     NAMESPACE.NAME` one value, which is said alone so that a script can take it. One that is
     asked for by its name and is not set is an error; a namespace with nothing in it is
     not.
+  - **In `tree` it is what the tree itself is,** under A tree's configuration: it is held to
+    what a tree may be, and `cfg unset` makes a setting what a new tree has. `cfg show`
+    always has all four, whether or not the database says them yet.
   - In `properties` it is the value of a Treefile's property, used the next time a Treefile
     is applied without that option: so a tree's values are changed without a Treefile at
     hand, and one that is unset is its default again.
@@ -2590,7 +2576,7 @@ The commands:
 | | |
 |---|---|
 | a tree's packages | `install`, `remove`, `update`, `apply`, `plan`, `fetch`, `freeze`, `thaw`, `list`, `status`, `info`, `contents`, `refresh` |
-| trees | `tree init`, `add`, `list`, `switch`, `forget`, `destroy`, `config`, `verify`, `repair`, `upgrade` |
+| trees | `tree init`, `add`, `list`, `switch`, `forget`, `destroy`, `verify`, `repair`, `upgrade` |
 | transactions | `transaction list`, `show`, `retry`, `abandon`, `reverse` |
 | the cache | `cache clean`, `clear` |
 | a tree's repositories | `repo add`, `remove`, `list`, `contents` |

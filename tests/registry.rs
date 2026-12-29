@@ -10,7 +10,7 @@
 
 mod common;
 
-use orbital::tree::{DATA_DIR, Registry, TREE_FILE};
+use orbital::tree::{Access, DATA_DIR, Registry, STATE_FILE, State};
 use pelz::vectors::Layout;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -76,7 +76,8 @@ impl Step {
             "mktree" => {
                 let tree = at(&self.path);
                 std::fs::create_dir_all(tree.join(DATA_DIR)).unwrap();
-                std::fs::write(tree.join(DATA_DIR).join(TREE_FILE), "").unwrap();
+                // a tree is a directory that has a tree's database
+                drop(State::open(&tree.join(DATA_DIR).join(STATE_FILE), Access::Writable).unwrap());
                 std::fs::create_dir_all(tree.join("bin")).unwrap();
                 std::fs::write(tree.join("bin/ops"), "").unwrap();
             }
@@ -268,7 +269,7 @@ fn cases() -> Vec<Case> {
         case(
             "a-program-beside-a-tree-is-not-in-it",
             // in the tree's root, and not in its bin
-            vec![mktree("opt/pel"), run("opt/pel/.ops/tree.pkl")],
+            vec![mktree("opt/pel"), run("opt/pel/.ops/state.db")],
             &["ok", "no-tree"],
             None,
         ),
@@ -276,7 +277,7 @@ fn cases() -> Vec<Case> {
             "a-program-in-a-bin-that-is-in-no-tree",
             vec![
                 mktree("opt/pel"),
-                symlink("opt/other/bin/ops", "opt/pel/.ops/tree.pkl"),
+                symlink("opt/other/bin/ops", "opt/pel/.ops/state.db"),
                 rmtree("opt/pel/.ops"),
                 run("opt/pel/bin/ops"),
             ],

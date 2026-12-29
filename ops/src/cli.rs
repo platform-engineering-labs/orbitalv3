@@ -112,10 +112,22 @@ pub enum Command {
     },
     /// Refresh package metadata from the tree's repositories.
     Refresh,
-    /// Show and change what the tree remembers.
+    /// Show and change what the tree remembers
     ///
     /// A tree remembers values under NAMESPACE.NAME, where the namespace says what a value
-    /// is for. `properties` holds the values of the tree's Treefile properties.
+    /// is for:
+    ///
+    ///   tree        what the tree is: os, arch, security and reversible
+    ///   properties  the values of the tree's Treefile properties
+    ///
+    /// Any other namespace is free to use.
+    ///
+    /// In `tree`, `security` is how publisher keys are checked when verifying packages
+    /// (`default` looks up keys that have expired or are missing, `offline` uses the stored
+    /// ones) and `reversible` is how many of the last transactions keep their removed
+    /// packages in the cache. `os` and `arch` are set when the tree is created and cannot
+    /// be changed.
+    #[command(verbatim_doc_comment)]
     Cfg {
         #[command(subcommand)]
         command: Cfg,
@@ -350,9 +362,12 @@ pub enum Cfg {
     /// Remember a value in the tree, under NAMESPACE.NAME
     ///
     /// In `properties` it is the value of a Treefile property: one that is set is used the
-    /// next time a Treefile is applied without that option.
+    /// next time a Treefile is applied without that option. In `tree` it changes the tree
+    /// itself.
     ///
     ///   ops cfg set properties.channel beta
+    ///   ops cfg set tree.security offline
+    ///   ops cfg set tree.reversible 10
     #[command(verbatim_doc_comment)]
     Set {
         /// What to set, as NAMESPACE.NAME.
@@ -367,7 +382,7 @@ pub enum Cfg {
     /// Forget a value the tree remembers, under NAMESPACE.NAME.
     ///
     /// A Treefile property that is unset uses the Treefile's default the next time it is
-    /// applied without that option.
+    /// applied without that option. A setting of `tree` goes back to its default.
     Unset {
         /// What to forget, as NAMESPACE.NAME.
         #[arg(value_name = "NAMESPACE.NAME")]
@@ -471,18 +486,6 @@ pub enum Tree {
     Repair {
         /// Packages to repair, as name or publisher/name [default: every installed package].
         packages: Vec<String>,
-    },
-    /// Show or change the tree's configuration.
-    ///
-    /// With no options, prints the current configuration.
-    ///
-    /// Here --security changes the tree's own setting, rather than applying to one run. It is
-    /// how publisher keys are checked when verifying packages: `default` looks up keys that
-    /// have expired or are missing, `offline` uses the stored ones.
-    Config {
-        /// Number of transactions kept for reversal.
-        #[arg(long)]
-        reversible: Option<u16>,
     },
 }
 

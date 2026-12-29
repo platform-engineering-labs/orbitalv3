@@ -562,8 +562,8 @@ mod obtaining {
             drop(tree);
             let mut config = TreeConfig::new(platform("linux-arm64")).unwrap();
             config.security = security;
-            std::fs::write(root.join(".ops/tree.pkl"), config.to_pkl()).unwrap();
             tree = Tree::open(&root, Access::Writable).unwrap();
+            tree.set_config(&config).unwrap();
         }
         (outside, tree)
     }
@@ -3801,82 +3801,6 @@ mod embedding {
         let found = orbital.search(&plugins).unwrap();
         assert!(found[0].installed().is_none());
         assert!(found[1].installed().is_some());
-    }
-
-    #[test]
-    fn a_tree_is_opened_with_its_configuration_given() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("tree");
-        let file = root.join(".ops/tree.pkl");
-        let world = world();
-        let open = |root: &Path| open_in(&world, root);
-
-        // made with the configuration given: the file is written, and a tree
-        // that is made without it reads the same
-        let mut given = config();
-        given.reversible = 2;
-        // one to open with and another to make with is refused, with
-        // nothing made
-        let error = open(&root).config(given).init(&config()).unwrap_err();
-        assert_eq!(error.code(), "invalid-request");
-        assert!(!root.exists());
-        let mut orbital = open(&root)
-            .config(given)
-            .managed_repositories(vec![entry()])
-            .init(&given)
-            .unwrap();
-        assert_eq!(*orbital.tree().config(), given);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), given.to_pkl());
-        orbital.refresh().unwrap();
-        drop(orbital);
-        assert_eq!(*open(&root).open().unwrap().tree().config(), given);
-
-        // The file is made to be what cannot be evaluated. Without the
-        // configuration the tree does not open, and with it the tree opens
-        // and does everything: so the file is not evaluated.
-        std::fs::write(&file, "this is not Pkl {{{").unwrap();
-        assert_eq!(open(&root).open().unwrap_err().code(), "pkl");
-        let reader = open(&root).config(given).open().unwrap();
-        assert_eq!(*reader.tree().config(), given);
-        assert_eq!(reader.releases(&named("app")).unwrap().as_slice().len(), 2);
-        assert_eq!(reader.search(&Query::new()).unwrap().len(), 3);
-        drop(reader);
-        let mut orbital = open(&root).config(given).writable().open().unwrap();
-        orbital.refresh().unwrap();
-        orbital.install(&[target("app@1.0.0")]).unwrap();
-        orbital.update(&[]).unwrap();
-        assert_eq!(installed(&orbital), [format!("app@2.0.0_{T1}")]);
-        orbital.remove(&[named("app")], Dependents::Keep).unwrap();
-        assert!(installed(&orbital).is_empty());
-        // the file was left as it was
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            "this is not Pkl {{{"
-        );
-        drop(orbital);
-
-        // the configuration that is given is the one that is used, whatever
-        // the file says
-        std::fs::write(&file, config().to_pkl()).unwrap();
-        let reader = open(&root).config(given).open().unwrap();
-        assert_eq!(reader.tree().config().reversible, 2);
-        drop(reader);
-        // one that no tree may have is refused
-        let mut every = given;
-        every.platform = platform("all-all");
-        let error = open(&root).config(every).open().unwrap_err();
-        assert_eq!(error.code(), "invalid-platform");
-        // a directory is a tree by having the file, given or not
-        std::fs::remove_file(&file).unwrap();
-        let error = open(&root).config(given).open().unwrap_err();
-        assert_eq!(error.code(), "invalid-tree");
-
-        // a tree that is made anew in the place of one whose file cannot be
-        // evaluated: the old one is opened to be destroyed, and not read
-        std::fs::write(&file, "this is not Pkl {{{").unwrap();
-        let orbital = open(&root).config(given).force().init(&given).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), given.to_pkl());
-        assert!(orbital.repositories().unwrap().is_empty());
     }
 
     #[test]

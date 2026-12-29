@@ -3,14 +3,14 @@
 use super::{changing, parse, reading};
 use crate::{
     Result,
-    cli::{self, Cli, SecurityArg},
+    cli::{self, Cli},
     out::Out,
     prompt::confirm,
 };
 use orbital::{
     Name, Platform,
     engine::{Orbital, foundation::on_behalf},
-    tree::{CURRENT, Registry, Security, TreeConfig, tree_of, user_dir},
+    tree::{CURRENT, Registry, TreeConfig, tree_of, user_dir},
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -406,34 +406,6 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 true => Ok(()),
                 false => Err(crate::Failure::Found),
             }
-        }
-        cli::Tree::Config { reversible } => {
-            // here the switch is what the tree is to say, and not how this
-            // run goes
-            let security = &cli.security;
-            let config = match (security, reversible) {
-                (None, None) => *reading(cli, out)?.tree().config(),
-                _ => {
-                    let mut orbital = changing(cli, out)?;
-                    let mut config = *orbital.tree().config();
-                    if let Some(security) = security {
-                        config.security = match security {
-                            SecurityArg::Default => Security::Default,
-                            SecurityArg::Offline => Security::Offline,
-                        };
-                    }
-                    if let Some(reversible) = reversible {
-                        config.reversible = *reversible;
-                    }
-                    orbital.set_config(&config)?;
-                    config
-                }
-            };
-            out.say(
-                json!({"platform": config.platform.to_string(), "security": config.security.as_str(), "reversible": config.reversible}),
-                |_| format!("platform: {}\nsecurity: {}\nreversible: {}", config.platform, config.security, config.reversible),
-            );
-            Ok(())
         }
     }
 }

@@ -85,7 +85,6 @@ fn a_tree_is_made_with_what_everybody_may_read() {
     };
     assert_eq!(mode(".ops"), 0o755);
     assert_eq!(mode(".ops/cache"), 0o755);
-    assert_eq!(mode(".ops/tree.pkl"), 0o644);
     assert_eq!(mode(".ops/.lock"), 0o644);
     let mut made: Vec<String> = std::fs::read_dir(root.join(".ops"))
         .unwrap()
@@ -93,7 +92,7 @@ fn a_tree_is_made_with_what_everybody_may_read() {
         .collect();
     made.sort();
     assert_eq!(mode(".ops/state.db"), 0o644);
-    assert_eq!(made, [".lock", "cache", "state.db", "tree.pkl"]);
+    assert_eq!(made, [".lock", "cache", "state.db"]);
 
     // a tree is made once
     assert_eq!(code(Tree::init(&root, &config())), "tree-exists");
@@ -125,13 +124,65 @@ fn a_tree_is_opened_to_read_or_to_change() {
     let another = Tree::open(&root, Access::ReadOnly).unwrap();
     drop((reader, writer, another));
 
-    // a configuration that cannot be evaluated is said, to read and to change
-    std::fs::write(root.join(".ops/tree.pkl"), "this is not Pkl {").unwrap();
-    assert_eq!(code(Tree::open(&root, Access::ReadOnly)), "pkl");
-    assert_eq!(code(Tree::open(&root, Access::Writable)), "pkl");
+    // a configuration that is not one a tree may have is said, to read and
+    // to change
+    let set = |name: &str, kind: &str, value: &str| {
+        let mut state =
+            orbital::tree::State::open(&root.join(".ops/state.db"), Access::Writable).unwrap();
+        let setting = orbital::tree::Setting {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            value: value.to_string(),
+        };
+        state.set(orbital::tree::TREE, &setting).unwrap();
+    };
+    set("security", "String", "none");
+    assert_eq!(code(Tree::open(&root, Access::ReadOnly)), "invalid-tree");
+    assert_eq!(code(Tree::open(&root, Access::Writable)), "invalid-tree");
     // and the lock was given up
-    std::fs::write(root.join(".ops/tree.pkl"), config().to_pkl()).unwrap();
-    Tree::open(&root, Access::Writable).unwrap();
+    set("security", "String", "offline");
+    let opened = Tree::open(&root, Access::Writable).unwrap();
+    assert_eq!(opened.config().security, orbital::tree::Security::Offline);
+    drop(opened);
+
+    // A tree that does not say what it is is one as a new tree is: for this
+    // machine, where it is one a tree may be for. Read, it is not written;
+    // opened to be changed, it says so from then on.
+    let said = || -> Vec<String> {
+        let state =
+            orbital::tree::State::open(&root.join(".ops/state.db"), Access::ReadOnly).unwrap();
+        let all = state.config(orbital::tree::TREE).unwrap();
+        all.iter()
+            .map(|one| format!("{}={}", one.name, one.value))
+            .collect()
+    };
+    orbital::tree::State::open(&root.join(".ops/state.db"), Access::Writable)
+        .unwrap()
+        .set_config(orbital::tree::TREE, &[])
+        .unwrap();
+    if let Some(machine) = orbital::Platform::current() {
+        let reader = Tree::open(&root, Access::ReadOnly).unwrap();
+        assert_eq!(*reader.config(), TreeConfig::new(machine).unwrap());
+        drop(reader);
+        assert_eq!(said(), [] as [String; 0]);
+        drop(Tree::open(&root, Access::Writable).unwrap());
+        assert_eq!(
+            said(),
+            [
+                format!("arch={}", machine.arch()),
+                format!("os={}", machine.os()),
+                "reversible=5".to_string(),
+                "security=default".to_string()
+            ]
+        );
+    }
+    // a directory with no database of a tree's is no tree, whatever else
+    // it has
+    let other = dir.path().join("not");
+    std::fs::create_dir_all(other.join(".ops")).unwrap();
+    std::fs::write(other.join(".ops/state.db"), "not a database").unwrap();
+    std::fs::write(other.join(".ops/tree.pkl"), "").unwrap();
+    assert_eq!(code(Tree::open(&other, Access::ReadOnly)), "invalid-tree");
 }
 
 #[test]
@@ -218,7 +269,6 @@ fn root_becomes_the_owner_of_a_users_tree() {
         give(path);
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    give(&users.join(".ops/tree.pkl"));
     give(&users.join(".ops/.lock"));
     give(&users.join(".ops/state.db"));
     // root does not change it as root

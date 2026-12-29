@@ -60,7 +60,7 @@ pub use treefile::{Property, PropertyKind, Treefile, amending_module, asking_mod
 #[cfg(unix)]
 pub use crate::tree::{Fault, Issue, Repaired, Unrepaired};
 // what a tree is told, and the namespace of what a Treefile is applied with
-pub use crate::tree::{PROPERTIES, Setting};
+pub use crate::tree::{PROPERTIES, Setting, TREE};
 // what a program gives the engine, and what it hears, which are a tree's
 pub use crate::tree::{
     Backends, Event, Fetcher, Progress, Provided, RefreshReport, Remote, RepositoryRefresh,

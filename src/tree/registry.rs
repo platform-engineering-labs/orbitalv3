@@ -25,8 +25,6 @@ pub const REGISTRY_FILE: &str = "trees.db";
 pub const CURRENT: &str = "current";
 /// The directory in a tree that is the tree's own.
 pub const DATA_DIR: &str = ".ops";
-/// The name of a tree's configuration, in its own directory.
-pub const TREE_FILE: &str = "tree.pkl";
 
 /// The user's directory for orbital: `orbital` under `XDG_CONFIG_HOME`, or
 /// under `.config` in the user's home where that is not set.
@@ -48,9 +46,20 @@ pub fn user_dir() -> Result<PathBuf> {
     Ok(config.join("orbital"))
 }
 
-/// Whether a directory is a tree: it has a configuration, `.ops/tree.pkl`.
+/// Whether a directory is a tree: it has a tree's database,
+/// `.ops/state.db`. That is a SQLite file that says it is one, in its first
+/// bytes, which are all that is read.
 pub fn is_tree(path: &Path) -> bool {
-    path.join(DATA_DIR).join(TREE_FILE).is_file()
+    use std::io::Read;
+    let mut start = [0u8; 72];
+    let read = fs::File::open(path.join(DATA_DIR).join(super::open::STATE_FILE))
+        .and_then(|mut file| file.read_exact(&mut start));
+    // SQLite's own header, with the application's id in it
+    read.is_ok()
+        && start.starts_with(b"SQLite format 3\0")
+        && i64::from(u32::from_be_bytes([
+            start[68], start[69], start[70], start[71],
+        ])) == super::state::STATE_APPLICATION_ID
 }
 
 /// The tree a program is run from, if it is in one: its file, with symlinks

@@ -74,17 +74,10 @@ fn tree(cli: &Cli, out: &Out) -> Open {
         true => open,
         false => open.name_tree_with(|root| vec!["--tree".into(), root.into()]),
     };
-    let open = match (cli.security, &cli.command) {
-        // for `tree config` it is what the tree is to say
-        (
-            _,
-            Command::Tree {
-                command: crate::cli::Tree::Config { .. },
-            },
-        )
-        | (None, _) => open,
-        (Some(crate::cli::SecurityArg::Offline), _) => open.security(Security::Offline),
-        (Some(crate::cli::SecurityArg::Default), _) => open.security(Security::Default),
+    let open = match cli.security {
+        None => open,
+        Some(crate::cli::SecurityArg::Offline) => open.security(Security::Offline),
+        Some(crate::cli::SecurityArg::Default) => open.security(Security::Default),
     };
     let open = open.chooser(Ask {
         interactive: out.is_interactive(),

@@ -9,7 +9,7 @@
 use super::{
     config::TreeConfig,
     progress::{Event, Listener, Progress},
-    registry::{DATA_DIR, TREE_FILE, is_tree},
+    registry::{DATA_DIR, is_tree},
     state::State,
     trust::TrustEntry,
 };
@@ -164,19 +164,6 @@ impl Tree {
         Tree::open(root, Access::Writable)
     }
 
-    /// [`Tree::init`], with the tree's configuration not read back once it
-    /// is written: the tree that is opened has `config` as it was given, and
-    /// nothing is evaluated.
-    ///
-    /// # Errors
-    ///
-    /// As [`Tree::init`].
-    #[cfg(unix)]
-    pub fn init_given(root: &Path, config: &TreeConfig) -> Result<Tree> {
-        Tree::make(root, config)?;
-        Tree::open_given(root, Access::Writable, config)
-    }
-
     /// Make what a tree is at `root`, and open nothing.
     #[cfg(unix)]
     fn make(root: &Path, config: &TreeConfig) -> Result<()> {
@@ -198,21 +185,18 @@ impl Tree {
         let lock = data.join(LOCK_FILE);
         File::create(&lock).map_err(io_at(&lock))?;
         readable(&lock, 0o644)?;
-        // the database is there from the start, so that what only reads
-        // the tree finds one
-        drop(super::state::State::open(
+        // The database is what makes the directory a tree. It is made
+        // last, and put in place whole with the configuration in it, so
+        // that there is never a tree that does not say what it is.
+        let settings: Vec<(&str, super::state::Setting)> = config
+            .settings()
+            .into_iter()
+            .map(|setting| (super::state::TREE, setting))
+            .collect();
+        drop(super::state::State::make(
             &data.join(STATE_FILE),
-            Access::Writable,
+            &settings,
         )?);
-        // the configuration is what makes the directory a tree, and is
-        // written last and whole
-        let staged = tempfile::NamedTempFile::new_in(&data).map_err(io_at(&data))?;
-        fs::write(staged.path(), config.to_pkl()).map_err(io_at(&data))?;
-        readable(staged.path(), 0o644)?;
-        let file = data.join(TREE_FILE);
-        staged
-            .persist(&file)
-            .map_err(|error| io_at(&file)(error.error))?;
         Ok(())
     }
 
@@ -230,29 +214,11 @@ impl Tree {
     ///   is not the user's: see [`may_write`].
     #[cfg(unix)]
     pub fn open(root: &Path, access: Access) -> Result<Tree> {
-        Tree::open_as(root, access, None)
-    }
-
-    /// [`Tree::open`], with the tree's configuration given and not read:
-    /// `tree.pkl` is not evaluated, and `config` is what the tree is opened
-    /// with. The directory is still a tree by having the file.
-    ///
-    /// This is for a program that keeps the configuration of its tree
-    /// itself. What the file says is not looked at, so a configuration that
-    /// differs from it is not noticed here.
-    ///
-    /// # Errors
-    ///
-    /// As [`Tree::open`], without what reading the configuration gives, and
-    /// [`Error::InvalidPlatform`] for a configuration that no tree may have.
-    #[cfg(unix)]
-    pub fn open_given(root: &Path, access: Access, config: &TreeConfig) -> Result<Tree> {
-        config.validate()?;
-        Tree::open_as(root, access, Some(*config))
+        Tree::open_as(root, access)
     }
 
     #[cfg(unix)]
-    fn open_as(root: &Path, access: Access, given: Option<TreeConfig>) -> Result<Tree> {
+    fn open_as(root: &Path, access: Access) -> Result<Tree> {
         if !is_tree(root) {
             return Err(Error::InvalidTree(format!(
                 "no tree found at {}",
@@ -280,9 +246,20 @@ impl Tree {
             }
         };
         // read once the lock is held, so that it is what the change sees
-        let config = match given {
-            Some(config) => config,
-            None => TreeConfig::load(&data.join(TREE_FILE))?,
+        let config = {
+            let state = super::state::State::open(&data.join(STATE_FILE), access)?;
+            let said = state.config(super::state::TREE)?;
+            let config = TreeConfig::from_settings(&said, crate::Platform::current())?;
+            // A tree that does not say all of what it is is one as a
+            // new tree is, and says so from here on where it may be
+            // written.
+            let mut whole = config.settings();
+            whole.sort();
+            if access == Access::Writable && said != whole {
+                let mut state = state;
+                state.set_config(super::state::TREE, &config.settings())?;
+            }
+            config
         };
         Ok(Tree {
             root: root.to_path_buf(),
@@ -314,14 +291,9 @@ impl Tree {
         if *config == self.config {
             return Ok(());
         }
-        let data = self.data_dir();
-        let staged = tempfile::NamedTempFile::new_in(&data).map_err(io_at(&data))?;
-        fs::write(staged.path(), config.to_pkl()).map_err(io_at(&data))?;
-        readable(staged.path(), 0o644)?;
-        let file = data.join(TREE_FILE);
-        staged
-            .persist(&file)
-            .map_err(|error| io_at(&file)(error.error))?;
+        config.validate()?;
+        self.state()?
+            .set_config(super::state::TREE, &config.settings())?;
         self.config = *config;
         log::info!("wrote configuration for {}", self.root.display());
         Ok(())

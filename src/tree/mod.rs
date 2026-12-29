@@ -45,12 +45,12 @@ pub use refresh::{
 pub(crate) use refresh::{covering, looked_up};
 pub use registry::{
     CURRENT, DATA_DIR, Listed, REGISTRY_APPLICATION_ID, REGISTRY_FILE, REGISTRY_SCHEMA,
-    REGISTRY_VERSION, Registered, Registry, TREE_FILE, is_tree, tree_of, user_dir,
+    REGISTRY_VERSION, Registered, Registry, is_tree, tree_of, user_dir,
 };
 pub use reverse::Reversal;
 pub use state::{
     Change, Clash, Kind, Operation, PROPERTIES, Record, STATE_APPLICATION_ID, STATE_SCHEMA,
-    STATE_UPGRADE_1, STATE_VERSION, Setting, State, Status, Transaction,
+    STATE_UPGRADE_1, STATE_VERSION, Setting, State, Status, TREE, Transaction,
 };
 pub use trust::{RepositoryChange, TrustChange, TrustEntry};
 #[cfg(unix)]

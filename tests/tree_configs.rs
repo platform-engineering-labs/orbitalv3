@@ -1,6 +1,8 @@
-//! A tree's configuration against the rules in `Design.md`.
+//! A tree's configuration against the rules in `Design.md`: what the
+//! namespace `tree` of a tree's `config` says, and what a tree is by it.
 //!
-//! The cases are the cross-implementation test vectors. After changing them,
+//! The cases are the cross-implementation test vectors. The expected result
+//! of each is worked out by hand from the rules. After changing the cases,
 //! regenerate the file:
 //!
 //!     cargo test -- --ignored regenerate_vectors
@@ -9,7 +11,7 @@
 
 mod common;
 
-use orbital::tree::{Security, TreeConfig};
+use orbital::tree::{Security, Setting, TreeConfig};
 use pelz::vectors::Layout;
 use serde::{Deserialize, Serialize};
 
@@ -24,223 +26,285 @@ struct Outcome {
     security: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reversible: Option<u16>,
-    /// For `ok`: the configuration written as a `tree.pkl`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    written: Option<String>,
+    /// For `ok`: the configuration as a tree's database has it, each
+    /// `name:type=value`, in the order it is written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    written: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Case {
     name: String,
-    /// The text of the `tree.pkl`.
-    text: String,
+    /// What the tree's database says, each `name=value`.
+    settings: Vec<String>,
+    /// The platform of the machine, where it is one a tree may be for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine: Option<String>,
     expect: Outcome,
 }
 
 impl Case {
     fn run(&self) -> Outcome {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tree.pkl");
-        std::fs::write(&path, &self.text).unwrap();
-        match TreeConfig::load(&path) {
+        let settings: Vec<Setting> = self
+            .settings
+            .iter()
+            .map(|short| {
+                let (name, value) = short.split_once('=').unwrap();
+                Setting {
+                    name: name.to_string(),
+                    // what it is written as is a record, and is not read
+                    kind: "String".to_string(),
+                    value: value.to_string(),
+                }
+            })
+            .collect();
+        let machine = self.machine.as_deref().map(|text| text.parse().unwrap());
+        match TreeConfig::from_settings(&settings, machine) {
             Ok(config) => Outcome {
                 result: "ok".to_string(),
                 platform: Some(config.platform.to_string()),
                 security: Some(config.security.as_str().to_string()),
                 reversible: Some(config.reversible),
-                written: Some(config.to_pkl()),
+                written: config
+                    .settings()
+                    .iter()
+                    .map(|one| format!("{}:{}={}", one.name, one.kind, one.value))
+                    .collect(),
             },
             Err(error) => Outcome {
                 result: pelz::Code::code(&error).to_string(),
                 platform: None,
                 security: None,
                 reversible: None,
-                written: None,
+                written: Vec::new(),
             },
         }
     }
 }
 
-const AMENDS: &str = "amends \"orbital:/tree.pkl\"\n\n";
-
-/// A `tree.pkl` that amends the schema with `body`.
-fn amending(body: &str) -> String {
-    format!("{AMENDS}{body}")
-}
+// --- writing a case ---
 
 fn ok(
     name: &str,
-    text: String,
+    settings: &[&str],
+    machine: Option<&str>,
     platform: &str,
     security: &str,
     reversible: u16,
-    more: &str,
 ) -> Case {
     let (os, arch) = platform.split_once('-').unwrap();
     Case {
         name: name.to_string(),
-        text,
+        settings: settings.iter().map(ToString::to_string).collect(),
+        machine: machine.map(ToString::to_string),
         expect: Outcome {
             result: "ok".to_string(),
             platform: Some(platform.to_string()),
             security: Some(security.to_string()),
             reversible: Some(reversible),
-            written: Some(format!("{AMENDS}os = \"{os}\"\narch = \"{arch}\"\n{more}")),
+            written: vec![
+                format!("os:String={os}"),
+                format!("arch:String={arch}"),
+                format!("security:String={security}"),
+                format!("reversible:Int={reversible}"),
+            ],
         },
     }
 }
 
-fn err(name: &str, text: String, code: &str) -> Case {
+fn err(name: &str, settings: &[&str], machine: Option<&str>, code: &str) -> Case {
     Case {
         name: name.to_string(),
-        text,
+        settings: settings.iter().map(ToString::to_string).collect(),
+        machine: machine.map(ToString::to_string),
         expect: Outcome {
             result: code.to_string(),
             platform: None,
             security: None,
             reversible: None,
-            written: None,
+            written: Vec::new(),
         },
     }
 }
 
 fn cases() -> Vec<Case> {
-    let linux = "os = \"linux\"\narch = \"arm64\"\n";
+    let linux = ["os=linux", "arch=arm64"];
+    let with = |more: &[&'static str]| -> Vec<&'static str> {
+        linux.iter().copied().chain(more.iter().copied()).collect()
+    };
     vec![
-        ok("a-tree", amending(linux), "linux-arm64", "default", 5, ""),
         ok(
-            "every-platform-a-tree-may-be-for",
-            amending("os = \"linux\"\narch = \"x8664\"\n"),
+            "a-tree",
+            &with(&["security=default", "reversible=5"]),
+            None,
+            "linux-arm64",
+            "default",
+            5,
+        ),
+        ok(
+            "in-any-order",
+            &["reversible=5", "security=default", "arch=arm64", "os=linux"],
+            None,
+            "linux-arm64",
+            "default",
+            5,
+        ),
+        ok(
+            "a-tree-for-linux-on-x8664",
+            &["os=linux", "arch=x8664"],
+            None,
             "linux-x8664",
             "default",
             5,
-            "",
         ),
         ok(
             "a-tree-for-darwin",
-            amending("os = \"darwin\"\narch = \"arm64\"\n"),
+            &["os=darwin", "arch=arm64"],
+            None,
             "darwin-arm64",
             "default",
             5,
-            "",
         ),
         ok(
             "offline-and-nothing-reversed",
-            amending(&format!("{linux}security = \"offline\"\nreversible = 0\n")),
+            &with(&["security=offline", "reversible=0"]),
+            None,
             "linux-arm64",
             "offline",
             0,
-            "security = \"offline\"\nreversible = 0\n",
-        ),
-        ok(
-            "what-is-as-the-schema-has-it-is-not-written",
-            amending(&format!("{linux}security = \"default\"\nreversible = 5\n")),
-            "linux-arm64",
-            "default",
-            5,
-            "",
         ),
         ok(
             "the-most-that-can-be-reversed",
-            amending(&format!("{linux}reversible = 65535\n")),
+            &with(&["reversible=65535"]),
+            None,
             "linux-arm64",
             "default",
             65535,
-            "reversible = 65535\n",
         ),
+        // what is not said is as a new tree has it
         ok(
-            "a-value-that-is-worked-out",
-            amending(
-                "local mac = false\nos = if (mac) \"darwin\" else \"linux\"\narch = \"arm64\"\nreversible = 2 + 1\n",
-            ),
+            "what-is-not-said-is-as-a-new-tree-has-it",
+            &linux,
+            None,
             "linux-arm64",
             "default",
-            3,
-            "reversible = 3\n",
+            5,
         ),
-        // --- what a tree has to say ---
-        err("no-platform", amending(""), "pkl"),
-        err("no-architecture", amending("os = \"linux\"\n"), "pkl"),
+        // and the platform is then the machine's, whatever else is said
+        ok(
+            "no-platform-is-the-machines",
+            &[],
+            Some("darwin-arm64"),
+            "darwin-arm64",
+            "default",
+            5,
+        ),
+        ok(
+            "no-platform-with-the-rest-said",
+            &["security=offline", "reversible=2"],
+            Some("linux-x8664"),
+            "linux-x8664",
+            "offline",
+            2,
+        ),
+        // what the tree says is what it is, whatever the machine is
+        ok(
+            "the-trees-platform-and-not-the-machines",
+            &linux,
+            Some("darwin-arm64"),
+            "linux-arm64",
+            "default",
+            5,
+        ),
+        err("no-platform-and-no-machine", &[], None, "invalid-tree"),
+        err(
+            "an-operating-system-alone",
+            &["os=linux"],
+            Some("linux-arm64"),
+            "invalid-tree",
+        ),
+        err(
+            "an-architecture-alone",
+            &["arch=arm64"],
+            Some("linux-arm64"),
+            "invalid-tree",
+        ),
         err(
             "a-platform-that-is-not-a-machines",
-            amending("os = \"all\"\narch = \"all\"\n"),
-            "pkl",
-        ),
-        err(
-            "an-operating-system-that-is-not-one",
-            amending("os = \"windows\"\narch = \"arm64\"\n"),
-            "pkl",
-        ),
-        // each is one, and the two are not a platform
-        err(
-            "darwin-on-x8664",
-            amending("os = \"darwin\"\narch = \"x8664\"\n"),
+            &["os=all", "arch=all"],
+            None,
             "invalid-platform",
         ),
         err(
-            "no-security-is-not-a-mode",
-            amending(&format!("{linux}security = \"none\"\n")),
-            "pkl",
+            "an-architecture-that-is-every-one",
+            &["os=linux", "arch=all"],
+            None,
+            "invalid-platform",
+        ),
+        err(
+            "an-operating-system-that-is-not-one",
+            &["os=plan9", "arch=arm64"],
+            None,
+            "invalid-platform",
+        ),
+        err(
+            "an-architecture-that-is-not-one",
+            &["os=linux", "arch=mips"],
+            None,
+            "invalid-platform",
+        ),
+        err(
+            "darwin-on-x8664",
+            &["os=darwin", "arch=x8664"],
+            None,
+            "invalid-platform",
+        ),
+        err(
+            "a-security-that-is-not-one",
+            &with(&["security=none"]),
+            None,
+            "invalid-tree",
+        ),
+        err(
+            "a-security-in-capitals",
+            &with(&["security=Offline"]),
+            None,
+            "invalid-tree",
         ),
         err(
             "fewer-than-none-reversed",
-            amending(&format!("{linux}reversible = -1\n")),
-            "pkl",
+            &with(&["reversible=-1"]),
+            None,
+            "invalid-tree",
         ),
         err(
             "more-reversed-than-a-number-holds",
-            amending(&format!("{linux}reversible = 65536\n")),
-            "pkl",
+            &with(&["reversible=65536"]),
+            None,
+            "invalid-tree",
+        ),
+        err(
+            "a-count-that-is-not-one",
+            &with(&["reversible=five"]),
+            None,
+            "invalid-tree",
+        ),
+        err(
+            "a-count-with-a-sign",
+            &with(&["reversible=+5"]),
+            None,
+            "invalid-tree",
+        ),
+        err(
+            "a-count-that-is-nothing",
+            &with(&["reversible="]),
+            None,
+            "invalid-tree",
         ),
         err(
             "a-setting-that-is-not-known",
-            amending(&format!("{linux}mode = \"root\"\n")),
-            "pkl",
-        ),
-        // --- a tree's configuration reads nothing ---
-        err(
-            "reading-the-environment",
-            amending("os = read(\"env:HOME\")\narch = \"arm64\"\n"),
-            "pkl",
-        ),
-        err(
-            "reading-a-property",
-            amending("os = read(\"prop:os\")\narch = \"arm64\"\n"),
-            "pkl",
-        ),
-        err(
-            "reading-a-file",
-            amending("os = read(\"file:///etc/hostname\").text\narch = \"arm64\"\n"),
-            "pkl",
-        ),
-        err("not-pkl", "this is not Pkl {".to_string(), "pkl"),
-        // --- what is evaluated is checked again ---
-        ok(
-            "a-module-that-does-not-amend-the-schema",
-            format!("{linux}security = \"offline\"\nreversible = 1\n"),
-            "linux-arm64",
-            "offline",
-            1,
-            "security = \"offline\"\nreversible = 1\n",
-        ),
-        err(
-            "a-module-that-leaves-something-out",
-            linux.to_string(),
-            "invalid-tree",
-        ),
-        err(
-            "a-module-with-something-more",
-            format!("{linux}security = \"default\"\nreversible = 5\nmode = \"root\"\n"),
-            "invalid-tree",
-        ),
-        err(
-            "a-module-with-a-security-that-is-not-one",
-            format!("{linux}security = \"none\"\nreversible = 5\n"),
-            "invalid-tree",
-        ),
-        err(
-            "a-module-with-a-count-that-is-not-one",
-            format!("{linux}security = \"default\"\nreversible = \"five\"\n"),
+            &with(&["colour=blue"]),
+            None,
             "invalid-tree",
         ),
     ]
@@ -250,8 +314,6 @@ vector_tests!("testdata/vectors/tree_configs.json", Layout::Pretty);
 
 #[test]
 fn what_is_written_is_read_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tree.pkl");
     for platform in ["linux-arm64", "linux-x8664", "darwin-arm64"] {
         let mut config = TreeConfig::new(platform.parse().unwrap()).unwrap();
         for (security, reversible) in [
@@ -261,8 +323,10 @@ fn what_is_written_is_read_back() {
         ] {
             config.security = security;
             config.reversible = reversible;
-            std::fs::write(&path, config.to_pkl()).unwrap();
-            assert_eq!(TreeConfig::load(&path).unwrap(), config);
+            assert_eq!(
+                TreeConfig::from_settings(&config.settings(), None).unwrap(),
+                config
+            );
         }
     }
     for platform in ["linux-all", "all-all", "darwin-all"] {

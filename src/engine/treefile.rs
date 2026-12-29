@@ -1,7 +1,7 @@
 //! Treefiles: what a tree is to be, written in Pkl.
 //!
 //! A Treefile amends `orbital:/treefile.pkl`, which this crate carries, and
-//! is evaluated in process, as a tree's `tree.pkl` is. It says the tree's
+//! is evaluated in process. It says the tree's
 //! platform, how it verifies, its repositories and its packages, and it is
 //! all of them: applying it makes the tree be what it says. The rules are in
 //! `Design.md`, under Treefiles.

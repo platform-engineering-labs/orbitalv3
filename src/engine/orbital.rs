@@ -31,8 +31,8 @@ use crate::{
     solve::Installed,
     tree::{
         Access, Cleaned, PROPERTIES, Progress, RefreshReport, Registry, Remote, Setting, State,
-        Status, Transaction, TransactionId, Tree, TreeConfig, TrustEntry, become_owner, is_tree,
-        tree_of, user_dir,
+        Status, TREE, Transaction, TransactionId, Tree, TreeConfig, TrustEntry, become_owner,
+        is_tree, tree_of, user_dir,
     },
 };
 use std::cell::RefCell;
@@ -86,7 +86,6 @@ pub struct Open {
     which: Which,
     access: Access,
     repositories: Option<Vec<TrustEntry>>,
-    config: Option<TreeConfig>,
     channels: Option<Vec<Channel>>,
     security: Option<crate::tree::Security>,
     switch_user: bool,
@@ -106,7 +105,6 @@ impl std::fmt::Debug for Open {
             .field("which", &self.which)
             .field("access", &self.access)
             .field("repositories", &self.repositories)
-            .field("config", &self.config)
             .field("channels", &self.channels)
             .field("security", &self.security)
             .field("switch_user", &self.switch_user)
@@ -125,7 +123,6 @@ impl Open {
             which,
             access: Access::ReadOnly,
             repositories: None,
-            config: None,
             channels: None,
             security: None,
             switch_user: false,
@@ -172,26 +169,6 @@ impl Open {
     /// opened with its trust list as it is, until the change is finished.
     pub fn managed_repositories(mut self, repositories: Vec<TrustEntry>) -> Open {
         self.repositories = Some(repositories);
-        self
-    }
-
-    /// The tree's configuration, for a program that keeps it itself:
-    /// `tree.pkl` is then **not read**, and nothing is evaluated to open the
-    /// tree. Without this, the file is evaluated, and says the
-    /// configuration.
-    ///
-    /// - **A tree that is opened** has this for its configuration, whatever
-    ///   its file says: the file is not looked at, and is not written.
-    /// - **A tree that is made** is made with it: [`Open::init`] is then
-    ///   given the same one, and one that differs is
-    ///   [`Error::InvalidRequest`], with nothing made. The file is written
-    ///   as for any tree.
-    /// - **A tree that is opened with a Treefile** has the Treefile's, as
-    ///   it has without this, and its own file is still not read.
-    ///
-    /// A directory is a tree by having the file, with this or without it.
-    pub fn config(mut self, config: TreeConfig) -> Open {
-        self.config = Some(config);
         self
     }
 
@@ -356,12 +333,6 @@ impl Open {
         // made, or destroyed to make room
         config.validate()?;
         self.channels_said()?;
-        if self.config.is_some_and(|given| given != *config) {
-            return Err(Error::InvalidRequest(
-                root.display().to_string(),
-                "the configuration to create the tree with differs from the one given to open it with",
-            ));
-        }
         let entries = self.repositories.take().unwrap_or_default();
         let mut listed = std::collections::BTreeSet::new();
         for entry in &entries {
@@ -378,10 +349,7 @@ impl Open {
             self.switch(&root)?;
             self.tree_at(&root, Access::Writable)?.destroy()?;
         }
-        let tree = match self.config {
-            Some(_) => Tree::init_given(&root, config)?,
-            None => Tree::init(&root, config)?,
-        };
+        let tree = Tree::init(&root, config)?;
         log::info!(
             "created a tree for {} at {}",
             config.platform,
@@ -509,8 +477,6 @@ impl Open {
                 _ => file.config(machine?)?,
             };
             self.repositories = Some(file.repositories.clone());
-            // made with the file's, and still with nothing read back
-            self.config = self.config.map(|_| config);
             return self.init(&config);
         }
         self.repositories = None;
@@ -568,13 +534,9 @@ impl Open {
         sudo_command(&sudo, &program, &arguments).exec().into()
     }
 
-    /// Open the tree at `root`: with the configuration that was given, and
-    /// its file not read, or with what its file says.
+    /// Open the tree at `root`.
     fn tree_at(&self, root: &Path, access: Access) -> Result<Tree> {
-        match &self.config {
-            Some(config) => Tree::open_given(root, access, config),
-            None => Tree::open(root, access),
-        }
+        Tree::open(root, access)
     }
 
     /// Whether the channels to read every repository in, where they were
@@ -949,8 +911,22 @@ impl Orbital {
     /// Everything the tree was told that is no package and no repository,
     /// each with its namespace, in the order of the namespaces and then of
     /// the names: see [`State::settings`].
+    ///
+    /// The namespace [`TREE`] is what the tree is opened with, whether or
+    /// not its database says all of it yet.
     pub fn settings(&self) -> Result<Vec<(String, Setting)>> {
-        self.tree.state()?.settings()
+        let mut all: Vec<(String, Setting)> = self
+            .tree
+            .state()?
+            .settings()?
+            .into_iter()
+            .filter(|(namespace, _)| namespace != TREE)
+            .collect();
+        let mut tree = self.tree.config().settings();
+        tree.sort();
+        all.extend(tree.into_iter().map(|setting| (TREE.to_string(), setting)));
+        all.sort();
+        Ok(all)
     }
 
     /// Tell the tree `setting` in `namespace`, in place of what it had
@@ -961,9 +937,41 @@ impl Orbital {
     /// # Errors
     ///
     /// [`Error::ReadOnly`] if the tree was opened to read.
+    ///
+    /// **The namespace [`TREE`] is what the tree itself is,** and is held
+    /// to what a tree may be: `security` is `default` or `offline`, and
+    /// `reversible` a number from 0 to 65535, or it is
+    /// [`Error::InvalidTree`]. `os` and `arch` are what a tree is for, and
+    /// are not changed: either is [`Error::InvalidPlatform`] unless it is
+    /// what the tree is already. Any other name is [`Error::InvalidTree`].
     pub fn set(&mut self, namespace: &str, setting: &Setting) -> Result<()> {
         self.tree.writable()?;
-        self.tree.state()?.set(namespace, setting)
+        if namespace != TREE {
+            return self.tree.state()?.set(namespace, setting);
+        }
+        let mut config = *self.tree.config();
+        match setting.name.as_str() {
+            "security" => config.security = TreeConfig::security_of(&setting.value)?,
+            "reversible" => config.reversible = TreeConfig::reversible_of(&setting.value)?,
+            "os" | "arch" => {
+                let held = match setting.name.as_str() {
+                    "os" => config.platform.os().to_string(),
+                    _ => config.platform.arch().to_string(),
+                };
+                if held != setting.value {
+                    return Err(Error::InvalidPlatform(
+                        setting.value.clone(),
+                        "the tree was created for a different platform, which cannot be changed",
+                    ));
+                }
+            }
+            other => {
+                return Err(Error::InvalidTree(format!(
+                    "the tree's configuration has no setting `{other}`: it has os, arch, security and reversible"
+                )));
+            }
+        }
+        self.tree.set_config(&config)
     }
 
     /// Take out what the tree was told in `namespace` by `name`: whether
@@ -972,9 +980,36 @@ impl Orbital {
     /// # Errors
     ///
     /// [`Error::ReadOnly`] if the tree was opened to read.
+    ///
+    /// **In the namespace [`TREE`] a setting is not taken out:** it is made
+    /// what a new tree has, and whether that changed it is what is given.
+    /// `os` and `arch` are what a tree is for, and are
+    /// [`Error::InvalidPlatform`] to unset.
     pub fn unset(&mut self, namespace: &str, name: &str) -> Result<bool> {
         self.tree.writable()?;
-        self.tree.state()?.unset(namespace, name)
+        if namespace != TREE {
+            return self.tree.state()?.unset(namespace, name);
+        }
+        let was = *self.tree.config();
+        let new = TreeConfig::new(was.platform)?;
+        let mut config = was;
+        match name {
+            "security" => config.security = new.security,
+            "reversible" => config.reversible = new.reversible,
+            "os" | "arch" => {
+                return Err(Error::InvalidPlatform(
+                    was.platform.to_string(),
+                    "the platform a tree was created for cannot be unset",
+                ));
+            }
+            other => {
+                return Err(Error::InvalidTree(format!(
+                    "the tree's configuration has no setting `{other}`: it has os, arch, security and reversible"
+                )));
+            }
+        }
+        self.tree.set_config(&config)?;
+        Ok(config != was)
     }
 
     // --- what a Treefile was applied with ---

@@ -30,6 +30,9 @@ pub const STATE_UPGRADE_1: &str = include_str!("../../sql/state-1-to-2.sql");
 /// The namespace of `config` that holds the values a Treefile was applied
 /// with.
 pub const PROPERTIES: &str = "properties";
+/// The namespace of `config` that holds what the tree itself is: the
+/// platform it is for, how it verifies, and how much it keeps to reverse.
+pub const TREE: &str = "tree";
 
 /// Something a tree was told, as its `config` table has it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -181,7 +184,7 @@ impl State {
                 OpenFlags::SQLITE_OPEN_READ_ONLY
             }
             (Access::Writable, true) => OpenFlags::SQLITE_OPEN_READ_WRITE,
-            (Access::Writable, false) => return State::create(path),
+            (Access::Writable, false) => return State::create(path, &[]),
         };
         let mut conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
             .map_err(db)?;
@@ -217,7 +220,18 @@ impl State {
         tx.commit().map_err(db)
     }
 
-    fn create(path: &Path) -> Result<State> {
+    /// Make the database at `path`, with `settings` in it from the start,
+    /// each with its namespace: it is put in place whole, so that there is
+    /// never one without them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] where it cannot be made.
+    pub fn make(path: &Path, settings: &[(&str, Setting)]) -> Result<State> {
+        State::create(path, settings)
+    }
+
+    fn create(path: &Path, settings: &[(&str, Setting)]) -> Result<State> {
         let dir = path.parent().unwrap_or(Path::new("."));
         // made under another name and put in place whole, and for everybody
         // to read, whatever the mask of the process is
@@ -234,6 +248,13 @@ impl State {
             tx.pragma_update(None, "user_version", STATE_VERSION)
                 .map_err(db)?;
             tx.execute_batch(STATE_SCHEMA).map_err(db)?;
+            for (namespace, setting) in settings {
+                tx.execute(
+                    "INSERT INTO config (namespace, name, type, value) VALUES (?1, ?2, ?3, ?4)",
+                    [*namespace, &setting.name, &setting.kind, &setting.value],
+                )
+                .map_err(db)?;
+            }
             tx.commit().map_err(db)?;
         }
         #[cfg(unix)]
