@@ -50,6 +50,8 @@ jobs:
   # Nothing is built, tagged or published unless every check here passes.
   verify:
     runs-on: ubuntu-latest
+    # a job that hangs is stopped, and is not left to run for six hours
+    timeout-minutes: 60
     steps:
       - name: Releases are cut from main
         if: github.ref != 'refs/heads/main'
@@ -108,6 +110,8 @@ jobs:
           - platform: darwin-arm64
             runner: macos-latest
     runs-on: ${{ matrix.runner }}
+    # a job that hangs is stopped, and is not left to run for six hours
+    timeout-minutes: 60
     env:
       OPS_PKG_CRT: ${{ secrets.OPS_PKG_CRT }}
       OPS_PKG_KEY: ${{ secrets.OPS_PKG_KEY }}
@@ -155,6 +159,8 @@ jobs:
     needs: build
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-22.04
+    # a job that hangs is stopped, and is not left to run for six hours
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write # to assume the AWS role through OIDC
@@ -190,6 +196,8 @@ jobs:
     needs: publish
     if: ${{ !contains(inputs.version, '-') }}
     runs-on: ubuntu-22.04
+    # a job that hangs is stopped, and is not left to run for six hours
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write # to assume the AWS role through OIDC
@@ -223,6 +231,8 @@ jobs:
     # a pre-release has no program alone to publish, and is released all the same
     if: ${{ always() && needs.publish.result == 'success' && (needs.bootstrap.result == 'success' || needs.bootstrap.result == 'skipped') }}
     runs-on: ubuntu-latest
+    # a job that hangs is stopped, and is not left to run for six hours
+    timeout-minutes: 60
     permissions:
       contents: write # to create the tag and the release
     steps:
@@ -257,6 +267,8 @@ jobs:
     needs: release
     if: ${{ needs.release.result == 'success' && !contains(inputs.version, '-') }}
     runs-on: ubuntu-latest
+    # a job that hangs is stopped, and is not left to run for six hours
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write # to assume the AWS role through OIDC

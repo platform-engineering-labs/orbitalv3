@@ -164,11 +164,19 @@ impl HttpSource {
             }
             _ => return Err(bad("is not an https URL")),
         }
+        // The machine's certificates are read only where a server is to be
+        // verified against them: a server of this machine's own, over http,
+        // is not, and reading them asks the system, which on a Mac is the
+        // keychain and can be slow to answer.
+        let tls = match scheme {
+            "https" => TlsConfig::builder().root_certs(roots()).build(),
+            _ => TlsConfig::builder().build(),
+        };
         let agent = Agent::config_builder()
             // a status is looked at here, and is not an error of the client's
             .http_status_as_error(false)
             .https_only(scheme == "https")
-            .tls_config(TlsConfig::builder().root_certs(roots()).build())
+            .tls_config(tls)
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(60)))
             .timeout_per_read(Some(Duration::from_secs(60)))

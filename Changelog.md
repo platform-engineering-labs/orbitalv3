@@ -27,6 +27,12 @@ Added:
 
 These are the first of what templates are to read: see the plan.
 
+Fixed:
+
+- **A repository on this machine, over plain `http`, is read without the machine's
+  certificates being loaded.** They were loaded for every repository over HTTP, used or
+  not, which on a Mac asks the keychain.
+
 ## v0.15.4 - 2026-12-30
 
 Added:
