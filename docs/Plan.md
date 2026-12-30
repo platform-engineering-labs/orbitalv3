@@ -852,7 +852,8 @@ Work in opki and opki-go, not in orbital (change 4).
   - **Transactions.** The Go orbital has a log and a set of phases, and nothing that reverses a
     transaction or takes one up again. That is built: see below.
   - **The `configure` phase and templates are not built.** They are placeholders in the Go
-    orbital. See the TODO at the end of this plan.
+    orbital, where a phase is what an action is asked to do. Designed on 2026-12-30, with
+    another meaning for the word: see "Templates and the configure phase".
   - **Root mode is dropped.** It was for a tree whose root is `/`, which the configuration
     accepts and nothing builds. A tree is now a path like any other, `/` among them, found by
     the registry or named with `--tree`, and what root owns is dealt with as above. With it
@@ -1966,6 +1967,125 @@ in Rust and in Go together. The rules are in `Design.md`, under Treefiles.
   there, with no Treefile, it installs `ops` by hand, which is no part of the intent: it
   could lay its own Treefile over the intent with `--layer`, and is not to.
 
+### Templates and the configure phase: decided 2026-12-30, not built
+
+Worked out with the user before any of it is built, from the spike of 2026-12-28 and from
+what zps did, whose source was read for it. Until it is built `Design.md` says what is, and
+this says what is to be.
+
+- **A phase** is a part of what a command does to a tree, and there are two (the user's
+  decision). The word is in no code of this orbital, so it is free: in the Go orbital it was
+  what an action is asked to do, which is not this.
+  - **Apply** builds the base: packages are fetched, verified and unpacked. It is what there
+    is today, and needs the repositories.
+  - **Configure** makes what was built ready to run: it does each package's configure
+    actions, which are templates, and later others. It needs the tree and the machine, and
+    nothing else: so a tree is built on one machine and configured on another, where the
+    memory and the processors are not the same.
+  - **An action is of one phase.** A directory, a file and a symlink are of apply, and a
+    template is of configure.
+- **Configure is asked for** (the user's decision), as in zps: `ops configure [PACKAGE…]`,
+  and `ops apply --configure` to do it after. `ops plan configure` says what would be
+  written. Nothing is configured for not being asked.
+- **A template is a file the package installs,** as in zps, and the package says of it in
+  its Opkgfile: a `name`, the `source` it is at in the tree, the `path` it is written to,
+  and the mode and owner of what is written. So configuring needs no archive.
+  - **A package's template is always a file** (the user's decision, 2026-12-30): its text
+    is not said in the Opkgfile, as it was not in zps. Text in the file that names it is a
+    Treefile's alone, which has to be one piece of text to go where it goes.
+  - **The syntax is the spike's:** `<%= expression %>`, `<% for / when / local %>`,
+    `<%# comment %>`, and what is between is Pkl. A template is made into a Pkl module and
+    evaluated. What makes it one is text for text, and is held to shared vectors.
+  - **Evaluating one reads nothing:** not the environment, and no file but the module that
+    types a namespace.
+  - **A mistake is said with the line of the template,** which `pklr` 9 made possible, and
+    Pkl does already.
+- **What a template reads** is four things, each by a name:
+
+  | Name | Is |
+  | --- | --- |
+  | `cfg` | what the tree was told, by namespace: `cfg.app.port` |
+  | `pkg` | the package the template is of: its name, publisher and version |
+  | `tree` | the tree: its root, operating system and architecture, and what the properties of its Treefiles came to |
+  | `sys` | the machine, as it is found when it is configured |
+
+  zps had `env` and `cloud`, and neither is carried over (the user's decision): the
+  environment is whoever ran the command, and the cloud is a request to the network.
+- **Configuration is namespaces of the `config` table,** free to use, as zps had them and as
+  the table is already (the user's choice, of three that were shown). A package had no
+  configuration of its own in zps, and has none here.
+  - **A Treefile says them** in a `config` block, by namespace. A namespace a Treefile says
+    is exactly what it says when it is applied, and a layer adds to it and replaces within
+    it. One that no Treefile says, set by `ops cfg set`, is left as it is.
+  - **`tree`, `properties` and `sys` are not a Treefile's to say,** nor a package's to type.
+  - **A package may type one namespace:** its Opkgfile names the namespace and a Pkl class
+    the package installs, which gives each setting its type, its default and what is said of
+    it. What the tree was told is then held to it, and what it was not told is the default.
+    One installed package types a namespace: a second that would is refused when it is
+    installed.
+  - **A namespace that is not typed is held to nothing,** as in zps: a setting that is not
+    there is found when a template that reads it is evaluated.
+  - **`ops cfg set` records, and configures nothing.**
+- **Profiles are not carried over** (the user's decision). In zps a namespace had its values
+  once for each named profile, each of them whole, and `--profile` chose one when
+  configuring: for the environments a tree was configured for, and it was not recorded which
+  was chosen. Here that is a property of the Treefile, which says only what differs, and is
+  recorded: `ops apply --profile prod --configure`, with no Treefile, evaluates the tree's
+  Treefiles again. What is lost is to choose with `configure` alone where a Treefile imports
+  files. To be looked at again if that is needed.
+- **`sys` is what the machine is,** in a namespace of `config` that is read and not set, so
+  that `ops cfg show sys` is what a template will see. It is found again each time a tree
+  is configured, and is a short list that is the same in Rust and in Go.
+
+  | Name | Is |
+  | --- | --- |
+  | `cores` | the machine's logical processors |
+  | `memory` | the machine's memory |
+  | `cores_limit` | the processors a container is held to, which may be a part of one: not there where it is held to none |
+  | `memory_limit` | the memory a container is held to: not there where it is held to none |
+  | `cores_usable` | the lesser of the two, as a whole number, and at least 1 |
+  | `memory_usable` | the lesser of the two |
+  | `hostname` | the machine's name |
+  | `os`, `os_version`, `arch` | the system that is running, which need not be what the tree is for |
+
+  - **The limits are Linux's cgroups,** of either version, read from the files they are:
+    the cgroup the process is in, and the least of what it and those above it are held to.
+    Both read the files themselves, since what Rust and Go say of processors is not the
+    same. What a container is promised and not held to, as Kubernetes has it, is not to be
+    read from inside one.
+  - **A template sizes itself by the `_usable` pair,** which is right on a machine, in a
+    virtual one and in a container.
+- **A tree's own templates** are in its Treefile (the user's idea), by package and name:
+  one of a name the package has is in its place, and another is added, and says where it is
+  written. Every one is of a package, and is rendered and removed with it. One for a
+  package that is not installed is passed over when the tree is configured, and that is
+  said.
+  - **Its text is `source`, a file beside the Treefile, or `text`, in the Treefile,** one
+    of the two. A file is read by `ops` when the Treefile is applied, not by Pkl, which
+    still reads nothing, and is recorded with the intent: so a Treefile that names one is
+    evaluated again from the tree, as one that imports is not.
+- **What is written is the package's.** It is in the tree's record of who has which path,
+  so a path two would write is found, and it goes when the package does.
+  - **Its digest is recorded when it is written,** since it is in no archive: `ops tree
+    verify` says where one is not what was written, and `ops tree repair` writes it again.
+  - **One that was changed by hand is written over** (the user's decision). What is to be
+    different is said in the configuration.
+- **Where it fails:**
+  - **Everything is evaluated before anything is written** (the user's decision), where zps
+    went on past a template that failed. One that cannot be evaluated writes nothing.
+  - **The packages stay installed.** Which are not configured is recorded, the command
+    fails, and `ops configure` is run again.
+  - **A transaction that is reversed does not reverse it.** What is written follows from
+    the packages, the configuration and the machine, so it is configured again.
+  - **Packages are configured in the order they depend,** for what comes after templates.
+- **In Go** the tree and the engine have no Pkl, so what evaluates a template is given to
+  them, as what evaluates a Treefile is.
+- **A new kind of action is a change to the format:** a package with a template needs an
+  `ops` that knows one, and an older one is to refuse it and not pass it over. To be
+  settled when it is built.
+- **Not in this:** secrets, which wait on credentials (layer 8), and actions of configure
+  other than templates, a service among them.
+
 ## Pkl in one place
 
 **Changed 2026-12-24** (orbital-go v0.7.0): what a program embeds has no Pkl in it. In Go,
@@ -2014,7 +2134,8 @@ through it, and each says only what its file may read.
 
 - **The `configure` phase and templates** (decided 2026-12-22). A package would carry
   templates, and configuring would write files from them and what the tree is told. The Go
-  orbital has the phase and the place for them, and neither does anything.
+  orbital has the phase and the place for them, and neither does anything. **Designed on
+  2026-12-30:** see "Templates and the configure phase". Not built.
 - **Actions that depend on the system,** such as a service, and with them choosing the provider
   of an action by what the system has, which zps did and the Go orbital only notes. It is worth
   nothing until there is such an action.
