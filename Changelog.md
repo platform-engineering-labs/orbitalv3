@@ -3,6 +3,17 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.15.1 - 2026-12-30
+
+Changed:
+
+- **The setup script takes what to install as a request**, as `ops install` does: `sh
+  setup.sh orbital@0.15.1`. With none it is `orbital`, at the newest version published. The
+  version a request names is the version of `ops` that is downloaded too.
+- **`--version`, `OPS_VERSION` and `OPS_PACKAGE` are gone from the setup script**, and
+  `OPS_REQUEST` is the request where none is given as an argument. A version is written
+  without a `v` before it.
+
 ## v0.15.0 - 2026-12-30
 
 Added:

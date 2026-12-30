@@ -167,6 +167,61 @@ fn the_program_is_found_checked_and_a_tree_is_made_with_it() {
     );
     assert!(!at("no").exists());
 
+    // What `ops` is installed from is a request, as `ops install` takes
+    // one: `orbital` where none is given, and with a version the version of
+    // ops that is downloaded too, in the place of the newest.
+    let asked = |request: &[&str]| {
+        let mut args = vec![
+            "--yes".to_string(),
+            "--path".to_string(),
+            at("asked").to_str().unwrap().to_string(),
+        ];
+        args.extend(request.iter().map(ToString::to_string));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        setup(home.path(), &url("good.json"), &args)
+    };
+    // the version that is named, and not the newest: here one that is at
+    // no place it could be fetched from, so that it is seen which was taken
+    let ran = asked(&["orbital@1.9.0"]);
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.contains("ops 1.9.0"), "{}", ran.err);
+    assert!(!ran.err.contains("1.10.0"), "{}", ran.err);
+    // with its publisher, and with the build that is asked for after it
+    for request in [
+        "a.example/orbital@1.10.0",
+        "orbital@1.10.0_20261230T000000Z",
+    ] {
+        let ran = asked(&[request]);
+        assert!(
+            ran.err.contains("Verified ops 1.10.0"),
+            "{request}: {}",
+            ran.err
+        );
+    }
+    // one that is not published is said to be none
+    let ran = asked(&["orbital@4.0.0"]);
+    assert_eq!(ran.code, 1);
+    assert!(
+        ran.err.contains("has not published ops 4.0.0"),
+        "{}",
+        ran.err
+    );
+    // what is no request is refused before anything is looked up
+    for (request, said) in [
+        (&["orbital@"][..], "names no version"),
+        (&["@1.0.0"], "names no package"),
+        (&["orbital@latest"], "does not name a version"),
+        (&["orbital@1.0"], "does not name a version"),
+        (&["a/b/c"], "does not name a package"),
+        (&["orbital", "other"], "more than one request"),
+        (&["orbital@v1.10.0"], "does not name a version"),
+        (&["--version", "1.10.0"], "unknown option"),
+    ] {
+        let ran = asked(request);
+        assert_eq!(ran.code, 1, "{request:?}");
+        assert!(ran.err.contains(said), "{request:?}: {}", ran.err);
+    }
+
     // with nobody to ask, and nothing said, nothing is made
     let ran = setup(home.path(), &url("good.json"), &[]);
     assert_eq!(ran.code, 1);

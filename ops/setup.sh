@@ -3,14 +3,19 @@
 #
 #   curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
 #   sh setup.sh [--yes] [--name NAME] [--path PATH] [--repo ADDRESS] [--channel CHANNEL]
-#               [--treefile FILE] [--version VERSION] [--no-register]
+#               [--treefile FILE] [--no-register] [REQUEST]
+#
+# REQUEST is the package `ops` is installed from, as `ops install` takes one:
+# `orbital`, which it is where none is given, or `orbital@1.2.3` for a version
+# of it.
 #
 # What it does:
 #   1. Looks up the publisher's signature records for `ops` in DNS, over HTTPS,
 #      from a resolver that validates DNSSEC, and accepts an answer only if the
 #      resolver reports that it validated. A second resolver is tried if the
 #      first gives no validated answer.
-#   2. Picks the newest version published for this machine's platform.
+#   2. Picks the newest version published for this machine's platform, or the
+#      version the request names.
 #   3. Downloads that binary from the URL in the record.
 #   4. Checks its SHA-512 against the record and stops if they differ.
 #   5. Creates a tree (asking where) with `ops apply` and a Treefile. Without
@@ -39,17 +44,19 @@ AUTHORITY="${OPS_AUTHORITY:-platform.engineering}"
 # The resolvers that are asked, in order: each answers in JSON and says
 # whether it validated.
 RESOLVERS="${OPS_SETUP_RESOLVERS:-https://cloudflare-dns.com/dns-query https://dns.google/resolve}"
-# The package `ops` is, and the repository and channel it is installed from.
-PACKAGE="${OPS_PACKAGE:-$AUTHORITY/orbital}"
+# What `ops` is installed from, as `ops install` takes a request: a package,
+# of the publisher above where it names none, and with @VERSION the version
+# of it, which is then the version of ops that is downloaded too.
+REQUEST="${OPS_REQUEST:-orbital}"
+# The repository and channel it is installed from.
 REPOSITORY="${OPS_REPOSITORY:-https://hub.platform.engineering/ops/platform.engineering/pel}"
 CHANNEL="${OPS_CHANNEL:-stable}"
 NAME="default"
 TREE=""
+GIVEN=""
 # A Treefile that says what the tree holds: a path, - for standard input, or
 # in OPS_TREEFILE either a path or the Treefile's text.
 TREEFILE="${OPS_TREEFILE:-}"
-# The version of ops to download: the newest, unless one is asked for.
-WANT_VERSION="${OPS_VERSION:-}"
 # Whether the tree is registered and made the user's current tree.
 REGISTER=1
 YES=""
@@ -160,8 +167,13 @@ usage() {
   cat <<'USAGE'
 Install ops, the Orbital Package System, into a tree.
 
-Usage: sh setup.sh [OPTIONS]
-       curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- [OPTIONS]
+Usage: sh setup.sh [OPTIONS] [REQUEST]
+       curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- [OPTIONS] [REQUEST]
+
+Arguments:
+  [REQUEST]          The package ops is installed from, and with @VERSION the
+                     version of it, as in orbital@1.2.3 [default: orbital, at
+                     the newest version published]
 
 Options:
   -y, --yes          Do not prompt; use the default tree path
@@ -173,8 +185,6 @@ Options:
                      Make the tree match this Treefile instead of installing
                      ops: its repositories and exactly its packages. Use - to
                      read it from standard input (not with `curl | sh`)
-      --version VERSION
-                     Version of ops to download [default: the newest published]
       --no-register  Do not register the tree or make it your current tree,
                      as on a build machine
   -h, --help         Print this help
@@ -184,10 +194,10 @@ package. An existing tree keeps what it has, and ops is installed or updated.
 
 Environment:
   OPS_TREEFILE         A Treefile: a path, or the Treefile's text
-  OPS_VERSION          Version of ops to download
-  OPS_AUTHORITY, OPS_PACKAGE, OPS_REPOSITORY, OPS_CHANNEL, OPS_SETUP_RESOLVERS
-                       Override the publisher, package, repository, channel
-                       and DNS-over-HTTPS resolvers
+  OPS_REQUEST          The request, where none is given as an argument
+  OPS_AUTHORITY, OPS_REPOSITORY, OPS_CHANNEL, OPS_SETUP_RESOLVERS
+                       Override the publisher, repository, channel and
+                       DNS-over-HTTPS resolvers
 USAGE
 }
 
@@ -199,13 +209,36 @@ while [ $# -gt 0 ]; do
     --repo) [ $# -ge 2 ] || die "--repo requires a value"; REPOSITORY="$2"; shift ;;
     --channel) [ $# -ge 2 ] || die "--channel requires a value"; CHANNEL="$2"; shift ;;
     --treefile) [ $# -ge 2 ] || die "--treefile requires a value"; TREEFILE="$2"; shift ;;
-    --version) [ $# -ge 2 ] || die "--version requires a value"; WANT_VERSION="${2#v}"; shift ;;
     --no-register) REGISTER="" ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown option $1" "see --help for the options" ;;
+    -*) die "unknown option $1" "see --help for the options" ;;
+    *)
+      [ -z "$GIVEN" ] || die "more than one request was given: $GIVEN and $1" "see --help"
+      GIVEN="$1"; REQUEST="$1" ;;
   esac
   shift
 done
+
+# The request: a package, with its publisher or without, and after an @ the
+# version of it. The version of ops that is downloaded is the release it
+# names, major.minor.patch, whatever build of it is asked for after a _.
+PACKAGE="${REQUEST%%@*}"
+ASKED_VERSION=""
+case "$REQUEST" in
+  *@*) ASKED_VERSION="${REQUEST#*@}"
+       [ -n "$ASKED_VERSION" ] || die "the request $REQUEST names no version after the @" ;;
+esac
+[ -n "$PACKAGE" ] || die "the request $REQUEST names no package"
+case "$PACKAGE" in
+  *[!A-Za-z0-9._/-]*|/*|*/|*/*/*) die "the request $REQUEST does not name a package" "as in orbital, or orbital@1.2.3" ;;
+  */*) ;;
+  *) PACKAGE="$AUTHORITY/$PACKAGE" ;;
+esac
+WANT_VERSION="${ASKED_VERSION%%_*}"
+if [ -n "$WANT_VERSION" ]; then
+  printf '%s' "$WANT_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
+    die "the request $REQUEST does not name a version" "a version is major.minor.patch, as in orbital@1.2.3"
+fi
 
 for tool in curl awk sed sort uname mktemp; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required but was not found"
@@ -304,6 +337,9 @@ if [ -z "$CHOSEN" ]; then
   die "$AUTHORITY has not published ops for $OS-$ARCH"
 fi
 VERSION="${CHOSEN%% *}"
+# what is installed: the request as it was given, where it names a version,
+# and otherwise the package at the version of ops that was downloaded
+INSTALL="$PACKAGE@${ASKED_VERSION:-$VERSION}"
 RECORD="${CHOSEN#* }"
 URI="$(tag "$RECORD" u)"
 WANTED="$(tag "$RECORD" d)"
@@ -386,7 +422,7 @@ repositories {
 }
 
 packages {
-  "$PACKAGE@$VERSION"
+  "$INSTALL"
 }
 TREEFILE
 fi
@@ -453,10 +489,10 @@ else
   # so nothing is removed. ops is installed or brought up to this version.
   note "Using the existing tree at $TREE"
   $AS "$WORK/ops" --tree "$TREE" refresh
-  $AS "$WORK/ops" --tree "$TREE" --yes install "$PACKAGE@$VERSION"
+  $AS "$WORK/ops" --tree "$TREE" --yes install "$INSTALL"
 fi
 if [ -z "$SUPPLIED" ]; then
-  [ -x "$TREE/bin/ops" ] || die "installing $PACKAGE@$VERSION did not create $TREE/bin/ops"
+  [ -x "$TREE/bin/ops" ] || die "installing $INSTALL did not create $TREE/bin/ops"
 fi
 
 # Make the tree the user's current one, with the ops that is now in it. This
