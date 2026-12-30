@@ -652,7 +652,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                 cli::ValueType::Boolean => PropertyKind::Boolean,
             });
             let kind = said
-                .or(before.filter(|kind| *kind != PropertyKind::Unknown))
+                .or(before.filter(|kind| *kind != PropertyKind::Other))
                 .filter(|kind| kind.fits(value) || said.is_some())
                 .unwrap_or_else(|| PropertyKind::looks(value));
             if !kind.fits(value) {

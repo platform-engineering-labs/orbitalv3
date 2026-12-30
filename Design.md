@@ -2205,7 +2205,7 @@ not say is taken out.
   and files.
 - **It may take properties:** values it is given when it is applied, so that one Treefile
   makes more than one tree. A Treefile that takes them extends the schema where another
-  amends it, and declares them as the members of a class named `Props`:
+  amends it, and declares them as the members of a class of its own, `Props` by custom:
 
   ```pkl
   extends "orbital:/treefile.pkl"
@@ -2234,18 +2234,21 @@ not say is taken out.
     Its type and constraints are what a value must be, what it is set to is its default, and
     its doc comment is what is said of it. `@Sensitive` marks one whose value is not shown and
     not kept.
-  - **A member is a `String`, an `Int`, a `Float` or a `Boolean`,** nullable or constrained or
-    not, or a union of string literals. Those are what a value given as text can be written
-    as.
-  - **The class is named `Props`,** since it is found by its name.
+  - **A member that is given a value is a `String`, an `Int`, a `Float` or a `Boolean`,**
+    nullable or constrained or not, by its own name or another's (`UInt16`), or a union of
+    string literals. Those are what a value given as text can be written as. A member of any
+    other type, a listing say, has the value the Treefile gives it: it is no option, and a
+    value given for it is `invalid-treefile`.
+  - **The class is whichever `properties` is of.** It is found through that, and not by its
+    name.
   - **The Treefile still reads nothing.** Whoever applies it asks it what its properties are,
     and writes the values into a module that amends it, each as its type is written: a string
     quoted, a number and a Boolean as they are. So the Treefile's own types say whether a value
     will do, and one that will not is `pkl`.
   - **Nothing that is given is evaluated.** A value for a number is a number and one for a
     Boolean is `true` or `false`, or it is `invalid-treefile`, and a string is written as a
-    string whatever is in it. Where what a property is written as cannot be told, a value that
-    is a number or a Boolean is written as one, and any other as a string.
+    string whatever is in it. What a property is written as is told from its type alone, and
+    never from the value.
   - A name that is no property of the Treefile is `invalid-treefile`.
 - **A tree keeps the Treefile that was applied to it,** as `.ops/Treefile`, and it is the one
   that is applied where none is given: so a tree is made again what its Treefile says, and is
@@ -2283,6 +2286,11 @@ not say is taken out.
   for a repository's address and channels. Otherwise it is `invalid-treefile`, and a value that
   breaks a rule of its own is that rule's error: `invalid-platform`, `invalid-repository`,
   `invalid-channel`, `invalid-name`, `invalid-version`. A file that cannot be evaluated is `pkl`.
+  - **Where in the file the mistake is is said,** by its line and column, where the evaluator
+    knows. It is never a place in the module that is written around a Treefile to give it its
+    values: a value the Treefile refuses is said with the Treefile's own place, or with none.
+    What is said is for a person, and is not the same in Rust and in Go, which evaluate with
+    different programs.
   - `os` and `arch` are a machine's: `all` is `invalid-treefile`. Where both are said they are a
     platform, and `darwin` with `x8664` is `invalid-platform`.
   - A repository is as an entry of the trust list is, by the same rules. One that is listed

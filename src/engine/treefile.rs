@@ -43,9 +43,9 @@ pub enum PropertyKind {
     Int,
     Float,
     Boolean,
-    /// It could not be told: a value that is a number or a Boolean is
-    /// written as one, and anything else as a string.
-    Unknown,
+    /// It is none of them, a listing say: the property has the value the
+    /// Treefile gives it, and cannot be given one.
+    Other,
 }
 
 impl PropertyKind {
@@ -55,7 +55,7 @@ impl PropertyKind {
             PropertyKind::Int => "Int",
             PropertyKind::Float => "Float",
             PropertyKind::Boolean => "Boolean",
-            PropertyKind::Unknown => "unknown",
+            PropertyKind::Other => "other",
         }
     }
 
@@ -86,14 +86,14 @@ impl PropertyKind {
         property.literal(value).is_ok()
     }
 
-    /// The kind a name says: `unknown` for one that is none.
+    /// The kind a name says: `other` for one that is none.
     pub fn of(text: &str) -> PropertyKind {
         match text {
             "String" => PropertyKind::String,
             "Int" => PropertyKind::Int,
             "Float" => PropertyKind::Float,
             "Boolean" => PropertyKind::Boolean,
-            _ => PropertyKind::Unknown,
+            _ => PropertyKind::Other,
         }
     }
 }
@@ -164,11 +164,11 @@ pub fn module_uri(path: &str) -> String {
 /// evaluates to `properties`, a mapping from each property's name to what
 /// is said of it.
 pub fn asking_module(uri: &str) -> String {
-    // The class is found by its name, which is why it has one. A Treefile
-    // that does not amend the schema has no `properties` at all, and takes
-    // none.
+    // The class is the one the Treefile's `properties` is of, whatever it
+    // is named. A Treefile that does not amend the schema has no
+    // `properties` at all, and takes none.
     format!(
-        "import \"pkl:reflect\"\nimport {} as t\n\nproperties = if (t.toMap().getOrNull(\"properties\") == null) new Mapping {{}} else t.described(reflect.Class(t.Props))\n",
+        "import \"pkl:reflect\"\nimport {} as t\n\nproperties = if (t.toMap().getOrNull(\"properties\") == null) new Mapping {{}} else t.described(reflect.Class(t.properties.getClass()))\n",
         quoted(uri)
     )
 }
@@ -218,6 +218,7 @@ fn evaluate_beside(source: &str) -> Result<Value> {
         &path,
         schema::Options {
             what: "the Treefile",
+            written_here: true,
             ..schema::Options::default()
         },
     )
@@ -279,10 +280,10 @@ impl Property {
             PropertyKind::Int => int().ok_or_else(|| not("an integer")),
             PropertyKind::Float => float().ok_or_else(|| not("a number")),
             PropertyKind::Boolean => boolean().ok_or_else(|| not("true or false")),
-            PropertyKind::Unknown => Ok(int()
-                .or_else(boolean)
-                .or_else(float)
-                .unwrap_or_else(|| quoted(value))),
+            PropertyKind::Other => Err(invalid(format!(
+                "property {} cannot be given a value: it is not a String, an Int, a Float or a Boolean",
+                self.name
+            ))),
         }
     }
 }

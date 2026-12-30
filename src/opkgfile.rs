@@ -71,6 +71,7 @@ pub fn load(path: &Path, options: &Options) -> Result<Spec> {
                 ("os".to_string(), options.platform.os().to_string()),
                 ("arch".to_string(), options.platform.arch().to_string()),
             ],
+            written_here: false,
         },
     )?;
     spec(evaluated, options.build_time)

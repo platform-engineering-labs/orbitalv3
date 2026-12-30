@@ -1874,7 +1874,14 @@ the same number is the same behaviour and the same vectors: orbital-go passes ov
   - **Each property is an option of the command,** as formae has them, and one with the name
     of an option of `ops` is an error (the user's decisions).
   - **The class is named `Props`,** since `pklr` finds a class by its name and not through a
-    value of it. To be looked at again when `pklr` can.
+    value of it. To be looked at again when `pklr` can. **Looked at 2026-12-30, on `pklr`
+    9.0.1,** where all that was reported is mended: the class is found through `properties`
+    and has any name, the schema's two functions are written as they would be for Pkl, a
+    property's type is told from its type alone and one that is none of the four is given no
+    value, and an error says its line and column. **Left as it was:** the values are still
+    written into a module that amends the Treefile, and not read by the Treefile as formae's
+    forma reads them. That could be done now, but it is no less to keep, it is tested as it
+    is, and nothing given is evaluated this way.
   - Reported to `pklr` on the way, as jdx/pklr 601 to 611 (609 and 610 apart): no place in an
     error of evaluation, three things it takes that Pkl refuses, and what it lacks of
     `pkl:reflect`, `toTyped`, `filterIsInstance`, and amending a module as a value.

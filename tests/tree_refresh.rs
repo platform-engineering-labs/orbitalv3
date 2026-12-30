@@ -1502,11 +1502,18 @@ mod obtaining {
         let text = format!(
             r##"extends "orbital:/treefile.pkl"
 
-properties: Props
+properties: Given
 
-class Props {{
+class Given {{
   /// The channel to install from.
   channel: "stable"|"beta" = "stable"
+
+  /// What is no String, Int, Float or Boolean, and is given no value.
+  labels: Listing<String> = new {{ "one" }}
+
+  /// How much of the tree's priority it has. A type by another name, with
+  /// no default to tell it by.
+  priority: UInt32?
 
   /// Whether the tool is installed too.
   tool: Boolean = false
@@ -1596,6 +1603,14 @@ packages {{
                     false
                 ),
                 ("history", "history", PropertyKind::Int, Some("5"), false),
+                (
+                    "labels",
+                    "labels",
+                    PropertyKind::Other,
+                    Some("[\"one\"]"),
+                    false
+                ),
+                ("priority", "priority", PropertyKind::Int, None, false),
                 ("token", "token", PropertyKind::String, None, true),
                 ("tool", "tool", PropertyKind::Boolean, Some("false"), false),
             ]
@@ -1747,6 +1762,9 @@ packages {{
             ("tool", "read(\"env:HOME\") != null", "invalid-treefile"),
             ("tool", "maybe", "invalid-treefile"),
             ("chanel", "beta", "invalid-treefile"),
+            // one that is none of the four is given no value
+            ("labels", "two", "invalid-treefile"),
+            ("priority", "-1", "pkl"),
         ] {
             let error = open()
                 .with_treefile_at(Some(&path), &given(&[(name, value)]), false)

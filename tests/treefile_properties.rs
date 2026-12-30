@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 struct Declared {
     name: String,
     member: String,
-    /// `String`, `Int`, `Float`, `Boolean` or `unknown`.
+    /// `String`, `Int`, `Float`, `Boolean` or `other`.
     kind: String,
 }
 
@@ -73,7 +73,7 @@ impl Case {
                             "Int" => PropertyKind::Int,
                             "Float" => PropertyKind::Float,
                             "Boolean" => PropertyKind::Boolean,
-                            _ => PropertyKind::Unknown,
+                            _ => PropertyKind::Other,
                         },
                         default: None,
                         sensitive: false,
@@ -181,7 +181,7 @@ fn cases() -> Vec<Case> {
             "ask",
             "ask",
             URI,
-            "import \"pkl:reflect\"\nimport \"file:///srv/Treefile\" as t\n\nproperties = if (t.toMap().getOrNull(\"properties\") == null) new Mapping {} else t.described(reflect.Class(t.Props))\n",
+            "import \"pkl:reflect\"\nimport \"file:///srv/Treefile\" as t\n\nproperties = if (t.toMap().getOrNull(\"properties\") == null) new Mapping {} else t.described(reflect.Class(t.properties.getClass()))\n",
         ),
         // each as its type is written, in the order of the names, by the
         // member it is
@@ -350,30 +350,18 @@ fn cases() -> Vec<Case> {
             &[("b", "True")],
             bad,
         ),
-        // where what it is written as is not told, it is told by the value
+        // one that is none of the four is given no value
         amend(
-            "what-is-not-told-is-told-by-the-value",
-            &[
-                "a:unknown",
-                "b:unknown",
-                "c:unknown",
-                "d:unknown",
-                "e:unknown",
-            ],
-            &[
-                ("a", "42"),
-                ("b", "true"),
-                ("c", "0.5"),
-                ("d", "beta"),
-                ("e", "1 + 1"),
-            ],
-            Ok(&[
-                "a = 42",
-                "b = true",
-                "c = 0.5",
-                "d = \"beta\"",
-                "e = \"1 + 1\"",
-            ]),
+            "a-property-of-another-type-is-given-none",
+            &["names:other"],
+            &[("names", "a")],
+            bad,
+        ),
+        amend(
+            "a-property-of-another-type-is-left-as-it-is",
+            &["names:other", "channel:String"],
+            &[("channel", "beta")],
+            Ok(&["channel = \"beta\""]),
         ),
         amend(
             "a-name-that-is-no-property",

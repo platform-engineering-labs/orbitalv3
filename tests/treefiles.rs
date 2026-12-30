@@ -499,3 +499,47 @@ fn what_cannot_be_evaluated_is_said_to_be_the_file_it_is() {
         "{said}"
     );
 }
+
+/// Where in the file the mistake is is said, by line and column, whether it
+/// is in how the file is written or in what it says. Where a Treefile is
+/// given a value it refuses, the place said is the Treefile's own, or none:
+/// never one in the module that is written around it to give the value.
+#[test]
+fn what_cannot_be_evaluated_is_said_with_where_in_the_file_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let said = |name: &str, text: &str, values: &[(&str, &str)]| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        let values = values
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        let error = Treefile::load_with(&path, &values).unwrap_err();
+        assert_eq!(pelz::Code::code(&error), "pkl", "{error}");
+        error.to_string()
+    };
+    // what it says
+    let field = said(
+        "Field",
+        "amends \"orbital:/treefile.pkl\"\n\npackagez {}\n",
+        &[],
+    );
+    assert!(field.ends_with("(Field, line 3, column 1)"), "{field}");
+    // how it is written
+    let broken = said(
+        "Broken",
+        "amends \"orbital:/treefile.pkl\"\npackages {\n  \"a.example/app\"\n",
+        &[],
+    );
+    assert!(broken.contains("(Broken, line "), "{broken}");
+    // a value it refuses
+    let given = "extends \"orbital:/treefile.pkl\"\n\nproperties: Given\n\nclass Given {\n  channel: \"stable\"|\"beta\" = \"stable\"\n  count: Int(this > 0) = 1\n}\n";
+    let constrained = said("Given", given, &[("count", "0")]);
+    assert!(
+        constrained.ends_with("(Given, line 7, column 14)"),
+        "{constrained}"
+    );
+    let literal = said("Given", given, &[("channel", "nightly")]);
+    assert!(literal.contains("in property 'channel'"), "{literal}");
+    assert!(!literal.contains(", line "), "{literal}");
+}

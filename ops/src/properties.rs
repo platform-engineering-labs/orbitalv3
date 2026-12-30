@@ -152,7 +152,7 @@ fn option(property: &Property) -> Arg {
             .default_missing_value("true"),
         PropertyKind::Int => arg.value_name("INT"),
         PropertyKind::Float => arg.value_name("NUMBER"),
-        PropertyKind::String | PropertyKind::Unknown => arg.value_name("VALUE"),
+        PropertyKind::String | PropertyKind::Other => arg.value_name("VALUE"),
     }
 }
 
@@ -224,6 +224,12 @@ pub fn with_options(command: Command, arguments: &[OsString]) -> (Command, Optio
     let Ok(properties) = Treefile::properties(path) else {
         return (command, None);
     };
+    // one that is no String, Int, Float or Boolean is given no value, and
+    // is no option
+    let properties: Vec<Property> = properties
+        .into_iter()
+        .filter(|property| property.kind != PropertyKind::Other)
+        .collect();
     if properties.is_empty() {
         return (command, None);
     }

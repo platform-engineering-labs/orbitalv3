@@ -80,7 +80,7 @@ osat = { git = "https://github.com/platform-engineering-labs/osat", tag = "v0.2.
 # their versions with, and refuses an Opkgfile that leaves a required property
 # out. No HTTP and no packages: an Opkgfile reads its schema from this crate
 # and files beside it.
-pklr = { version = "8.0.0", default-features = false, features = ["native-io"], optional = true }
+pklr = { version = "9.0.1", default-features = false, features = ["native-io"], optional = true }
 serde_json = { version = "1.0.157", optional = true }
 # Where a payload is put while an archive is built, and the file an archive is
 # written to before it takes its name.

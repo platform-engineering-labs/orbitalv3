@@ -38,6 +38,10 @@ pub(crate) struct Options {
     pub environment: BTreeMap<String, String>,
     /// What `read("prop:name")` gives.
     pub properties: Vec<(String, String)>,
+    /// Whether the file is one written here, around the one that is meant:
+    /// where in it an error is is then not said, since it is no file of
+    /// anyone's. A place in what it imports is said still.
+    pub written_here: bool,
 }
 
 /// Evaluate the Pkl file at `path`, and give what it evaluates to as JSON.
@@ -69,5 +73,66 @@ pub(crate) fn evaluate(path: &Path, options: Options) -> Result<Value> {
         .environment_variables(options.environment)
         .external_properties(options.properties)
         .eval_to_json(path)
-        .map_err(|err| Error::Pkl(format!("{} cannot be evaluated: {err}", options.what)))
+        .map_err(|err| {
+            Error::Pkl(format!(
+                "{} cannot be evaluated: {}",
+                options.what,
+                said(&err, options.written_here.then_some(path))
+            ))
+        })
+}
+
+/// What an evaluator's error says, and where in which file it is, when the
+/// evaluator knows: `message (Treefile, line 12, column 3)`.
+fn said(err: &pklr::Error, unplaced: Option<&Path>) -> String {
+    let unplaced = |name: &str| {
+        let path = name.strip_prefix("file://").unwrap_or(name);
+        unplaced.is_some_and(|file| file == Path::new(path))
+    };
+    // the file's own name is enough: the whole of a path to it says no more
+    let named = |name: &str| name.rsplit('/').next().unwrap_or(name).to_string();
+    match err {
+        pklr::Error::Eval(failed) => match (failed.source_name(), failed.line_column()) {
+            (Some(name), Some((line, column))) if !unplaced(name) => {
+                format!(
+                    "{} ({}, line {line}, column {column})",
+                    failed.message(),
+                    named(name)
+                )
+            }
+            _ => failed.message().to_string(),
+        },
+        pklr::Error::Lex {
+            source_name,
+            offset,
+            message,
+        }
+        | pklr::Error::Parse {
+            source_name,
+            offset,
+            message,
+        } => {
+            // these have the place as a count of bytes: the line is found in
+            // the file, where it is one that can be read
+            let path = source_name.strip_prefix("file://").unwrap_or(source_name);
+            let place = std::fs::read_to_string(path).ok().and_then(|text| {
+                let before = text.get(..*offset)?;
+                let start = before.rfind('\n').map_or(0, |newline| newline + 1);
+                Some((
+                    before.matches('\n').count() + 1,
+                    before[start..].chars().count() + 1,
+                ))
+            });
+            match place {
+                Some((line, column)) => {
+                    format!(
+                        "{message} ({}, line {line}, column {column})",
+                        named(source_name)
+                    )
+                }
+                None => format!("{message} ({})", named(source_name)),
+            }
+        }
+        other => other.to_string(),
+    }
 }

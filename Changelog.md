@@ -3,6 +3,23 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## Unreleased
+
+Changed:
+
+- **Pkl is evaluated by `pklr` 9.0.1.** It refuses some things that Pkl refuses and 8.0.0 let
+  through, so a Treefile or Opkgfile with such a mistake in it is now an error.
+- **A mistake in a Treefile or an Opkgfile is said with its line and column**:
+  `Cannot find property `chanel` … (Treefile, line 13, column 95)`.
+- **The class of a Treefile's properties need not be named `Props`.** It is whichever class
+  `properties` is declared to be.
+- **A property that is no `String`, `Int`, `Float` or `Boolean` is no option**, and cannot be
+  given a value: it has the value the Treefile gives it. Before, it was an option, and what
+  was given was written as whatever it looked like. In `ops plan apply --json` and in the
+  libraries its type is `other`, where it was `unknown`.
+- A property of a type by another name, `UInt16` or a `typealias` of the Treefile's own, is
+  known for the `Int` or `String` it is whether or not it has a default.
+
 ## v0.14.0 - 2026-12-29
 
 Added:
