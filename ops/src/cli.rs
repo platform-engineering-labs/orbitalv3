@@ -495,6 +495,9 @@ pub enum Tree {
     /// its packages are updated from those repositories, and any package the Treefile lists
     /// that is missing is installed. Nothing is removed for not being listed.
     ///
+    /// The Treefile is not recorded as the tree's intent, since the tree holds more than it
+    /// lists: `ops apply` needs a Treefile the first time after an upgrade.
+    ///
     /// Everything the update needs is downloaded and verified before the tree is changed.
     /// What the old Orbital kept is left in `.ops-v2` inside the tree; delete it once you are
     /// satisfied.

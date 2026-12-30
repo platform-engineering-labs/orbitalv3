@@ -269,7 +269,7 @@ the version it has.
 
 ```toml
 [dependencies]
-orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.14.0", features = ["dns"] }
+orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.15.0", features = ["dns"] }
 ```
 
 The Go library, [orbital-go](https://github.com/platform-engineering-labs/orbital-go), has the

@@ -3,7 +3,7 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
-## Unreleased
+## v0.15.0 - 2026-12-30
 
 Added:
 
@@ -30,6 +30,9 @@ Changed:
 - **A tree's database is version 3**, with the tables `intent` and `intent_layer`. One of
   version 1 or 2 is read as it is and made version 3 when it is first changed: an older
   `ops` does not open it after that.
+- **`ops tree upgrade` records no intent**, and keeps no property values: the tree it makes
+  has every package the old one had, which its Treefile need not list. The tree has no
+  intent until a Treefile is applied to it.
 - **A tree no longer keeps `.ops/Treefile`.** One that an older `ops` kept is not read: the
   tree has no intent until a Treefile is applied to it again.
 - **`security` and `history` have no default in the Treefile schema**, so that a layer that

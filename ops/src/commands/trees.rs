@@ -476,7 +476,11 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     // given now, and what it is given is kept by the tree it becomes
     super::packages::no_conflict(cli)?;
     let treefile_at = super::packages::treefile_path(file)?;
-    // the Treefile is the whole of the intent of the tree it becomes
+    // The Treefile is evaluated as one that is applied is. But it is not
+    // recorded as the intent of the tree it becomes: the tree keeps every
+    // package it had, which the Treefile need not list, and an intent of
+    // the Treefile alone would have them removed the next time it is
+    // applied. So the tree has no intent until a Treefile is applied to it.
     let asked = orbital::engine::Asked {
         files: vec![orbital::engine::TreefileAt {
             path: treefile_at.path().to_path_buf(),
@@ -540,7 +544,6 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     // packages are updated, and what the Treefile lists and the tree does
     // not have is installed. Nothing is removed for not being listed.
     let mut orbital = progress(Orbital::at(&root).writable()).open()?;
-    orbital.record_intent(&outcome)?;
     let mut changes = orbital.update(&[])?.changes();
     let installed: std::collections::BTreeSet<orbital::PackageName> = orbital
         .installed()?

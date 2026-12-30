@@ -1950,9 +1950,15 @@ in Rust and in Go together. The rules are in `Design.md`, under Treefiles.
   not recorded: what needs a secret later is to have it by a reference to a credential.
 - **What was given is still in `config`'s `properties`,** as the user designed it, and what
   each came to is in the intent: so no mark of which were given is needed.
-- **Not done:** the setup script on a tree that is there, with no Treefile, still installs
-  `ops` by hand, which is no part of the intent. It could lay its own Treefile over the
-  intent with `--layer`. Put to the user, who said not yet.
+- **`ops tree upgrade` records no intent** (the user's decision, 2026-12-30, after it was
+  tried by hand). It keeps every package the old tree had, and its Treefile need not list
+  them: with the Treefile as the intent, `ops apply` alone would remove them.
+- **Tried on a tree that root owns** by the user, 2026-12-30, with the `ops` that was built
+  and not yet released: a Treefile laid over the intent by a user, which runs `ops` again
+  under `sudo`, and the intent shown and cleared. It went well.
+- **The setup script is left as it is** (the user's decision, 2026-12-30). On a tree that is
+  there, with no Treefile, it installs `ops` by hand, which is no part of the intent: it
+  could lay its own Treefile over the intent with `--layer`, and is not to.
 
 ## Pkl in one place
 
