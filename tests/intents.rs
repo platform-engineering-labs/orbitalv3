@@ -476,6 +476,31 @@ fn cases() -> Vec<Case> {
                 ["config", "logging.level", "String", "warn"],
             ],
         ),
+        // a name that is a word Pkl keeps for itself is written between
+        // backticks, as one that is no name of Pkl's is
+        ok(
+            "a-name-that-is-a-word-of-pkl",
+            vec![
+                json!({"config": {"app": {"nothing": 1, "new": "x", "_": true, "News": 2, "a.b": 3}}}),
+            ],
+            &[],
+            json!({
+                "repositories": [],
+                "packages": [],
+                "config": {"app": {"News": 2, "_": true, "a.b": 3, "new": "x", "nothing": 1}},
+            }),
+            "amends \"orbital:/treefile.pkl\"\n\nrepositories {}\n\npackages {}\n\n\
+             config {\n  [\"app\"] {\n    News = 2\n    `_` = true\n    `a.b` = 3\n    \
+             `new` = \"x\"\n    `nothing` = 1\n  }\n}\n",
+            &[
+                ["config", "app", "namespace", ""],
+                ["config", "app.News", "Int", "2"],
+                ["config", "app._", "Boolean", "true"],
+                ["config", "app.a.b", "Int", "3"],
+                ["config", "app.new", "String", "x"],
+                ["config", "app.nothing", "Int", "1"],
+            ],
+        ),
         // the tree's own namespaces are not a Treefile's to say
         refused(
             "the-namespace-of-the-tree-is-not-said",

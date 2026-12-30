@@ -452,15 +452,64 @@ fn setting_value(setting: &Setting) -> Value {
     .unwrap_or_else(|| Value::from(setting.value.clone()))
 }
 
+/// The words Pkl keeps for itself, and those it keeps for later: none is a
+/// name as it is.
+pub const KEYWORDS: [&str; 43] = [
+    "abstract",
+    "amends",
+    "as",
+    "case",
+    "class",
+    "const",
+    "delete",
+    "else",
+    "extends",
+    "external",
+    "false",
+    "fixed",
+    "for",
+    "function",
+    "hidden",
+    "if",
+    "import",
+    "in",
+    "is",
+    "let",
+    "local",
+    "module",
+    "new",
+    "nothing",
+    "null",
+    "open",
+    "out",
+    "outer",
+    "override",
+    "protected",
+    "read",
+    "record",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "trace",
+    "true",
+    "typealias",
+    "unknown",
+    "vararg",
+    "when",
+    "_",
+];
+
 /// A name as a member of an object is written: as it is where it is a
-/// name Pkl takes, and between backticks where it is not.
+/// name Pkl takes, and between backticks where it is not, or is a word Pkl
+/// keeps for itself.
 fn member(name: &str) -> String {
     let mut chars = name.chars();
     let plain = chars
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
-    match plain {
+    match plain && !KEYWORDS.contains(&name) {
         true => name.to_string(),
         false => format!("`{name}`"),
     }
