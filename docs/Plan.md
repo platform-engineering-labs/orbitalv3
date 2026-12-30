@@ -80,7 +80,7 @@ API may change in a minor release. Every release is cut by a workflow that is st
 |---|---|---|---|---|
 | 0 | Shared library | `pelz` | `pelz-go` | Built. pelz v0.2.0, pelz-go v0.1.0 |
 | 1 | Model: names, versions, requirements, platforms, headers, manifests, actions | `orbital` | `orbital-go` | Built in Rust and Go |
-| 2 | opki additions: the discovery and bootstrap records | `opki` | `opki-go` | Built. opki v0.4.1. opki-go lacks the newer record-planning functions: see layer 2 |
+| 2 | opki additions: the discovery and bootstrap records | `opki` | `opki-go` | Built. opki v0.5.0, and opki-go level with its library since 2026-12-30 |
 | 3 | Archive: the `.opkg` format, build, read, validate, sign | `orbital` | `orbital-go` | Built in Rust and Go |
 | 4 | Solve: pool and the osat encoding | `orbital` | `orbital-go` | Built in Rust and Go |
 | 5 | Repository: metadata, layered channels, discovery, fetch and publish | `orbital` | `orbital-go` | Built in Rust and Go, without `ops://` |
@@ -395,8 +395,10 @@ Work in opki and opki-go, not in orbital (change 4).
     `ops._sig._opki.platform.engineering`, and are read from DNS by `setup.sh` and by
     `ops bootstrap list`.
   - **Since then:** opki v0.3.0 (2026-12-23), and v0.4.0 and v0.4.1 (2026-12-24), which are on
-    `pklr` 8.0.0. opki-go has not been given the newer functions that plan records:
-    `plan_signed`, `plan_withdrawn`, `plan_repos` and `only_certificates`.
+    `pklr` 8.0.0. opki-go was given the newer functions that plan records on 2026-12-30:
+    `PlanSigned`, `PlanWithdrawn`, `PlanRepos` and `OnlyCertificates`. Those were all of
+    opki's library that had changed since opki-go v0.2.0: the rest of opki v0.3.0 to v0.5.0
+    is its command and its `opki.pkl`, which have no Go counterpart.
 - **Left to orbital:**
   - **Layer 5:** that a repository URI ends in `/<publisher>/<reponame>`, matching the publisher
     looked up and the record's `n`.
