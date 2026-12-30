@@ -224,6 +224,23 @@ fn the_program_is_found_checked_and_a_tree_is_made_with_it() {
         assert!(ran.err.contains(said), "{request:?}: {}", ran.err);
     }
 
+    // A resolver that is not asked over https is not asked: what it says
+    // of having validated is worth what the connection to it is.
+    for resolver in ["http://resolver.example/dns-query", "resolver.example"] {
+        let ran = setup(
+            home.path(),
+            resolver,
+            &["--yes", "--path", at("no").to_str().unwrap()],
+        );
+        assert_eq!(ran.code, 1, "{resolver}");
+        assert!(
+            ran.err.contains("only https is allowed"),
+            "{resolver}: {}",
+            ran.err
+        );
+    }
+    assert!(!at("no").exists());
+
     // with nobody to ask, and nothing said, nothing is made
     let ran = setup(home.path(), &url("good.json"), &[]);
     assert_eq!(ran.code, 1);

@@ -34,6 +34,7 @@
 # It verifies a digest, not a signature: the digest comes from the publisher's
 # DNS zone, which DNSSEC signs. `ops` verifies package signatures itself.
 # This trusts the resolver that is queried and the TLS connection to it.
+# Nothing is fetched but over https, and a redirect is followed only to https.
 #
 # Requires: sh, curl, awk, sed, sort, uname, mktemp, and shasum or sha512sum.
 
@@ -276,12 +277,28 @@ esac
 WORK="$(mktemp -d)"
 trap 'settled; rm -rf "$WORK"' EXIT INT TERM
 
+# Everything is fetched over https, with TLS 1.2 or later, and a redirect is
+# followed only to https: nothing is asked for or taken in the clear. A file
+# is read only where that was asked for, which is for testing.
+PROTOCOLS="=https"
+[ -z "${OPS_SETUP_ALLOW_FILE:-}" ] || PROTOCOLS="=https,file"
+fetch() { curl --proto "$PROTOCOLS" --proto-redir "=https" --tlsv1.2 "$@"; }
+# A resolver says whether it validated an answer, and that is worth what the
+# connection to it is: so one that is not asked over https is not asked.
+for resolver in $RESOLVERS; do
+  case "$resolver" in
+    https://*) ;;
+    file://*) [ -n "${OPS_SETUP_ALLOW_FILE:-}" ] || die "refusing to ask the resolver $resolver: only https is allowed" ;;
+    *) die "refusing to ask the resolver $resolver: only https is allowed" ;;
+  esac
+done
+
 # The TXT records of a name, one to a line, from one resolver: nothing, and a
 # failure, unless the resolver answered and says it validated the answer.
 records_from() {
   resolver="$1"
   answer="$WORK/answer.json"
-  curl -fsS --max-time 20 -H 'accept: application/dns-json' \
+  fetch -fsS --max-time 20 -H 'accept: application/dns-json' \
     "$resolver?name=ops._sig._opki.$AUTHORITY&type=TXT&do=1" -o "$answer" 2>/dev/null || return 1
   # one line, without the spaces JSON may have around its punctuation
   flat="$(tr -d '\n\r' < "$answer")"
@@ -371,7 +388,7 @@ if [ -n "$RICH" ]; then
 else
   say "Downloading ops $VERSION for $OS-$ARCH from $URI"
 fi
-curl -fsSL --max-time 600 "$URI" -o "$WORK/ops" || die "failed to download $URI"
+fetch -fsSL --max-time 600 "$URI" -o "$WORK/ops" || die "failed to download $URI"
 settled
 HAVE="$(digest_of "$WORK/ops")"
 [ "$HAVE" = "$WANTED" ] || die "checksum mismatch for ops $VERSION: expected SHA-512 $WANTED, got $HAVE"
