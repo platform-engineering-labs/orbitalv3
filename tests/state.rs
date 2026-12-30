@@ -1574,11 +1574,15 @@ fn a_database_is_read_by_everybody_and_made_only_to_be_changed() {
     assert_eq!(code(State::open(&path, Access::Writable)), "invalid-tree");
 }
 
-/// A database of the version before has every table but `config`. It is
-/// read as it is, and made this version when it is opened to be changed.
+/// A database of a version before has every table but those that were
+/// added since: `config` in the second, and those of a tree's intent in the
+/// third. It is read as it is, and made this version when it is opened to
+/// be changed.
 #[test]
 fn a_database_of_the_version_before_is_read_and_then_upgraded() {
-    use orbital::tree::{Access, PROPERTIES, STATE_VERSION, Setting, State};
+    use orbital::tree::{
+        Access, IntentLayer, IntentRow, PROPERTIES, RecordedIntent, STATE_VERSION, Setting, State,
+    };
     let dir = tempfile::tempdir().unwrap();
     let schema = |path: &std::path::Path| -> Vec<String> {
         let conn = rusqlite::Connection::open(path).unwrap();
@@ -1603,9 +1607,77 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
     drop(State::open(&old, Access::Writable).unwrap());
     {
         let conn = rusqlite::Connection::open(&old).unwrap();
-        conn.execute_batch("DROP TABLE config; PRAGMA user_version = 1;")
-            .unwrap();
+        conn.execute_batch(
+            "DROP TABLE config; DROP TABLE intent; DROP TABLE intent_layer; PRAGMA user_version = 1;",
+        )
+        .unwrap();
     }
+    // and one as it was made after that: with `config`, and no intent
+    let second = dir.path().join("second.db");
+    drop(State::open(&second, Access::Writable).unwrap());
+    {
+        let conn = rusqlite::Connection::open(&second).unwrap();
+        conn.execute_batch(
+            "INSERT INTO config VALUES ('properties', 'channel', 'String', 'beta'); \
+             DROP TABLE intent; DROP TABLE intent_layer; PRAGMA user_version = 2;",
+        )
+        .unwrap();
+    }
+    let reader = State::open(&second, Access::ReadOnly).unwrap();
+    assert_eq!(reader.config(PROPERTIES).unwrap().len(), 1);
+    assert_eq!(reader.intent().unwrap(), None);
+    drop(reader);
+    assert_eq!(version(&second), 2);
+    let mut state = State::open(&second, Access::Writable).unwrap();
+    assert_eq!(version(&second), STATE_VERSION);
+    assert_eq!(schema(&second), schema(&new));
+    // what it kept is kept, and it has no intent until it is given one
+    assert_eq!(state.config(PROPERTIES).unwrap().len(), 1);
+    assert_eq!(state.intent().unwrap(), None);
+    let row = |kind: &str, name: &str, written: &str, value: &str| IntentRow {
+        kind: kind.to_string(),
+        name: name.to_string(),
+        written: written.to_string(),
+        value: value.to_string(),
+    };
+    let intent = RecordedIntent {
+        // each kind in its order, and the kinds in the order of their names
+        rows: vec![
+            row("package", "a.example/zeta", "", "a.example/zeta"),
+            row("package", "a.example/app", "", "a.example/app@1.0.0"),
+            row("property", "channel", "String", "beta"),
+            row("setting", "history", "", "7"),
+        ],
+        layers: vec![
+            IntentLayer {
+                mode: "exact".to_string(),
+                origin: "Treefile".to_string(),
+                applied: "2026-12-30T00:00:00Z".to_string(),
+                source: "amends \"orbital:/treefile.pkl\"\n".to_string(),
+                replayable: true,
+            },
+            IntentLayer {
+                mode: "layer".to_string(),
+                origin: "More".to_string(),
+                applied: "2026-12-30T00:00:01Z".to_string(),
+                source: "import \"other.pkl\"\n".to_string(),
+                replayable: false,
+            },
+        ],
+    };
+    state.set_intent(Some(&intent)).unwrap();
+    assert_eq!(state.intent().unwrap().as_ref(), Some(&intent));
+    // one with no Treefile it is from is none
+    let none = RecordedIntent {
+        rows: intent.rows.clone(),
+        layers: Vec::new(),
+    };
+    state.set_intent(Some(&none)).unwrap();
+    assert_eq!(state.intent().unwrap(), None);
+    state.set_intent(Some(&intent)).unwrap();
+    state.set_intent(None).unwrap();
+    assert_eq!(state.intent().unwrap(), None);
+    drop(state);
     // read as it is: it keeps nothing, and is not changed by being read
     let reader = State::open(&old, Access::ReadOnly).unwrap();
     assert_eq!(reader.config(PROPERTIES).unwrap(), []);
@@ -1671,7 +1743,7 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
     // a version that is neither is refused, to read and to change
     {
         let conn = rusqlite::Connection::open(&old).unwrap();
-        conn.execute_batch("PRAGMA user_version = 3;").unwrap();
+        conn.execute_batch("PRAGMA user_version = 4;").unwrap();
     }
     for access in [Access::ReadOnly, Access::Writable] {
         let error = State::open(&old, access).unwrap_err();

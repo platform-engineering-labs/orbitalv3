@@ -1211,12 +1211,10 @@ packages {{}}
     // one it does not have is no option at all
     assert_eq!(apply(&["--chanel", "beta"]).code, 2);
 
-    // The tree keeps the Treefile it was applied with, and applies it again
-    // with none named: from wherever, with its properties as options still.
-    assert_eq!(
-        std::fs::read(root.join(".ops/Treefile")).unwrap(),
-        std::fs::read(&file).unwrap()
-    );
+    // The tree has its intent, with the Treefile it is from, and no file
+    // of it. With none named and a value given, that Treefile is evaluated
+    // again: from wherever, with its properties as options still.
+    assert!(!root.join(".ops/Treefile").exists());
     let alone = |more: &[&str]| {
         let mut args = vec!["--json", "--yes", "--tree", tree, "apply"];
         args.extend_from_slice(more);
@@ -1224,43 +1222,132 @@ packages {{}}
     };
     let again = alone(&["--history", "7"]);
     assert_eq!(again.code, 0, "{}{}", again.out, again.err);
-    // which Treefile it was is said to a program: the tree's own, or the
-    // one that was named
-    let kept_path = root.join(".ops/Treefile");
+    // what was asked of the intent is said to a program: the Treefiles
+    // that were named, and whether it is the intent as it was recorded
     assert_eq!(
-        json(&again)["treefile"],
-        serde_json::json!({"path": kept_path.to_str().unwrap(), "from_tree": true})
+        json(&again)["intent"],
+        serde_json::json!({"files": [], "layer": false, "recorded": false})
     );
     assert_eq!(
-        json(&apply(&[]))["treefile"],
-        serde_json::json!({"path": treefile, "from_tree": false})
+        json(&alone(&[]))["intent"],
+        serde_json::json!({"files": [], "layer": false, "recorded": true})
+    );
+    assert_eq!(
+        json(&apply(&["--history", "7"]))["intent"],
+        serde_json::json!({"files": [treefile], "layer": false, "recorded": false})
     );
     // said to a person, so that nobody takes it for a file they edited
     let said = ops(home.path(), &["--yes", "--tree", tree, "apply"]);
     assert_eq!(said.code, 0, "{}", said.err);
-    assert!(said.err.contains("the one the tree keeps"), "{}", said.err);
+    assert!(
+        said.err.contains("the tree's recorded intent"),
+        "{}",
+        said.err
+    );
     assert_eq!(config()["history"], 7);
     assert_eq!(channels(), serde_json::json!(["beta"]));
     assert_eq!(alone(&["--history", "9"]).code, 0);
+    assert_eq!(config()["history"], 9);
     let help = ops(home.path(), &["--tree", tree, "apply", "--help"]).out;
     assert!(help.contains("--release-channel <VALUE>"), "{help}");
     let planned = ops(home.path(), &["--json", "--tree", tree, "plan", "apply"]);
     assert_eq!(planned.code, 0, "{}", planned.err);
-    assert_eq!(json(&planned)["treefile"]["from_tree"], true);
+    assert_eq!(json(&planned)["intent"]["recorded"], true);
     // what applies no Treefile says none
     let listed = json(&ops(
         home.path(),
         &["--json", "--tree", tree, "plan", "update"],
     ));
-    assert!(listed.get("treefile").is_none(), "{listed}");
-    // a tree that keeps none, and no tree at all, have none to apply
+    assert!(listed.get("intent").is_none(), "{listed}");
+
+    // The intent is shown as one Treefile, which says what the tree's
+    // Treefile came to, and as what a program reads.
+    let shown = ops(home.path(), &["--tree", tree, "intent", "show"]);
+    assert_eq!(shown.code, 0, "{}", shown.err);
+    assert!(
+        shown.out.starts_with("amends \"orbital:/treefile.pkl\"\n"),
+        "{}",
+        shown.out
+    );
+    assert!(shown.out.contains("history = 9\n"), "{}", shown.out);
+    assert!(
+        shown.out.contains("//   release-channel = \"beta\"\n"),
+        "{}",
+        shown.out
+    );
+    let read = json(&ops(
+        home.path(),
+        &["--json", "--tree", tree, "intent", "show"],
+    ));
+    assert_eq!(read["intent"]["history"], 9);
+    assert_eq!(read["layers"][0]["mode"], "exact");
+    assert_eq!(read["layers"][0]["origin"], treefile);
+    assert_eq!(read["layers"][0]["replayable"], true);
+    assert_eq!(
+        read["treefile"].as_str().unwrap().trim_end(),
+        shown.out.trim_end()
+    );
+    // what is shown is a Treefile, and applied it is the same intent
+    let written = home.path().join("Shown");
+    std::fs::write(&written, &shown.out).unwrap();
+    let same = ops(
+        home.path(),
+        &[
+            "--json",
+            "--yes",
+            "--tree",
+            tree,
+            "plan",
+            "apply",
+            written.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(same.code, 0, "{}{}", same.out, same.err);
+    assert_eq!(json(&same)["operations"], serde_json::json!([]));
+
+    // A Treefile is laid over the intent with --layer: what it says is
+    // added, and nothing is taken away. More than one is laid in order.
+    let over = home.path().join("Over");
+    std::fs::write(&over, "amends \"orbital:/treefile.pkl\"\n\nhistory = 3\n").unwrap();
+    let last = home.path().join("Last");
+    std::fs::write(&last, "amends \"orbital:/treefile.pkl\"\n\nhistory = 4\n").unwrap();
+    let laid = alone(&["--layer", over.to_str().unwrap(), last.to_str().unwrap()]);
+    assert_eq!(laid.code, 0, "{}{}", laid.out, laid.err);
+    assert_eq!(json(&laid)["intent"]["layer"], true);
+    assert_eq!(config()["history"], 4);
+    // the repositories it does not say are the tree's still
+    assert_eq!(channels(), serde_json::json!(["beta"]));
+    let read = json(&ops(
+        home.path(),
+        &["--json", "--tree", tree, "intent", "show"],
+    ));
+    assert_eq!(read["intent"]["history"], 4);
+    assert_eq!(read["layers"].as_array().unwrap().len(), 3);
+    assert_eq!(read["layers"][2]["mode"], "layer");
+    let listed = ops(home.path(), &["--tree", tree, "intent", "show", "--layers"]);
+    assert!(listed.out.contains("Last"), "{}", listed.out);
+    // more than one without it, and it with none, are refused
+    for refused in [
+        alone(&[over.to_str().unwrap(), last.to_str().unwrap()]),
+        alone(&["--layer"]),
+    ] {
+        assert_eq!(refused.code, 1, "{}", refused.out);
+        assert_eq!(json(&refused)["error"]["code"], "usage");
+    }
+    // and the first Treefile, evaluated again, is laid under the others
+    assert_eq!(alone(&["--history", "8"]).code, 0);
+    assert_eq!(config()["history"], 4);
+    assert_eq!(apply(&["--history", "9"]).code, 0);
+    assert_eq!(config()["history"], 9);
+
+    // a tree that has no intent, and no tree at all, have none to apply
     let other = home.path().join("other");
     let none = ops(
         home.path(),
         &["--json", "--tree", other.to_str().unwrap(), "apply"],
     );
     assert_eq!(none.code, 1);
-    assert_eq!(json(&none)["error"]["code"], "no-treefile");
+    assert_eq!(json(&none)["error"]["code"], "no-intent");
     assert!(
         json(&none)["error"]["hint"]
             .as_str()

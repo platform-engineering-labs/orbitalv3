@@ -476,8 +476,29 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     // given now, and what it is given is kept by the tree it becomes
     super::packages::no_conflict(cli)?;
     let treefile_at = super::packages::treefile_path(file)?;
-    let (treefile, keep) =
-        orbital::engine::Treefile::resolve(treefile_at.path(), &[], &cli.properties)?;
+    // the Treefile is the whole of the intent of the tree it becomes
+    let asked = orbital::engine::Asked {
+        files: vec![orbital::engine::TreefileAt {
+            path: treefile_at.path().to_path_buf(),
+            origin: match file.as_os_str() == "-" {
+                true => "standard input".to_string(),
+                false => file.display().to_string(),
+            },
+        }],
+        layer: false,
+        given: cli.properties.clone(),
+        forget: false,
+    };
+    let now = time::OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .ok()
+        .and_then(|now| {
+            now.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_default();
+    let outcome = orbital::engine::work_out(None, &[], &asked, &now)?;
+    let treefile = outcome.intent.said.clone();
     treefile.validate()?;
     if treefile.repositories.is_empty() {
         return Err(usage(
@@ -494,8 +515,8 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     )?;
 
     let staged = stage(&root, &treefile.repositories, |config| {
-        config.security = treefile.security;
-        config.history = treefile.history;
+        config.security = treefile.security.unwrap_or(config.security);
+        config.history = treefile.history.unwrap_or(config.history);
     })
     .map_err(usage)?;
     let (adopted, notes) = (staged.packages, staged.notes.clone());
@@ -519,8 +540,7 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     // packages are updated, and what the Treefile lists and the tree does
     // not have is installed. Nothing is removed for not being listed.
     let mut orbital = progress(Orbital::at(&root).writable()).open()?;
-    orbital.keep_properties(&keep)?;
-    orbital.keep_treefile(treefile_at.path())?;
+    orbital.record_intent(&outcome)?;
     let mut changes = orbital.update(&[])?.changes();
     let installed: std::collections::BTreeSet<orbital::PackageName> = orbital
         .installed()?

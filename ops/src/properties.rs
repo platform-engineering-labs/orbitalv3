@@ -103,29 +103,35 @@ fn taking(matches: &ArgMatches) -> Option<(&'static [&'static str], &ArgMatches)
     })
 }
 
-/// The Treefile the command names, if it names one.
-fn file_of(matches: &ArgMatches) -> Option<PathBuf> {
-    matches
+/// The Treefiles the command names: those of `apply`, or the one of `tree
+/// upgrade`.
+fn files_of(matches: &ArgMatches) -> Vec<PathBuf> {
+    let many = matches
+        .try_get_many::<PathBuf>("files")
+        .ok()
+        .flatten()
+        .map(|files| files.cloned().collect::<Vec<_>>());
+    let one = matches
         .try_get_one::<PathBuf>("file")
         .ok()
         .flatten()
-        .cloned()
+        .cloned();
+    many.unwrap_or_default().into_iter().chain(one).collect()
 }
 
-/// The Treefile the tree keeps, for a command that names none: the tree is
-/// the one that was named, or the one ops is in, or the current one.
-fn kept_of(matches: &ArgMatches) -> Option<PathBuf> {
+/// The properties of the Treefiles the intent of the tree is from, for a
+/// command that names no Treefile: the tree is the one that was named, or
+/// the one ops is in, or the current one.
+fn recorded_of(matches: &ArgMatches) -> Vec<Property> {
     let named = matches.try_get_one::<PathBuf>("tree").ok().flatten();
     let open = match named {
         Some(path) => orbital::engine::Orbital::at(path),
         None => orbital::engine::Orbital::for_program(),
     };
-    let kept = open
-        .root()
-        .ok()?
-        .join(orbital::tree::DATA_DIR)
-        .join(orbital::tree::TREEFILE);
-    kept.is_file().then_some(kept)
+    match open.root() {
+        Ok(root) => orbital::engine::recorded_properties(&root),
+        Err(_) => Vec::new(),
+    }
 }
 
 /// The option a property is.
@@ -208,22 +214,32 @@ pub fn with_options(command: Command, arguments: &[OsString]) -> (Command, Optio
         return (command, None);
     };
     // A value of an option that is not known yet may have been taken for
-    // the file: one that is no file is not it. With none named, the
-    // Treefile is the one the tree keeps, and `tree upgrade` has its own
-    // default.
-    let named = file_of(matches).filter(|file| file.as_os_str() == "-" || file.is_file());
-    let file = match (named, names) {
-        (Some(file), _) => path_of(&file).ok(),
-        (None, ["tree", "upgrade"]) => path_of(Path::new("Treefile")).ok(),
-        (None, _) => kept_of(&lenient).and_then(|kept| path_of(&kept).ok()),
-    };
-    let Some(source) = file else {
-        return (command, None);
-    };
-    let path = source.path();
-    let Ok(properties) = Treefile::properties(path) else {
-        return (command, None);
-    };
+    // a file: one that is no file is not one. With none named, the
+    // properties are those of the Treefiles the tree's intent is from.
+    // Each property is an option once, as the first Treefile that has it
+    // says it.
+    let named: Vec<PathBuf> = files_of(matches)
+        .into_iter()
+        .filter(|file| file.as_os_str() == "-" || file.is_file())
+        .collect();
+    let mut properties: Vec<Property> = Vec::new();
+    for file in &named {
+        let Ok(source) = path_of(file) else {
+            return (command, None);
+        };
+        let Ok(found) = Treefile::properties(source.path()) else {
+            return (command, None);
+        };
+        for property in found {
+            if !properties.iter().any(|held| held.name == property.name) {
+                properties.push(property);
+            }
+        }
+    }
+    if named.is_empty() && names != ["tree", "upgrade"] {
+        properties = recorded_of(&lenient);
+    }
+    properties.sort_by(|a, b| a.name.cmp(&b.name));
     // one that is no String, Int, Float or Boolean is given no value, and
     // is no option
     let properties: Vec<Property> = properties

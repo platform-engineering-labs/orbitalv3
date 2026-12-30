@@ -135,9 +135,18 @@ packages {
 ops --tree ./tools apply Treefile
 ```
 
-The tree keeps the Treefile it was applied with, so `ops --tree ./tools apply` alone applies it
-again. A Treefile can also declare properties, which become options of `ops apply`: see
-`ops apply --help`.
+What the Treefile says is recorded as the tree's **intent**, so `ops --tree ./tools apply` alone
+makes the tree exactly that again. More can be laid over it, and nothing is removed:
+
+```sh
+ops --tree ./tools apply --layer Extra        # add what Extra says, and replace what both say
+ops --tree ./tools intent show                # the intent, as one Treefile
+ops --tree ./tools intent clear               # forget it: the tree itself is left as it is
+```
+
+A Treefile can also declare properties, which become options of `ops apply`: see
+`ops apply --help`. The tree remembers what they were given, and `ops apply --name value` with
+no Treefile evaluates the tree's Treefiles again with the new value.
 
 The setup script takes one too, to bootstrap a machine in a single step:
 

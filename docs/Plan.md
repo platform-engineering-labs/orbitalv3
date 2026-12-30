@@ -1916,6 +1916,44 @@ the same number is the same behaviour and the same vectors: orbital-go passes ov
   then applied to it again by the user from standard input, which runs `ops` again under
   `sudo`. It went well.
 
+### A tree's intent, 2026-12-30
+
+What v0.14.0 has did not go far enough (the user's judgement): a tree kept the one Treefile
+it was last applied with, as a file. Worked out with the user before it was built, and built
+in Rust and in Go together. The rules are in `Design.md`, under Treefiles.
+
+- **A tree keeps its intent,** what the Treefiles applied to it evaluated to, in its
+  database, in the place of `.ops/Treefile`. The database is version 3, and nothing is
+  migrated (the user's decision, as for `tree.pkl`).
+- **`ops apply FILE` is exact, `ops apply --layer FILE…` lays over, and `ops apply` alone
+  makes the tree what its intent says** (the user's design). `ops intent show` writes the
+  intent out as a Treefile, and `ops intent clear` forgets it: `clear` and not `reset` (the
+  user's word).
+- **Intent is only what Treefiles said** (the user's decision): what is installed or added
+  by hand is no part of it.
+- **A layer acts on the tree with what the layer says,** and not with all of the intent:
+  what was removed by hand since is not brought back by laying something else over. `ops
+  apply` alone brings it back. (Decided here, in the building.)
+- **The Treefiles are kept with the intent, as they were written** (the user's decision,
+  after the other ways were looked at). It is what lets `ops apply --channel beta` work
+  with no Treefile, as v0.14.0 had it: every Treefile of the intent is evaluated again.
+  - What a property was given cannot be traced through to what it came to, since Pkl says
+    nothing of where a value came from, and to try values and look for them in what comes
+    out is wrong for anything that is computed. A property with few values could have every
+    outcome recorded, but not one that is a string or a number. So the function from values
+    to intent that is recorded is the Treefile itself.
+  - A Treefile that imports files beside it is marked, and is not evaluated again.
+    `pklr` can say what a file imports, so they could be kept with it: but `pkl-go` cannot,
+    and the two are to do the same.
+- **Properties are one set for the tree** (the user's decision), and their values are
+  recorded with the intent for what is built later, templates among it. A sensitive one is
+  not recorded: what needs a secret later is to have it by a reference to a credential.
+- **What was given is still in `config`'s `properties`,** as the user designed it, and what
+  each came to is in the intent: so no mark of which were given is needed.
+- **Not done:** the setup script on a tree that is there, with no Treefile, still installs
+  `ops` by hand, which is no part of the intent. It could lay its own Treefile over the
+  intent with `--layer`. Put to the user, who said not yet.
+
 ## Pkl in one place
 
 **Changed 2026-12-24** (orbital-go v0.7.0): what a program embeds has no Pkl in it. In Go,

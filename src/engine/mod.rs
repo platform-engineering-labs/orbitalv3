@@ -24,6 +24,7 @@
 mod change;
 mod fetch;
 mod files;
+pub mod intent;
 #[cfg(unix)]
 mod names;
 mod obtain;
@@ -43,18 +44,22 @@ pub use crate::solve::Dependents;
 #[cfg(unix)]
 pub use change::{Applied, Fetch, Marked, Proposal};
 pub use files::InstallTarget;
+pub use intent::{Asked, Change, Intent, Outcome, TreefileAt, work_out};
 #[cfg(unix)]
 pub use names::Chooser;
 #[cfg(feature = "dns")]
 pub use online::Online;
 #[cfg(unix)]
-pub use orbital::{Open, Orbital};
+pub use orbital::{Open, Orbital, recorded_properties};
 pub use query::Query;
 #[cfg(unix)]
 pub use read::PackageStatus;
 pub use releases::{PackageChange, Release, Releases, Standing};
 pub use repos::{Listed, TrustedRepository, View};
-pub use treefile::{Property, PropertyKind, Treefile, amending_module, asking_module, module_uri};
+pub use treefile::{
+    Evaluated, HISTORY, Property, PropertyKind, Treefile, amending_module, asking_module,
+    module_uri, unknown_property,
+};
 
 // what looking at a tree finds, and what putting it right did
 #[cfg(unix)]

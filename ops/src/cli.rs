@@ -65,21 +65,30 @@ pub enum Command {
     },
     /// Install and remove packages so the tree matches a Treefile.
     ///
-    /// The tree is created if it does not exist. Its repositories are set to the
-    /// Treefile's, and packages are installed and removed until the tree has exactly the
-    /// packages the Treefile lists, plus their dependencies.
+    /// The tree is created if it does not exist. What the Treefile says becomes the tree's
+    /// intent: its repositories are set to the Treefile's, and packages are installed and
+    /// removed until the tree has exactly the packages the Treefile lists, plus their
+    /// dependencies.
     ///
-    /// The tree keeps the Treefile it was applied with, at `.ops/Treefile`, and applies it
-    /// again when no path is given: so `ops apply` alone brings a tree back to what its
-    /// Treefile says. A Treefile that imports other files is not kept.
+    /// With --layer, the Treefiles are laid over the tree's intent instead, in order: what
+    /// they say is added to it, and replaces what it says of the same repository or
+    /// package. The tree is added to and changed, and nothing is removed.
+    ///
+    /// With no Treefile, the tree is made exactly what its recorded intent says. See
+    /// `ops intent show`.
     ///
     /// A Treefile may declare properties, and each is an option here: run this with --help
-    /// to list them. The tree remembers the values it was applied with, and uses them again
-    /// when an option is not given.
+    /// to list them. The tree remembers the values they were given, and uses them again
+    /// when an option is not given. With no Treefile, giving one evaluates the Treefiles
+    /// the intent is from again with that value.
     Apply {
-        /// Path to the Treefile, or - to read it from standard input [default: the Treefile
-        /// that was last applied to the tree].
-        file: Option<PathBuf>,
+        /// Path to a Treefile, or - to read it from standard input [default: the tree's
+        /// recorded intent]. More than one may be given with --layer.
+        #[arg(value_name = "FILE")]
+        files: Vec<PathBuf>,
+        /// Lay the Treefiles over the tree's intent: add and replace, and remove nothing.
+        #[arg(long)]
+        layer: bool,
         /// Name to register the tree under if it is created [default: default].
         #[arg(long)]
         name: Option<String>,
@@ -135,6 +144,15 @@ pub enum Command {
     Cfg {
         #[command(subcommand)]
         command: Cfg,
+    },
+    /// Show or clear the tree's intent: what the Treefiles applied to it said.
+    ///
+    /// `ops apply` records what a Treefile says as the tree's intent, and with --layer
+    /// lays it over what is recorded. `ops apply` with no Treefile makes the tree exactly
+    /// what its intent says.
+    Intent {
+        #[command(subcommand)]
+        command: Intent,
     },
     /// Manage trees (package installation roots).
     Tree {
@@ -314,11 +332,15 @@ pub enum Plan {
     /// Preview applying a Treefile.
     ///
     /// The Treefile's properties are options here, as for `ops apply`. Nothing is
-    /// remembered by a preview.
+    /// recorded or remembered by a preview.
     Apply {
-        /// Path to the Treefile, or - to read it from standard input [default: the Treefile
-        /// that was last applied to the tree].
-        file: Option<PathBuf>,
+        /// Path to a Treefile, or - to read it from standard input [default: the tree's
+        /// recorded intent]. More than one may be given with --layer.
+        #[arg(value_name = "FILE")]
+        files: Vec<PathBuf>,
+        /// Lay the Treefiles over the tree's intent: add and replace, and remove nothing.
+        #[arg(long)]
+        layer: bool,
         /// Ignore the property values the tree remembers: properties not given use the
         /// Treefile's defaults.
         #[arg(long)]
@@ -348,6 +370,24 @@ pub struct Fetch {
     /// Refresh repository metadata first.
     #[arg(long)]
     pub refresh: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Intent {
+    /// Print the tree's intent as one Treefile.
+    ///
+    /// What is printed can be applied to another tree to make it the same. It says each
+    /// thing outright: the properties of the Treefiles it is from are in a comment.
+    Show {
+        /// List the Treefiles the intent is from instead, in the order they were applied.
+        #[arg(long)]
+        layers: bool,
+    },
+    /// Forget the tree's intent, and the property values it remembers.
+    ///
+    /// The tree's packages and repositories are left as they are. After this, `ops apply`
+    /// needs a Treefile.
+    Clear,
 }
 
 #[derive(Debug, Subcommand)]
@@ -824,6 +864,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "refresh",
             "cache",
             "cfg",
+            "intent",
         ],
     ),
     ("Query packages", &["list", "status", "info", "contents"]),

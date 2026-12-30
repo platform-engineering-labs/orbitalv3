@@ -528,7 +528,7 @@ mod obtaining {
     use super::*;
     use orbital::{
         engine::{
-            Chooser, Dependents, Fetch, InstallTarget, Orbital, Treefile, View,
+            Change, Chooser, Dependents, Fetch, InstallTarget, Orbital, Treefile, View,
             foundation::{
                 Archives, NO_BANNER, apply, available, contents, find_sudo, info, install_jobs,
                 is_file, obtain, propose, propose_reversal, remove_jobs, resolve,
@@ -1637,9 +1637,9 @@ packages {{
         )
         .unwrap();
         assert_eq!(Treefile::properties(&bare_path).unwrap(), []);
-        let (said, keep) = Treefile::resolve(&bare_path, &[], &given(&[])).unwrap();
-        assert_eq!(said.packages.len(), 1);
-        assert!(keep.is_empty());
+        let bare = Treefile::resolve(&bare_path, &[], &given(&[])).unwrap();
+        assert_eq!(bare.file.packages.len(), 1);
+        assert!(bare.given.is_empty() && bare.resolved.is_empty());
         assert_eq!(
             Treefile::load_with(&bare_path, &given(&[("channel", "beta")]))
                 .unwrap_err()
@@ -1647,41 +1647,66 @@ packages {{
             "invalid-treefile"
         );
 
-        // with nothing given it is its defaults, and the tree keeps nothing
+        // what is asked: a Treefile, or none, with values
+        let asked =
+            |path: Option<&Path>, pairs: &[(&str, &str)], forget: bool| orbital::engine::Asked {
+                files: path
+                    .into_iter()
+                    .map(orbital::engine::TreefileAt::at)
+                    .collect(),
+                layer: false,
+                given: given(pairs),
+                forget,
+            };
+        let apply = |path: Option<&Path>, pairs: &[(&str, &str)], forget: bool| {
+            open()
+                .with_intent(&asked(path, pairs, forget))
+                .map(|(orbital, outcome)| (orbital, outcome.intent.said.clone(), outcome))
+        };
         let packages = |file: &Treefile| -> Vec<String> {
             file.packages.iter().map(ToString::to_string).collect()
         };
-        let kept = |orbital: &Orbital| -> Vec<String> {
-            let all = orbital.properties().unwrap();
+        let settings = |all: &[orbital::tree::Setting]| -> Vec<String> {
             all.iter()
                 .map(|one| format!("{}:{}={}", one.name, one.kind, one.value))
                 .collect()
         };
-        let (orbital, file) = open()
-            .with_treefile_at(Some(&path), &given(&[]), false)
-            .unwrap();
+        let kept = |orbital: &Orbital| settings(&orbital.properties().unwrap());
+        let came_to = |orbital: &Orbital| settings(&orbital.intent().unwrap().unwrap().properties);
+
+        // with nothing given it is its defaults, and the tree keeps
+        // nothing: but what each property came to is in its intent
+        let (orbital, file, _) = apply(Some(&path), &[], false).unwrap();
         assert_eq!(packages(&file), ["a.example/app"]);
-        assert_eq!(file.history, 5);
+        assert_eq!(file.history, Some(5));
         assert_eq!(kept(&orbital), [] as [String; 0]);
+        assert_eq!(
+            came_to(&orbital),
+            [
+                "channel:String=stable",
+                "history:Int=5",
+                "labels:other=[\"one\"]",
+                "tool:Boolean=false"
+            ]
+        );
         drop(orbital);
 
         // what is given is what it says, and is kept: but for what is
         // sensitive, which is used and not kept
-        let (orbital, file) = open()
-            .with_treefile_at(
-                Some(&path),
-                &given(&[
-                    ("channel", "beta"),
-                    ("tool", "true"),
-                    ("history", "9"),
-                    ("app-version", "1.0.0"),
-                    ("token", "s3cr3t"),
-                ]),
-                false,
-            )
-            .unwrap();
+        let (orbital, file, _) = apply(
+            Some(&path),
+            &[
+                ("channel", "beta"),
+                ("tool", "true"),
+                ("history", "9"),
+                ("app-version", "1.0.0"),
+                ("token", "s3cr3t"),
+            ],
+            false,
+        )
+        .unwrap();
         assert_eq!(packages(&file), ["a.example/app@1.0.0", "a.example/tool"]);
-        assert_eq!(file.history, 9);
+        assert_eq!(file.history, Some(9));
         assert_eq!(
             file.repositories[0].fetch_credential.as_deref(),
             Some("token")
@@ -1695,16 +1720,24 @@ packages {{
                 "tool:Boolean=true"
             ]
         );
+        assert_eq!(
+            came_to(&orbital),
+            [
+                "app-version:String=1.0.0",
+                "channel:String=beta",
+                "history:Int=9",
+                "labels:other=[\"one\"]",
+                "tool:Boolean=true"
+            ]
+        );
         assert_eq!(orbital.tree().config().history, 9);
         drop(orbital);
 
         // given nothing the next time, it is what the tree kept: and one
         // that is given takes the place of the one that was kept
-        let (orbital, file) = open()
-            .with_treefile_at(Some(&path), &given(&[("tool", "false")]), false)
-            .unwrap();
+        let (orbital, file, _) = apply(Some(&path), &[("tool", "false")], false).unwrap();
         assert_eq!(packages(&file), ["a.example/app@1.0.0"]);
-        assert_eq!(file.history, 9);
+        assert_eq!(file.history, Some(9));
         // the token was not kept, so the repository has none now
         assert_eq!(file.repositories[0].fetch_credential, None);
         assert_eq!(
@@ -1718,37 +1751,61 @@ packages {{
         );
         // to see what applying would do keeps nothing
         let seen = orbital
-            .treefile_at(Some(&path), &given(&[("history", "2")]), false)
+            .plan_intent(&asked(Some(&path), &[("history", "2")], false))
             .unwrap();
-        assert_eq!(seen.history, 2);
+        assert_eq!(seen.intent.said.history, Some(2));
         assert_eq!(kept(&orbital)[2], "history:Int=9");
+        assert_eq!(orbital.intent().unwrap().unwrap().said.history, Some(9));
         drop(orbital);
 
-        // The tree keeps the Treefile it was applied with, and applies it
-        // again with none given: with what it kept of its properties.
-        let kept_file = root.join(".ops/Treefile");
-        assert_eq!(
-            std::fs::read(&kept_file).unwrap(),
-            std::fs::read(&path).unwrap()
-        );
-        let (orbital, file) = open().with_treefile_at(None, &given(&[]), false).unwrap();
+        // The tree has its intent, and the Treefile it is from as it was
+        // written: with none given, the tree is made what its intent says,
+        // and nothing is evaluated.
+        let (orbital, file, outcome) = apply(None, &[], false).unwrap();
+        assert!(outcome.as_recorded);
+        assert_eq!(outcome.change, Change::Exactly);
         assert_eq!(packages(&file), ["a.example/app@1.0.0"]);
+        let layers = &outcome.intent.layers;
+        assert_eq!(layers.len(), 1);
         assert_eq!(
-            orbital.kept_treefile().as_deref(),
-            Some(kept_file.as_path())
+            (layers[0].mode.as_str(), layers[0].replayable),
+            ("exact", true)
         );
-        // and to see what applying it would do, with one given
+        assert_eq!(layers[0].origin, path.display().to_string());
+        assert_eq!(layers[0].applied, "2026-12-22T00:00:00Z");
+        assert_eq!(layers[0].source, std::fs::read_to_string(&path).unwrap());
+        assert!(!root.join(".ops/Treefile").exists());
+        // With none given and a value, the Treefile the intent is from is
+        // evaluated again with it: to see what that would do
         let seen = orbital
-            .treefile_at(None, &given(&[("tool", "true")]), false)
+            .plan_intent(&asked(None, &[("tool", "true")], false))
             .unwrap();
-        assert_eq!(packages(&seen), ["a.example/app@1.0.0", "a.example/tool"]);
+        assert!(!seen.as_recorded);
+        assert_eq!(
+            packages(&seen.intent.said),
+            ["a.example/app@1.0.0", "a.example/tool"]
+        );
+        assert_eq!(packages(&orbital.intent().unwrap().unwrap().said).len(), 1);
         drop(orbital);
-        // where there is no tree there is none to apply
+        // and to do it, which is the intent from then on
+        let (orbital, file, _) = apply(None, &[("tool", "true")], false).unwrap();
+        assert_eq!(packages(&file), ["a.example/app@1.0.0", "a.example/tool"]);
+        assert_eq!(kept(&orbital)[3], "tool:Boolean=true");
+        assert_eq!(orbital.intent().unwrap().unwrap().said, file);
+        drop(orbital);
+        // a name that is no property of a Treefile of the intent is refused
+        assert_eq!(
+            apply(None, &[("chanel", "beta")], false)
+                .unwrap_err()
+                .code(),
+            "invalid-treefile"
+        );
+        // where there is no tree there is no intent to apply
         let nowhere = dir.path().join("nowhere");
         let error = Orbital::at(nowhere.clone())
-            .with_treefile_at(None, &given(&[]), false)
+            .with_intent(&asked(None, &[], false))
             .unwrap_err();
-        assert_eq!(error.code(), "no-treefile");
+        assert_eq!(error.code(), "no-intent");
         assert!(!nowhere.exists());
 
         // a value that will not do is refused by the Treefile's own types,
@@ -1766,9 +1823,7 @@ packages {{
             ("labels", "two", "invalid-treefile"),
             ("priority", "-1", "pkl"),
         ] {
-            let error = open()
-                .with_treefile_at(Some(&path), &given(&[(name, value)]), false)
-                .unwrap_err();
+            let error = apply(Some(&path), &[(name, value)], false).unwrap_err();
             assert_eq!(error.code(), code, "{name}={value}: {error}");
         }
         // and a string is a string, whatever is in it
@@ -1780,22 +1835,14 @@ packages {{
         assert!(file.is_ok(), "{file:?}");
 
         // with what was kept forgotten, it is its defaults again
-        let (orbital, file) = open()
-            .with_treefile_at(Some(&path), &given(&[]), true)
-            .unwrap();
+        let (orbital, file, _) = apply(Some(&path), &[], true).unwrap();
         assert_eq!(packages(&file), ["a.example/app"]);
         assert_eq!(kept(&orbital), [] as [String; 0]);
         drop(orbital);
 
         // what was kept for a property the Treefile has no more is not
         // used, and is not kept again
-        open()
-            .with_treefile_at(
-                Some(&path),
-                &given(&[("channel", "beta"), ("tool", "true")]),
-                false,
-            )
-            .unwrap();
+        apply(Some(&path), &[("channel", "beta"), ("tool", "true")], false).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(
             &path,
@@ -1806,17 +1853,15 @@ packages {{
             .replace("  when (properties.tool) { \"a.example/tool\" }\n", ""),
         )
         .unwrap();
-        let (orbital, file) = open()
-            .with_treefile_at(Some(&path), &given(&[]), false)
-            .unwrap();
+        let (orbital, file, _) = apply(Some(&path), &[], false).unwrap();
         assert_eq!(packages(&file), ["a.example/app"]);
         assert_eq!(kept(&orbital), ["channel:String=beta"]);
         drop(orbital);
 
-        // A Treefile that imports a file beside it is not kept, since a
-        // copy of it alone does not say what it says: and the one that was
-        // kept is taken away, so that an old one is not applied in its
-        // place.
+        // A Treefile that imports a file beside it is the tree's intent as
+        // any is, and is applied again as it was recorded. But it cannot be
+        // evaluated again from what the tree has of it, so it is given no
+        // other values without the Treefile itself.
         let beside = tempfile::tempdir().unwrap();
         std::fs::write(
             beside.path().join("names.pkl"),
@@ -1831,34 +1876,187 @@ packages {{
              channels { \"stable\" }\n  }\n}\npackages = names.names\n",
         )
         .unwrap();
-        let (orbital, file) = open()
-            .with_treefile_at(Some(&importing), &given(&[]), false)
-            .unwrap();
+        let (orbital, file, outcome) = apply(Some(&importing), &[], false).unwrap();
         assert_eq!(packages(&file), ["a.example/app"]);
-        assert_eq!(orbital.kept_treefile(), None);
+        assert!(!outcome.intent.layers[0].replayable);
         drop(orbital);
-        assert_eq!(
-            open()
-                .with_treefile_at(None, &given(&[]), false)
-                .unwrap_err()
-                .code(),
-            "no-treefile"
-        );
+        let (orbital, file, _) = apply(None, &[], false).unwrap();
+        assert_eq!(packages(&file), ["a.example/app"]);
+        drop(orbital);
+        assert_eq!(apply(None, &[], true).unwrap_err().code(), "not-replayable");
 
         // and one that takes none leaves the tree keeping none
         let plain_path = plain.path().join("Treefile");
         treefile(plain.path(), &["app"], "");
-        let (orbital, _) = open()
-            .with_treefile_at(Some(&plain_path), &given(&[]), false)
-            .unwrap();
+        let (mut orbital, _, _) = apply(Some(&plain_path), &[], false).unwrap();
         assert_eq!(kept(&orbital), [] as [String; 0]);
         assert_eq!(
-            open()
-                .with_treefile_at(Some(&plain_path), &given(&[("channel", "beta")]), false)
+            apply(Some(&plain_path), &[("channel", "beta")], false)
                 .unwrap_err()
                 .code(),
             "invalid-treefile"
         );
+        // An intent that is cleared is none, and the tree is as it was
+        // otherwise.
+        assert!(orbital.clear_intent().unwrap());
+        assert!(!orbital.clear_intent().unwrap());
+        assert_eq!(orbital.intent().unwrap(), None);
+        assert_eq!(orbital.repositories().unwrap().len(), 1);
+        drop(orbital);
+        assert_eq!(apply(None, &[], false).unwrap_err().code(), "no-intent");
+    }
+
+    /// A Treefile that is laid over a tree's intent adds to the tree and
+    /// to its intent, and takes nothing away: and the intent, applied with
+    /// no Treefile, is what the tree is made to be exactly.
+    #[test]
+    fn a_treefile_is_laid_over_the_intent_of_a_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let outside = std::rc::Rc::new(publisher_only());
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Orbital::at(root.clone()).remote(remote).clock(now)
+        };
+        let asked = |files: &[&Path], layer: bool| orbital::engine::Asked {
+            files: files
+                .iter()
+                .map(|path| orbital::engine::TreefileAt::at(*path))
+                .collect(),
+            layer,
+            ..Default::default()
+        };
+        let write = |name: &str, text: &str| -> PathBuf {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let packages = |file: &Treefile| -> Vec<String> {
+            file.packages.iter().map(ToString::to_string).collect()
+        };
+        treefile(dir.path(), &["lib"], "history = 7\n");
+        let base = dir.path().join("Treefile");
+
+        // the first, applied exactly: the tree is what it says
+        let (mut orbital, outcome) = open().with_intent(&asked(&[&base], false)).unwrap();
+        assert_eq!(outcome.change, Change::Exactly);
+        orbital.refresh().unwrap();
+        let proposal = orbital.propose_outcome(&outcome).unwrap();
+        orbital.apply(&proposal).unwrap();
+        assert_eq!(installed(orbital.tree()), ["lib@1.0.0!"]);
+        // and something installed by hand, which is no part of the intent
+        orbital
+            .install(&[InstallTarget::Package("a.example/tool".parse().unwrap())])
+            .unwrap();
+        orbital
+            .add_repository(&TrustEntry::new(
+                "https://r.example/a.example/hand".parse().unwrap(),
+                ["stable".parse().unwrap()].into(),
+            ))
+            .unwrap();
+        drop(orbital);
+
+        // Two laid over it, in order: what they say is added, the later
+        // holds where both say, and what they do not say is as it was.
+        let app = write(
+            "App",
+            "amends \"orbital:/treefile.pkl\"\n\nhistory = 3\npackages {\n  \"a.example/app\"\n}\n",
+        );
+        let last = write(
+            "Last",
+            "amends \"orbital:/treefile.pkl\"\n\nhistory = 4\nrepositories {\n  new {\n    \
+             address = \"https://r.example/a.example/main\"\n    channels { \"stable\" }\n    \
+             priority = 2\n  }\n}\n",
+        );
+        let (mut orbital, outcome) = open().with_intent(&asked(&[&app, &last], true)).unwrap();
+        let Change::Adding(over) = &outcome.change else {
+            panic!("{:?}", outcome.change);
+        };
+        assert_eq!(packages(over), ["a.example/app"]);
+        assert_eq!(over.history, Some(4));
+        assert_eq!(
+            packages(&outcome.intent.said),
+            ["a.example/lib", "a.example/app"]
+        );
+        assert_eq!(outcome.intent.said.history, Some(4));
+        let modes: Vec<&str> = outcome
+            .intent
+            .layers
+            .iter()
+            .map(|layer| layer.mode.as_str())
+            .collect();
+        assert_eq!(modes, ["exact", "layer", "layer"]);
+        // the tree is given what they say: its own repositories stay, and
+        // the one that was said again is as it is said now
+        assert_eq!(orbital.tree().config().history, 4);
+        assert_eq!(listed(&orbital), ["a.example/hand", "a.example/main"]);
+        let main = &orbital.repositories().unwrap();
+        assert!(main.iter().any(|entry| entry.priority == 2));
+        // and nothing is removed for not being listed
+        let proposal = orbital.propose_outcome(&outcome).unwrap();
+        assert_eq!(written(proposal.operations()), ["+app@1.0.0!"]);
+        orbital.apply(&proposal).unwrap();
+        assert_eq!(
+            installed(orbital.tree()),
+            ["app@1.0.0!", "lib@1.0.0!", "tool@1.0.0!"]
+        );
+        // to see what one more would do records nothing
+        let seen = orbital.plan_intent(&asked(&[&app], true)).unwrap();
+        assert_eq!(seen.intent.layers.len(), 4);
+        assert_eq!(orbital.intent().unwrap().unwrap().layers.len(), 3);
+        drop(orbital);
+
+        // The intent, applied with no Treefile, is what the tree is made
+        // exactly: what was installed and added by hand is taken away.
+        let (mut orbital, outcome) = open().with_intent(&asked(&[], false)).unwrap();
+        assert!(outcome.as_recorded);
+        assert_eq!(listed(&orbital), ["a.example/main"]);
+        let proposal = orbital.propose_outcome(&outcome).unwrap();
+        assert_eq!(written(proposal.operations()), ["-tool@1.0.0"]);
+        orbital.apply(&proposal).unwrap();
+        drop(orbital);
+
+        // one laid over a tree for another platform is refused, and
+        // nothing is recorded
+        let other = write(
+            "Other",
+            "amends \"orbital:/treefile.pkl\"\n\nos = \"darwin\"\n",
+        );
+        assert_eq!(
+            open()
+                .with_intent(&asked(&[&other], true))
+                .unwrap_err()
+                .code(),
+            "invalid-platform"
+        );
+        assert_eq!(
+            open()
+                .open()
+                .unwrap()
+                .intent()
+                .unwrap()
+                .unwrap()
+                .layers
+                .len(),
+            3
+        );
+        // A Treefile that is applied exactly is the whole of the intent
+        // again, in the place of all of it.
+        let (orbital, outcome) = open().with_intent(&asked(&[&app], false)).unwrap();
+        assert_eq!(packages(&outcome.intent.said), ["a.example/app"]);
+        assert_eq!(outcome.intent.layers.len(), 1);
+        assert_eq!(listed(&orbital), [] as [&str; 0]);
+
+        // laid over no tree, one makes the tree, and is its intent
+        let fresh = dir.path().join("fresh");
+        let (orbital, outcome) = Orbital::at(fresh.clone())
+            .remote(Box::new(Shared(outside.clone())))
+            .clock(now)
+            .with_intent(&asked(&[&base], true))
+            .unwrap();
+        assert_eq!(outcome.intent.layers[0].mode, "layer");
+        assert_eq!(listed(&orbital), ["a.example/main"]);
+        assert_eq!(orbital.tree().config().history, 7);
     }
 
     #[test]

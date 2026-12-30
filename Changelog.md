@@ -5,7 +5,45 @@ while the version is 0.x, a minor release may change the API.
 
 ## Unreleased
 
+Added:
+
+- **A tree has an intent:** what the Treefiles applied to it said, as one, recorded in its
+  database. `ops apply FILE` makes it what the Treefile says, as before, and
+  `ops apply` with no Treefile makes the tree exactly what its intent says.
+- **`ops apply --layer FILE…`** lays Treefiles over the intent, in order: what they say is
+  added, and is what holds where both say. The tree's packages and repositories are added
+  to and changed, and nothing is removed. `ops plan apply` takes it too.
+- **`ops intent show`** prints the intent as one Treefile that says each thing outright,
+  and with `--layers` the Treefiles it is from. **`ops intent clear`** forgets it, and
+  leaves the tree as it is.
+- **`ops apply --name value` with no Treefile** evaluates the Treefiles the intent is from
+  again with that value, and makes the tree what they say now. A Treefile that imports
+  other files cannot be evaluated again from the tree, and is given again instead.
+- **What each property came to is recorded with the intent**, its default where it was
+  given nothing.
+- In the library: `Open::with_intent`, `Orbital::intent`, `plan_intent`, `record_intent`,
+  `clear_intent` and `propose_outcome`; `engine::work_out`, `Intent`, `Asked`, `TreefileAt`,
+  `Change` and `Outcome`; `Treefile::merge`, `to_value`, `from_value` and `to_pkl`.
+
 Changed:
+
+- **A tree's database is version 3**, with the tables `intent` and `intent_layer`. One of
+  version 1 or 2 is read as it is and made version 3 when it is first changed: an older
+  `ops` does not open it after that.
+- **A tree no longer keeps `.ops/Treefile`.** One that an older `ops` kept is not read: the
+  tree has no intent until a Treefile is applied to it again.
+- **`security` and `history` have no default in the Treefile schema**, so that a layer that
+  does not say them leaves them as they are. Where no Treefile says, they are `default` and
+  5 as before. `Treefile.security` and `Treefile.history` are optional in the library.
+- **The error for `ops apply` with nothing to apply is `no-intent`**, where it was
+  `no-treefile`. An intent that cannot be evaluated again is `not-replayable`.
+- **`ops apply --json` and `ops plan apply --json` say `intent`**, with the Treefiles that
+  were given, whether they were laid over the intent, and whether it is the intent as
+  recorded, where they said `treefile`.
+- **A value given for a property that one of several Treefiles lacks is not an error**, as
+  long as one of them has it. `Treefile::resolve` gives an `Evaluated`.
+- Removed from the library: `Open::with_treefile_at`, `Orbital::treefile_at`,
+  `keep_treefile`, `kept_treefile` and `keep_properties`, and `tree::TREEFILE`.
 
 - **Pkl is evaluated by `pklr` 9.0.1.** It refuses some things that Pkl refuses and 8.0.0 let
   through, so a Treefile or Opkgfile with such a mistake in it is now an error.

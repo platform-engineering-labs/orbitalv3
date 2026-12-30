@@ -20,6 +20,10 @@ use std::{
 /// The name a Treefile has.
 pub const FILE_NAME: &str = "Treefile";
 
+/// How many transactions keep what they removed, where a Treefile does not
+/// say.
+pub const HISTORY: u16 = 5;
+
 /// What a Treefile says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Treefile {
@@ -27,8 +31,12 @@ pub struct Treefile {
     pub os: Option<Os>,
     /// The architecture the tree's packages are for, where it is said.
     pub arch: Option<Arch>,
-    pub security: Security,
-    pub history: u16,
+    /// How what is installed is verified, where it is said: where it is
+    /// not, [`Security::Default`].
+    pub security: Option<Security>,
+    /// How many transactions keep what they removed, where it is said:
+    /// where it is not, [`HISTORY`].
+    pub history: Option<u16>,
     /// The tree's repositories: all of them.
     pub repositories: Vec<TrustEntry>,
     /// The tree's packages, each with its publisher: these and what they
@@ -188,14 +196,7 @@ pub fn amending_module(
     let mut lines = String::new();
     for (name, value) in values {
         let Some(property) = properties.iter().find(|one| one.name == *name) else {
-            let has: Vec<&str> = properties.iter().map(|one| one.name.as_str()).collect();
-            return Err(invalid(match has.is_empty() {
-                true => format!("the Treefile takes no properties, and was given {name}"),
-                false => format!(
-                    "the Treefile has no property {name}: it has {}",
-                    has.join(", ")
-                ),
-            }));
+            return Err(unknown_property(name, properties));
         };
         lines.push_str(&format!(
             "  {} = {}\n",
@@ -225,6 +226,24 @@ fn evaluate_beside(source: &str) -> Result<Value> {
 }
 
 impl Property {
+    /// What an evaluated value of this property is said as: a string as it
+    /// is, a number that is no integer in full and with its fraction, and
+    /// what is none of the four as JSON. Nothing, for null.
+    pub fn said(&self, value: &Value) -> Option<String> {
+        match (self.kind, value) {
+            (_, Value::Null) => None,
+            (_, Value::String(text)) => Some(text.clone()),
+            (PropertyKind::Float, Value::Number(number)) => {
+                let written = number.as_f64()?.to_string();
+                Some(match written.contains('.') {
+                    true => written,
+                    false => format!("{written}.0"),
+                })
+            }
+            (_, other) => Some(other.to_string()),
+        }
+    }
+
     /// `value` as it is written in Pkl for this property. A number and a
     /// Boolean are written as they are, so they are held to be exactly
     /// that: nothing that was given is ever evaluated.
@@ -286,6 +305,72 @@ impl Property {
             ))),
         }
     }
+}
+
+/// A Treefile as it was evaluated for a tree: see [`Treefile::resolve`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Evaluated {
+    /// What it says.
+    pub file: Treefile,
+    /// The properties it takes.
+    pub properties: Vec<Property>,
+    /// What it was evaluated with, each by the name it is given by: what
+    /// was given, and what the tree kept.
+    pub values: BTreeMap<String, String>,
+    /// Of `values`, what the tree is to keep: all but what is sensitive.
+    pub given: Vec<Setting>,
+    /// What each property came to, its default where it was given nothing:
+    /// all but what is sensitive, and what came to nothing.
+    pub resolved: Vec<Setting>,
+}
+
+/// A repository as a Treefile evaluates to one, with what is as it is where
+/// it is not said left out.
+fn repository_value(entry: &TrustEntry) -> Value {
+    let mut one = Map::new();
+    one.insert("address".into(), entry.address.to_string().into());
+    if let Some(publish) = &entry.publish {
+        one.insert("publish".into(), publish.to_string().into());
+    }
+    one.insert(
+        "channels".into(),
+        entry
+            .channels
+            .iter()
+            .map(|channel| Value::from(channel.to_string()))
+            .collect(),
+    );
+    if entry.priority != 0 {
+        one.insert("priority".into(), entry.priority.into());
+    }
+    if entry.prune != 0 {
+        one.insert("prune".into(), entry.prune.into());
+    }
+    if !entry.enabled {
+        one.insert("enabled".into(), false.into());
+    }
+    if let Some(name) = &entry.fetch_credential {
+        one.insert("fetchCredential".into(), name.clone().into());
+    }
+    if let Some(name) = &entry.publish_credential {
+        one.insert("publishCredential".into(), name.clone().into());
+    }
+    Value::Object(one)
+}
+
+/// The error for a value that was given by a name that is no property of
+/// any of the Treefiles whose properties are `known`.
+pub fn unknown_property(name: &str, known: &[Property]) -> Error {
+    let mut has: Vec<&str> = known.iter().map(|one| one.name.as_str()).collect();
+    has.sort_unstable();
+    has.dedup();
+    invalid(match has.is_empty() {
+        true => format!("the Treefile takes no properties, and was given {name}"),
+        false => format!(
+            "the Treefile has no property {name}: it has {}",
+            has.join(", ")
+        ),
+    })
 }
 
 fn invalid(why: impl std::fmt::Display) -> Error {
@@ -432,54 +517,90 @@ impl Treefile {
             return Treefile::load(path);
         }
         let properties = Treefile::properties(path)?;
-        let amending = amending_module(&file_uri(path)?, &properties, values)?;
-        Treefile::read(evaluate_beside(&amending)?)
+        Ok(Treefile::evaluate_with(path, &properties, values)?.0)
+    }
+
+    /// Evaluate the Treefile at `path`, whose properties are `properties`,
+    /// with `values`: what it says, and what its properties came to.
+    fn evaluate_with(
+        path: &Path,
+        properties: &[Property],
+        values: &BTreeMap<String, String>,
+    ) -> Result<(Treefile, Map<String, Value>)> {
+        let evaluated = match values.is_empty() {
+            true => schema::evaluate(
+                path,
+                schema::Options {
+                    what: "the Treefile",
+                    ..schema::Options::default()
+                },
+            )?,
+            false => evaluate_beside(&amending_module(&file_uri(path)?, properties, values)?)?,
+        };
+        Treefile::read_whole(evaluated)
     }
 
     /// Evaluate the Treefile at `path` for a tree that kept `kept` from the
     /// last time one was applied to it, with `given` now, each by the name
-    /// it is given by. Gives what it says, and what the tree is to keep.
+    /// it is given by.
     ///
     /// - A property has the value that is given. Where none is, it has the
     ///   one the tree kept, and where the tree kept none, its default.
-    /// - What the tree kept for a property the Treefile does not have any
-    ///   more is not used, and is not kept again.
+    /// - What is given or kept for a property the Treefile does not have is
+    ///   not used, and is not kept again: so the same values are given to
+    ///   each of several Treefiles, and each takes its own.
     /// - The value of a property that is sensitive is not kept: it is given
     ///   each time, or is its default, and where it is not given that is
     ///   warned of.
     ///
     /// # Errors
     ///
-    /// As [`Treefile::load_with`].
+    /// As [`Treefile::load_with`], but that a name that is no property of
+    /// the Treefile is no error here: see [`unknown_property`].
     pub fn resolve(
         path: &Path,
         kept: &[Setting],
         given: &BTreeMap<String, String>,
-    ) -> Result<(Treefile, Vec<Setting>)> {
+    ) -> Result<Evaluated> {
+        Treefile::resolve_saying(path, kept, given, true)
+    }
+
+    /// [`Treefile::resolve`], with a sensitive property that is not given
+    /// warned of only where `warn`: what is evaluated a second time to be
+    /// looked at does not say it twice.
+    pub(crate) fn resolve_saying(
+        path: &Path,
+        kept: &[Setting],
+        given: &BTreeMap<String, String>,
+        warn: bool,
+    ) -> Result<Evaluated> {
         let properties = Treefile::properties(path)?;
-        let mut values = given.clone();
+        let mut values = BTreeMap::new();
         for property in &properties {
-            if let Some(setting) = kept.iter().find(|setting| setting.name == property.name) {
-                values
-                    .entry(property.name.clone())
-                    .or_insert_with(|| setting.value.clone());
+            let value = given.get(&property.name).cloned().or_else(|| {
+                kept.iter()
+                    .find(|setting| setting.name == property.name)
+                    .map(|setting| setting.value.clone())
+            });
+            if let Some(value) = value {
+                values.insert(property.name.clone(), value);
             }
         }
         // A value that is sensitive is not kept, so one that is not given
         // is its default, whatever it was the last time: that is said, since
         // nothing else would show it.
         for property in &properties {
-            if property.sensitive && !values.contains_key(&property.name) {
+            if warn && property.sensitive && !values.contains_key(&property.name) {
                 log::warn!(
                     "the Treefile's property `{}` is sensitive, and is not remembered by the tree: it was not given, so its default is used",
                     property.name
                 );
             }
         }
-        let file = Treefile::load_with(path, &values)?;
-        let keep = properties
-            .iter()
-            .filter(|property| !property.sensitive)
+        let (file, came_to) = Treefile::evaluate_with(path, &properties, &values)?;
+        let open = properties.iter().filter(|property| !property.sensitive);
+        let given = open
+            .clone()
             .filter_map(|property| {
                 Some(Setting {
                     name: property.name.clone(),
@@ -488,14 +609,236 @@ impl Treefile {
                 })
             })
             .collect();
-        Ok((file, keep))
+        let resolved = open
+            .filter_map(|property| {
+                Some(Setting {
+                    name: property.name.clone(),
+                    kind: property.kind.as_str().to_string(),
+                    value: property.said(came_to.get(&property.member)?)?,
+                })
+            })
+            .collect();
+        Ok(Evaluated {
+            file,
+            properties,
+            values,
+            given,
+            resolved,
+        })
+    }
+
+    /// Lay `over` over this: what a Treefile that is applied as a layer
+    /// does to what was said before it.
+    ///
+    /// - A package this has not is added after those it has, and one it
+    ///   has is asked for as `over` asks.
+    /// - A repository this has not is added after those it has, and one it
+    ///   has is replaced whole.
+    /// - `security` and `history` are `over`'s where it says them.
+    /// - `os` and `arch` are `over`'s where this does not say them.
+    ///
+    /// Nothing is taken away.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPlatform`] where both say an operating system or an
+    /// architecture, and not the same one, with nothing changed.
+    pub fn merge(&mut self, over: &Treefile) -> Result<()> {
+        let differs = matches!((self.os, over.os), (Some(a), Some(b)) if a != b)
+            || matches!((self.arch, over.arch), (Some(a), Some(b)) if a != b);
+        if differs {
+            let said = |os: Option<Os>, arch: Option<Arch>| {
+                let text = |one: Option<String>| one.unwrap_or_else(|| "any".to_string());
+                format!(
+                    "{}-{}",
+                    text(os.map(|os| os.to_string())),
+                    text(arch.map(|arch| arch.to_string()))
+                )
+            };
+            return Err(Error::InvalidPlatform(
+                said(over.os, over.arch),
+                "a Treefile that is laid over another must be for the same platform",
+            ));
+        }
+        self.os = self.os.or(over.os);
+        self.arch = self.arch.or(over.arch);
+        self.security = over.security.or(self.security);
+        self.history = over.history.or(self.history);
+        for entry in &over.repositories {
+            let name = entry.repository();
+            match self
+                .repositories
+                .iter_mut()
+                .find(|held| held.repository() == name)
+            {
+                Some(held) => *held = entry.clone(),
+                None => self.repositories.push(entry.clone()),
+            }
+        }
+        for request in &over.packages {
+            match self
+                .packages
+                .iter_mut()
+                .find(|held| held.reference == request.reference)
+            {
+                Some(held) => *held = request.clone(),
+                None => self.packages.push(request.clone()),
+            }
+        }
+        Ok(())
+    }
+
+    /// A Treefile that says nothing.
+    pub fn empty() -> Treefile {
+        Treefile {
+            os: None,
+            arch: None,
+            security: None,
+            history: None,
+            repositories: Vec::new(),
+            packages: Vec::new(),
+        }
+    }
+
+    /// This as a Treefile evaluates to: what [`Treefile::from_value`]
+    /// reads. What is not said, and what a repository has that is as it is
+    /// where it is not said, is left out.
+    pub fn to_value(&self) -> Value {
+        let mut whole = Map::new();
+        let mut put = |name: &str, value: Option<Value>| {
+            if let Some(value) = value {
+                whole.insert(name.to_string(), value);
+            }
+        };
+        put("os", self.os.map(|os| os.to_string().into()));
+        put("arch", self.arch.map(|arch| arch.to_string().into()));
+        put("security", self.security.map(|said| said.as_str().into()));
+        put("history", self.history.map(Value::from));
+        put(
+            "repositories",
+            Some(self.repositories.iter().map(repository_value).collect()),
+        );
+        put(
+            "packages",
+            Some(
+                self.packages
+                    .iter()
+                    .map(|request| Value::from(request.to_string()))
+                    .collect(),
+            ),
+        );
+        Value::Object(whole)
+    }
+
+    /// What [`Treefile::to_value`] gave, read by the rules a file is.
+    ///
+    /// # Errors
+    ///
+    /// As [`Treefile::load`], but [`Error::Pkl`].
+    pub fn from_value(value: Value) -> Result<Treefile> {
+        Treefile::read(value)
+    }
+
+    /// This as a Treefile is written: one that amends the schema and says
+    /// each thing outright, which evaluates to this. `properties` are what
+    /// the properties of the Treefiles this is from came to, and are said
+    /// in a comment: nothing in what is written reads them.
+    pub fn to_pkl(&self, properties: &[Setting]) -> String {
+        let mut out = String::from("amends \"orbital:/treefile.pkl\"\n");
+        if !properties.is_empty() {
+            out.push_str("\n// What the properties of the Treefiles this is from came to:\n");
+            for property in properties {
+                let value = match property.kind.as_str() {
+                    "String" => quoted(&property.value),
+                    _ => property.value.clone(),
+                };
+                out.push_str(&format!("//   {} = {value}\n", property.name));
+            }
+        }
+        let settings: Vec<String> = [
+            self.os
+                .map(|os| format!("os = {}", quoted(&os.to_string()))),
+            self.arch
+                .map(|arch| format!("arch = {}", quoted(&arch.to_string()))),
+            self.security
+                .map(|said| format!("security = {}", quoted(said.as_str()))),
+            self.history.map(|count| format!("history = {count}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !settings.is_empty() {
+            out.push('\n');
+            for line in settings {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+        match self.repositories.is_empty() {
+            true => out.push_str("\nrepositories {}\n"),
+            false => {
+                out.push_str("\nrepositories {\n");
+                for entry in &self.repositories {
+                    out.push_str("  new {\n");
+                    out.push_str(&format!(
+                        "    address = {}\n",
+                        quoted(&entry.address.to_string())
+                    ));
+                    if let Some(publish) = &entry.publish {
+                        out.push_str(&format!("    publish = {}\n", quoted(&publish.to_string())));
+                    }
+                    out.push_str("    channels {\n");
+                    for channel in &entry.channels {
+                        out.push_str(&format!("      {}\n", quoted(channel.as_ref())));
+                    }
+                    out.push_str("    }\n");
+                    if entry.priority != 0 {
+                        out.push_str(&format!("    priority = {}\n", entry.priority));
+                    }
+                    if entry.prune != 0 {
+                        out.push_str(&format!("    prune = {}\n", entry.prune));
+                    }
+                    if !entry.enabled {
+                        out.push_str("    enabled = false\n");
+                    }
+                    if let Some(name) = &entry.fetch_credential {
+                        out.push_str(&format!("    fetchCredential = {}\n", quoted(name)));
+                    }
+                    if let Some(name) = &entry.publish_credential {
+                        out.push_str(&format!("    publishCredential = {}\n", quoted(name)));
+                    }
+                    out.push_str("  }\n");
+                }
+                out.push_str("}\n");
+            }
+        }
+        match self.packages.is_empty() {
+            true => out.push_str("\npackages {}\n"),
+            false => {
+                out.push_str("\npackages {\n");
+                for request in &self.packages {
+                    out.push_str(&format!("  {}\n", quoted(&request.to_string())));
+                }
+                out.push_str("}\n");
+            }
+        }
+        out
     }
 
     /// What an evaluated Treefile says.
-    fn read(evaluated: Value) -> Result<Treefile> {
+    pub(crate) fn read(evaluated: Value) -> Result<Treefile> {
+        Ok(Treefile::read_whole(evaluated)?.0)
+    }
+
+    /// What an evaluated Treefile says, and what its properties came to,
+    /// each by the name of its member.
+    fn read_whole(evaluated: Value) -> Result<(Treefile, Map<String, Value>)> {
         let mut fields = Fields::new(evaluated, "the Treefile")?;
         // what it was given is in what it says by now
-        fields.take("properties");
+        let came_to = match fields.take("properties") {
+            Some(Value::Object(members)) => members,
+            _ => Map::new(),
+        };
 
         let os = match fields.string("os")? {
             Some(text) => Some(text.parse::<Os>()?),
@@ -514,8 +857,9 @@ impl Treefile {
             Platform::new(os, arch)?;
         }
         let security = match fields.string("security")?.as_deref() {
-            None | Some("default") => Security::Default,
-            Some("offline") => Security::Offline,
+            None => None,
+            Some("default") => Some(Security::Default),
+            Some("offline") => Some(Security::Offline),
             Some(other) => {
                 return Err(invalid(format!(
                     "`security` must be `default` or `offline`, found {other:?}"
@@ -524,7 +868,7 @@ impl Treefile {
         };
         let history = fields
             .number("history", u64::from(u16::MAX))?
-            .map_or(5, |count| count as u16);
+            .map(|count| count as u16);
 
         let mut repositories: Vec<TrustEntry> = Vec::new();
         for value in fields.array("repositories")? {
@@ -598,7 +942,7 @@ impl Treefile {
             packages,
         };
         file.validate()?;
-        Ok(file)
+        Ok((file, came_to))
     }
 
     /// Whether this is what a Treefile may say, by the rules a file is
@@ -661,8 +1005,8 @@ impl Treefile {
             self.arch.unwrap_or(machine.arch()),
         )?;
         Ok(TreeConfig {
-            security: self.security,
-            history: self.history,
+            security: self.security.unwrap_or(Security::Default),
+            history: self.history.unwrap_or(HISTORY),
             ..TreeConfig::new(platform)?
         })
     }

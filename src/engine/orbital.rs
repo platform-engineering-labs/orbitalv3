@@ -8,6 +8,7 @@ use super::{
     },
     fetch::{fetch, validate},
     files::{Brought, InstallTarget, bring, bring_file},
+    intent::{Asked, Change, Intent, Outcome, work_out},
     names::{
         Chooser, install_jobs_in, remove_jobs, resolve, resolve_in, resolve_installed, update_jobs,
     },
@@ -31,12 +32,11 @@ use crate::{
     solve::Installed,
     tree::{
         Access, Cleaned, PROPERTIES, Progress, RefreshReport, Registry, Remote, Setting, State,
-        Status, TREE, TREEFILE, Transaction, TransactionId, Tree, TreeConfig, TrustEntry,
-        become_owner, is_tree, tree_of, user_dir,
+        Status, TREE, Transaction, TransactionId, Tree, TreeConfig, TrustEntry, become_owner,
+        is_tree, tree_of, user_dir,
     },
 };
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::{
     cell::OnceCell,
     ffi::OsString,
@@ -411,70 +411,98 @@ impl Open {
         Ok(self.orbital(tree))
     }
 
-    /// Make the tree be what a Treefile says of it, and open it to be
-    /// changed. This is the tree itself and its trust list: its packages
-    /// are [`Orbital::propose_treefile`].
+    /// Do what is `asked` of the tree's intent, and open the tree to be
+    /// changed: see [`work_out`], which says what comes of what is asked.
+    /// This is the tree itself, its trust list and its intent: its
+    /// packages are [`Orbital::propose_outcome`].
     ///
-    /// - **Where there is no tree,** one is made, with the file's
-    ///   configuration: what it does not say of the platform is the
-    ///   machine's.
-    /// - **Where there is one,** it is opened to be changed, with the user
-    ///   switched where that was asked for. The platform the file says is
-    ///   the tree's, or that is an error: what it does not say is the
-    ///   tree's own. Its security and how many transactions can be reversed
-    ///   are made to be the file's.
-    /// - **The trust list is made to be the file's repositories,** whatever
-    ///   repositories were given otherwise.
+    /// - **Where there is no tree,** one is made, with what the Treefiles
+    ///   say: what they do not say of the platform is the machine's.
+    /// - **Where the tree is to be exactly what its intent says,** it is
+    ///   opened to be changed, with the user switched where that was asked
+    ///   for. The platform the intent says is the tree's, or that is an
+    ///   error. Its security and how many transactions keep what they
+    ///   removed are made the intent's, and its trust list is made to be
+    ///   the intent's repositories, whatever repositories were given
+    ///   otherwise.
+    /// - **Where Treefiles are laid over the intent,** the tree's security
+    ///   and how many transactions keep what they removed are theirs where
+    ///   they say, and their repositories are added to its trust list, or
+    ///   are in the place of those it has of the same name. No repository
+    ///   is taken away.
     ///
-    /// **With no `path`, the Treefile is the one the tree keeps:** the one
-    /// that was last applied to it, at `.ops/Treefile`. Where there is no
-    /// tree, or it keeps none, that is [`Error::NoTreefile`], with nothing
-    /// made or changed. With a `path`, that Treefile is applied, and is the
-    /// one the tree keeps from then on: see [`Orbital::keep_treefile`].
-    ///
-    /// The Treefile is evaluated with the values of its
-    /// properties: those `given`, each by the name it is given by, and for
-    /// the rest those the tree kept from the last time, or with `forget`
-    /// none of those. What it was evaluated with is kept by the tree, in
-    /// place of what it kept: see [`Treefile::resolve`].
+    /// The intent that comes of it is the tree's from then on, with the
+    /// values its Treefiles' properties were given.
     ///
     /// # Errors
     ///
-    /// What [`Open::init`] and [`Open::open`] give;
+    /// What [`work_out`], [`Open::init`] and [`Open::open`] give;
     /// [`Error::InvalidPlatform`] where the tree is for another platform
-    /// than the file says, or the machine's is not one a tree may be for;
-    /// and [`Error::UnfinishedTransaction`] where the tree has a
-    /// transaction open, with nothing changed.
-    pub fn with_treefile_at(
-        self,
-        path: Option<&Path>,
-        given: &BTreeMap<String, String>,
-        forget: bool,
-    ) -> Result<(Orbital, Treefile)> {
+    /// than is said, or the machine's is not one a tree may be for; and
+    /// [`Error::UnfinishedTransaction`] where the tree has a transaction
+    /// open, with nothing changed.
+    pub fn with_intent(self, asked: &Asked) -> Result<(Orbital, Outcome)> {
         let root = self.root()?;
         let there = is_tree(&root);
-        let source = match path {
-            Some(path) => path.to_path_buf(),
-            None => kept_treefile(&root, there)?,
+        // what the tree has is read before it is opened, since what comes
+        // of it is what it is opened with
+        let (recorded, kept) = match there {
+            true => recorded(&root)?,
+            false => (None, Vec::new()),
         };
-        // what the tree kept is read before it is opened, since what the
-        // Treefile says is what it is opened with
-        let kept = match there && !forget {
-            true => kept_properties(&root)?,
-            false => Vec::new(),
+        let now = said_time((self.clock)());
+        let outcome = work_out(recorded.as_ref(), &kept, asked, &now)?;
+        let mut orbital = match &outcome.change {
+            Change::Adding(over) if there => self.laid_over(over)?,
+            _ => self.with_treefile(&outcome.intent.said)?,
         };
-        let (file, keep) = Treefile::resolve(&source, &kept, given)?;
-        let mut orbital = self.with_treefile(&file)?;
-        orbital.tree.state()?.set_config(PROPERTIES, &keep)?;
-        if path.is_some() {
-            orbital.keep_treefile(&source)?;
-        }
-        Ok((orbital, file))
+        orbital.record_intent(&outcome)?;
+        Ok((orbital, outcome))
     }
 
-    /// Make the tree, or open it, and make it be what `file` says: see
-    /// [`Open::with_treefile_at`], which this is for a Treefile that was
-    /// read already.
+    /// Open the tree to be changed, and lay `over` over it: see
+    /// [`Open::with_intent`].
+    fn laid_over(mut self, over: &Treefile) -> Result<Orbital> {
+        over.validate()?;
+        self.access = Access::Writable;
+        self.repositories = None;
+        let mut orbital = self.open()?;
+        let held = *orbital.tree.config();
+        let differs = over.os.is_some_and(|os| os != held.platform.os())
+            || over.arch.is_some_and(|arch| arch != held.platform.arch());
+        if differs {
+            return Err(Error::InvalidPlatform(
+                held.platform.to_string(),
+                "the tree is for this platform, but the Treefile specifies a different one",
+            ));
+        }
+        let mut state = orbital.tree.state()?;
+        if let Some(open) = state.unfinished()? {
+            return Err(Error::UnfinishedTransaction(open.to_string()));
+        }
+        orbital.tree.set_config(&TreeConfig {
+            security: over.security.unwrap_or(held.security),
+            history: over.history.unwrap_or(held.history),
+            ..held
+        })?;
+        for entry in &over.repositories {
+            match state.repository(&entry.repository())? {
+                Some(_) => {
+                    state.update_repository(entry)?;
+                    log::info!("tree repositories: changed {}", entry.repository());
+                }
+                None => {
+                    state.add_repository(entry)?;
+                    log::info!("tree repositories: added {}", entry.repository());
+                }
+            }
+        }
+        Ok(orbital)
+    }
+
+    /// Make the tree, or open it, and make it be exactly what `file` says:
+    /// the tree itself and its trust list. Its intent is left as it is:
+    /// see [`Open::with_intent`], which records it.
     pub fn with_treefile(mut self, file: &Treefile) -> Result<Orbital> {
         // said before a tree is made or anything of one is changed
         file.validate()?;
@@ -630,30 +658,55 @@ fn reconcile(state: &mut State, declared: &[TrustEntry]) -> Result<()> {
     Ok(())
 }
 
-/// The Treefile the tree at `root` keeps, where `there` is a tree and it
-/// keeps one.
-fn kept_treefile(root: &Path, there: bool) -> Result<PathBuf> {
-    let path = root.join(crate::tree::DATA_DIR).join(TREEFILE);
-    match there && path.is_file() {
-        true => Ok(path),
-        false if there => Err(Error::NoTreefile(format!(
-            "none was given, and the tree at {} keeps none",
-            root.display()
-        ))),
-        false => Err(Error::NoTreefile(format!(
-            "none was given, and there is no tree at {} that keeps one",
-            root.display()
-        ))),
-    }
-}
-
-/// The values the tree at `root` kept from the last Treefile that was
-/// applied to it, read without opening the tree.
-fn kept_properties(root: &Path) -> Result<Vec<Setting>> {
+/// The intent the tree at `root` has, and the values it kept for the
+/// properties of its Treefiles, read without opening the tree.
+fn recorded(root: &Path) -> Result<(Option<Intent>, Vec<Setting>)> {
     let path = root
         .join(crate::tree::DATA_DIR)
         .join(crate::tree::STATE_FILE);
-    State::open(&path, Access::ReadOnly)?.config(PROPERTIES)
+    let state = State::open(&path, Access::ReadOnly)?;
+    let intent = state.intent()?.map(Intent::read).transpose()?;
+    Ok((intent, state.config(PROPERTIES)?))
+}
+
+/// The properties of the Treefiles the intent of the tree at `root` is
+/// from, each once, in the order of their names: what a value can be given
+/// for where no Treefile is. None, where there is no tree, it has no
+/// intent, or a Treefile of it cannot be evaluated again.
+pub fn recorded_properties(root: &Path) -> Vec<super::treefile::Property> {
+    let found = || -> Result<Vec<super::treefile::Property>> {
+        if !is_tree(root) {
+            return Ok(Vec::new());
+        }
+        let Some(intent) = recorded(root)?.0 else {
+            return Ok(Vec::new());
+        };
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Treefile");
+        let mut all: Vec<super::treefile::Property> = Vec::new();
+        for layer in intent.layers.iter().filter(|layer| layer.replayable) {
+            std::fs::write(&path, &layer.source).map_err(crate::error::io_at(&path))?;
+            for property in Treefile::properties(&path)? {
+                if !all.iter().any(|held| held.name == property.name) {
+                    all.push(property);
+                }
+            }
+        }
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(all)
+    };
+    found().unwrap_or_default()
+}
+
+/// A time as it is recorded: as RFC 3339 says it, to the second.
+fn said_time(time: OffsetDateTime) -> String {
+    time.replace_nanosecond(0)
+        .ok()
+        .and_then(|time| {
+            time.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_default()
 }
 
 /// The contents of an archive, given only where a file is the one that was
@@ -1043,107 +1096,77 @@ impl Orbital {
         Ok(config != was)
     }
 
-    // --- what a Treefile was applied with ---
+    // --- the tree's intent ---
 
-    /// The values the tree kept from the last Treefile that was applied to
-    /// it, in the order of their names.
+    /// The tree's intent, if it has one: what the Treefiles that were
+    /// applied to it said, as one.
+    pub fn intent(&self) -> Result<Option<Intent>> {
+        self.tree.state()?.intent()?.map(Intent::read).transpose()
+    }
+
+    /// The values the tree kept for the properties of its Treefiles: what
+    /// they were given, in the order of their names.
     pub fn properties(&self) -> Result<Vec<Setting>> {
         self.tree.state()?.config(PROPERTIES)
     }
 
-    /// Make the values the tree keeps be `settings`, and nothing else: what
-    /// [`Open::with_treefile_at`] does, for a Treefile that was evaluated
-    /// by [`Treefile::resolve`] and applied another way.
-    pub fn keep_properties(&mut self, settings: &[Setting]) -> Result<()> {
-        self.tree.writable()?;
-        self.tree.state()?.set_config(PROPERTIES, settings)
+    /// Work out what comes of what is `asked` of this tree's intent, and
+    /// change nothing: see [`work_out`]. This is to see what applying
+    /// would do.
+    pub fn plan_intent(&self, asked: &Asked) -> Result<Outcome> {
+        let now = said_time((self.clock)());
+        work_out(self.intent()?.as_ref(), &self.properties()?, asked, &now)
     }
 
-    /// Evaluate the Treefile at `path` as applying it to this tree would,
-    /// with the values `given` and those the tree kept, and keep nothing:
-    /// see [`Treefile::resolve`]. This is to see what applying it would do.
-    pub fn treefile_at(
-        &self,
-        path: Option<&Path>,
-        given: &BTreeMap<String, String>,
-        forget: bool,
-    ) -> Result<Treefile> {
-        let source = match path {
-            Some(path) => path.to_path_buf(),
-            None => kept_treefile(self.tree.root(), true)?,
-        };
-        let kept = match forget {
-            true => Vec::new(),
-            false => self.properties()?,
-        };
-        Ok(Treefile::resolve(&source, &kept, given)?.0)
-    }
-
-    /// Where the tree keeps the Treefile that was last applied to it, if it
-    /// keeps one.
-    pub fn kept_treefile(&self) -> Option<PathBuf> {
-        let path = self.tree.data_dir().join(TREEFILE);
-        path.is_file().then_some(path)
-    }
-
-    /// Keep the Treefile at `path` as the tree's own, at `.ops/Treefile`,
-    /// in the place of the one it kept: so that it is applied again with
-    /// none given. Whether it was kept is what is given.
-    ///
-    /// **It is kept only where the copy says what the Treefile says.** A
-    /// Treefile may import files beside it, which a copy of it alone does
-    /// not have: the copy is evaluated where it is kept, with the values
-    /// the tree keeps, and where that is not what the Treefile at `path`
-    /// evaluates to with them, nothing is kept, and what the tree kept
-    /// before is taken away too, so that an old one is not applied in its
-    /// place.
+    /// Make the tree's intent, and the values it keeps for the properties
+    /// of its Treefiles, be what `outcome` has: what [`Open::with_intent`]
+    /// does, for a tree that was made what is said another way.
     ///
     /// # Errors
     ///
-    /// [`Error::ReadOnly`] if the tree was opened to read, and what
-    /// evaluating the Treefile at `path` gives.
-    pub fn keep_treefile(&mut self, path: &Path) -> Result<bool> {
+    /// [`Error::ReadOnly`] if the tree was opened to read.
+    pub fn record_intent(&mut self, outcome: &Outcome) -> Result<()> {
         self.tree.writable()?;
-        let data = self.tree.data_dir();
-        let kept = data.join(TREEFILE);
-        // the one the tree keeps, applied again, is kept already
-        if std::fs::canonicalize(path).ok() == std::fs::canonicalize(&kept).ok() {
-            return Ok(true);
-        }
-        let values: BTreeMap<String, String> = self
-            .properties()?
-            .into_iter()
-            .map(|setting| (setting.name, setting.value))
-            .collect();
-        // sensitive values are not kept, so both are evaluated without
-        let known: Vec<String> = Treefile::properties(path)?
-            .into_iter()
-            .map(|property| property.name)
-            .collect();
-        let values: BTreeMap<String, String> = values
-            .into_iter()
-            .filter(|(name, _)| known.contains(name))
-            .collect();
-        let said = Treefile::load_with(path, &values)?;
-        let text = std::fs::read(path).map_err(crate::error::io_at(path))?;
-        let staged = tempfile::NamedTempFile::new_in(&data).map_err(crate::error::io_at(&data))?;
-        std::fs::write(staged.path(), text).map_err(crate::error::io_at(&data))?;
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o644))
-                .map_err(crate::error::io_at(&data))?;
-        }
-        staged
-            .persist(&kept)
-            .map_err(|error| crate::error::io_at(&kept)(error.error))?;
-        match Treefile::load_with(&kept, &values) {
-            Ok(copy) if copy == said => Ok(true),
-            _ => {
-                let _ = std::fs::remove_file(&kept);
-                log::warn!(
-                    "the Treefile is not kept by the tree: a copy of it alone does not say what it says, as one that imports files beside it does not"
-                );
-                Ok(false)
+        let mut state = self.tree.state()?;
+        state.set_intent(Some(&outcome.intent.record()))?;
+        state.set_config(PROPERTIES, &outcome.keep)
+    }
+
+    /// Leave the tree with no intent, and with nothing kept for the
+    /// properties of its Treefiles. The tree is otherwise as it was.
+    /// Whether it had an intent is what is given.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ReadOnly`] if the tree was opened to read.
+    pub fn clear_intent(&mut self) -> Result<bool> {
+        self.tree.writable()?;
+        let mut state = self.tree.state()?;
+        let had = state.intent()?.is_some();
+        state.set_intent(None)?;
+        state.set_config(PROPERTIES, &[])?;
+        Ok(had)
+    }
+
+    /// Propose what `outcome` is to do to the tree's packages. Nothing is
+    /// refreshed.
+    ///
+    /// - [`Change::Exactly`]: that the tree have exactly the packages its
+    ///   intent lists and what they need. See [`propose_exactly`].
+    /// - [`Change::Adding`]: that it have the packages that were laid over
+    ///   its intent, each as it is asked for there, with nothing removed
+    ///   for not being listed.
+    pub fn propose_outcome(&self, outcome: &Outcome) -> Result<Proposal> {
+        match &outcome.change {
+            Change::Exactly => self.propose_treefile(&outcome.intent.said),
+            Change::Adding(over) => {
+                over.validate()?;
+                let targets: Vec<InstallTarget> = over
+                    .packages
+                    .iter()
+                    .map(|request| InstallTarget::Package(request.clone()))
+                    .collect();
+                self.propose_install(&targets)
             }
         }
     }

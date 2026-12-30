@@ -21,12 +21,16 @@ use std::{
 pub const STATE_APPLICATION_ID: i64 = 1_330_795_348;
 /// The version of the database's tables that this implementation reads and
 /// writes.
-pub const STATE_VERSION: i64 = 2;
-/// The version before, which is read as it is, and made this one when it is
-/// opened to be changed: it has no `config` table.
+pub const STATE_VERSION: i64 = 3;
+/// The versions before, which are read as they are, and made this one when
+/// they are opened to be changed: the first has no `config` table, and
+/// neither has the tables of a tree's intent.
 const STATE_VERSION_1: i64 = 1;
+const STATE_VERSION_2: i64 = 2;
 /// The statements that make a database of version 1 one of version 2.
 pub const STATE_UPGRADE_1: &str = include_str!("../../sql/state-1-to-2.sql");
+/// The statements that make a database of version 2 one of version 3.
+pub const STATE_UPGRADE_2: &str = include_str!("../../sql/state-2-to-3.sql");
 /// The namespace of `config` that holds the values a Treefile was applied
 /// with.
 pub const PROPERTIES: &str = "properties";
@@ -43,6 +47,41 @@ pub struct Setting {
     pub kind: String,
     pub value: String,
 }
+/// One thing a tree's intent says, as its `intent` table has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntentRow {
+    /// `setting`, `repository`, `package` or `property`.
+    pub kind: String,
+    pub name: String,
+    /// What a property's value is written as, and nothing for the rest.
+    pub written: String,
+    pub value: String,
+}
+
+/// A Treefile a tree's intent is from, as its `intent_layer` table has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntentLayer {
+    /// `exact`, for one the intent was made anew from, or `layer`, for one
+    /// that was laid over it.
+    pub mode: String,
+    /// Where the Treefile was, as it was named.
+    pub origin: String,
+    /// When it was applied, as RFC 3339 says a time.
+    pub applied: String,
+    /// The Treefile as it was written.
+    pub source: String,
+    /// Whether it can be evaluated again from `source` alone.
+    pub replayable: bool,
+}
+
+/// A tree's intent as its database has it: what is said, each kind in its
+/// order, and the Treefiles it is from, in the order they were applied.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordedIntent {
+    pub rows: Vec<IntentRow>,
+    pub layers: Vec<IntentLayer>,
+}
+
 /// The statements that make the database's tables.
 pub const STATE_SCHEMA: &str = include_str!("../../sql/state.sql");
 
@@ -205,15 +244,22 @@ impl State {
             conn.pragma_query_value(None, name, |row| row.get(0))
                 .map_err(db)
         };
+        let before = [STATE_VERSION_1, STATE_VERSION_2];
         if pragma(conn, "application_id")? != STATE_APPLICATION_ID
-            || pragma(conn, "user_version")? != STATE_VERSION_1
+            || !before.contains(&pragma(conn, "user_version")?)
         {
             return Ok(());
         }
         let tx = conn.transaction().map_err(db)?;
-        // looked at again, now that nobody else is writing
+        // looked at again, now that nobody else is writing: and made each
+        // version after its own in turn
         if pragma(&tx, "user_version")? == STATE_VERSION_1 {
             tx.execute_batch(STATE_UPGRADE_1).map_err(db)?;
+            tx.pragma_update(None, "user_version", STATE_VERSION_2)
+                .map_err(db)?;
+        }
+        if pragma(&tx, "user_version")? == STATE_VERSION_2 {
+            tx.execute_batch(STATE_UPGRADE_2).map_err(db)?;
             tx.pragma_update(None, "user_version", STATE_VERSION)
                 .map_err(db)?;
         }
@@ -278,7 +324,7 @@ impl State {
             return Err(invalid("the file is not a tree database"));
         }
         let version = pragma("user_version")?;
-        if version != STATE_VERSION && version != STATE_VERSION_1 {
+        if ![STATE_VERSION, STATE_VERSION_2, STATE_VERSION_1].contains(&version) {
             return Err(Error::UnsupportedVersion(
                 u64::try_from(version).unwrap_or(u64::MAX),
             ));
@@ -298,8 +344,19 @@ impl State {
         ]
         .into_iter()
         .chain(
-            (version == STATE_VERSION)
+            (version >= STATE_VERSION_2)
                 .then_some("SELECT namespace, name, type, value FROM config LIMIT 0"),
+        )
+        .chain(
+            (version >= STATE_VERSION)
+                .then_some(
+                    [
+                        "SELECT kind, seq, name, type, value FROM intent LIMIT 0",
+                        "SELECT seq, mode, origin, applied, source, replayable FROM intent_layer LIMIT 0",
+                    ],
+                )
+                .into_iter()
+                .flatten(),
         ) {
             conn.prepare(probe).map_err(|error| {
                 invalid(format!(
@@ -330,6 +387,88 @@ impl State {
             })
             .map_err(db)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    /// The tree's intent, if it has one: it has none where no Treefile it
+    /// is from is recorded. A database of a version before has none.
+    pub fn intent(&self) -> Result<Option<RecordedIntent>> {
+        if self.version < STATE_VERSION {
+            return Ok(None);
+        }
+        let mut read = self
+            .conn
+            .prepare(
+                "SELECT mode, origin, applied, source, replayable FROM intent_layer ORDER BY seq",
+            )
+            .map_err(db)?;
+        let layers = read
+            .query_map([], |row| {
+                Ok(IntentLayer {
+                    mode: row.get(0)?,
+                    origin: row.get(1)?,
+                    applied: row.get(2)?,
+                    source: row.get(3)?,
+                    replayable: row.get::<_, i64>(4)? != 0,
+                })
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db)?;
+        if layers.is_empty() {
+            return Ok(None);
+        }
+        let mut read = self
+            .conn
+            .prepare("SELECT kind, name, type, value FROM intent ORDER BY kind, seq")
+            .map_err(db)?;
+        let rows = read
+            .query_map([], |row| {
+                Ok(IntentRow {
+                    kind: row.get(0)?,
+                    name: row.get(1)?,
+                    written: row.get(2)?,
+                    value: row.get(3)?,
+                })
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db)?;
+        Ok(Some(RecordedIntent { rows, layers }))
+    }
+
+    /// Make the tree's intent be `intent`, whole or not at all, in the
+    /// place of the one it had: and with none, leave it with none.
+    ///
+    pub fn set_intent(&mut self, intent: Option<&RecordedIntent>) -> Result<()> {
+        self.changeable()?;
+        let tx = self.conn.transaction().map_err(db)?;
+        tx.execute("DELETE FROM intent", []).map_err(db)?;
+        tx.execute("DELETE FROM intent_layer", []).map_err(db)?;
+        if let Some(intent) = intent {
+            for (seq, row) in intent.rows.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO intent (kind, seq, name, type, value) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![row.kind, seq as i64, row.name, row.written, row.value],
+                )
+                .map_err(db)?;
+            }
+            for (seq, layer) in intent.layers.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO intent_layer (seq, mode, origin, applied, source, replayable) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        seq as i64 + 1,
+                        layer.mode,
+                        layer.origin,
+                        layer.applied,
+                        layer.source,
+                        i64::from(layer.replayable)
+                    ],
+                )
+                .map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
     }
 
     /// Everything the tree was told, each with its namespace, in the order
@@ -388,7 +527,7 @@ impl State {
     /// A database of the version before has no `config` to write to, and
     /// is one only where it was opened to be read.
     fn changeable(&self) -> Result<()> {
-        match self.version == STATE_VERSION_1 {
+        match self.version < STATE_VERSION {
             true => Err(invalid(
                 "the database is of an older version, and was not opened to be changed",
             )),

@@ -56,6 +56,52 @@ pub(super) fn treefile_path(file: &std::path::Path) -> Result<crate::properties:
     Ok(crate::properties::path_of(file)?)
 }
 
+/// What is asked of the tree's intent by `files`, and what was read of them
+/// from standard input, which is there for as long as it is kept.
+fn asked_of(
+    files: &[std::path::PathBuf],
+    layer: bool,
+    cli: &Cli,
+    forget: bool,
+) -> Result<(orbital::engine::Asked, Vec<crate::properties::Source>)> {
+    let usage = |why: &str| crate::Failure::Usage(why.to_string());
+    if files.is_empty() && layer {
+        return Err(usage(
+            "--layer needs a Treefile to lay over the tree's intent",
+        ));
+    }
+    if files.len() > 1 && !layer {
+        return Err(usage(
+            "more than one Treefile was given: with --layer they are laid over the tree's intent in order, and without it one Treefile is the whole of it",
+        ));
+    }
+    if files.iter().filter(|file| file.as_os_str() == "-").count() > 1 {
+        return Err(usage("standard input can be given as a Treefile only once"));
+    }
+    let mut read = Vec::new();
+    let mut sources = Vec::new();
+    for file in files {
+        let source = treefile_path(file)?;
+        sources.push(orbital::engine::TreefileAt {
+            path: source.path().to_path_buf(),
+            origin: match file.as_os_str() == "-" {
+                true => "standard input".to_string(),
+                false => file.display().to_string(),
+            },
+        });
+        read.push(source);
+    }
+    Ok((
+        orbital::engine::Asked {
+            files: sources,
+            layer,
+            given: cli.properties.clone(),
+            forget,
+        },
+        read,
+    ))
+}
+
 /// The namespace and the name of what is set, from `NAMESPACE.NAME`: the
 /// namespace is what is before the first `.`.
 fn key_of(key: &str) -> Result<(&str, &str)> {
@@ -136,32 +182,26 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             carry_out(cli, out, &mut orbital, &proposal)
         }
         Command::Apply {
-            file,
+            files,
+            layer,
             name,
             reset_properties,
         } => {
             no_conflict(cli)?;
-            let given = file.clone();
-            let path = file.as_deref().map(treefile_path).transpose()?;
+            let (asked, _read) = asked_of(files, *layer, cli, *reset_properties)?;
             let open = super::tree(cli, out);
             let created = !open.ready();
-            let (mut orbital, file) = open.writable().switch_user().with_treefile_at(
-                path.as_ref().map(|source| source.path()),
-                &cli.properties,
-                *reset_properties,
-            )?;
-            match (&path, orbital.kept_treefile()) {
-                (Some(_), _) => {
-                    super::of_treefile(given.as_deref().unwrap_or(std::path::Path::new("")), false);
-                }
-                (None, kept) => {
-                    // said, so that nobody takes it for the one they have
-                    // been editing
-                    out.notice(
-                        "no Treefile was given: applying the one the tree keeps, .ops/Treefile",
-                    );
-                    super::of_treefile(&kept.unwrap_or_default(), true);
-                }
+            let (mut orbital, outcome) = open.writable().switch_user().with_intent(&asked)?;
+            super::of_intent(&asked, &outcome);
+            if asked.files.is_empty() {
+                // said, so that nobody takes it for a Treefile they have
+                // been editing
+                out.notice(match outcome.as_recorded {
+                    true => "no Treefile was given: applying the tree's recorded intent",
+                    false => {
+                        "no Treefile was given: the Treefiles the tree's intent is from were evaluated again"
+                    }
+                });
             }
             // A tree that was just created is registered, as `tree init` does.
             // The registry is the user's: what sudo runs registers nothing.
@@ -170,7 +210,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             }
             // what the repositories have is fetched before anything is planned
             refreshed(out, &mut orbital)?;
-            let proposal = orbital.propose_treefile(&file)?;
+            let proposal = orbital.propose_outcome(&outcome)?;
             carry_out(cli, out, &mut orbital, &proposal)
         }
         Command::Plan { change } => {
@@ -182,24 +222,15 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                 }
                 Plan::Update(update) => orbital.propose_update(&names(&update.packages)?)?,
                 Plan::Apply {
-                    file,
+                    files,
+                    layer,
                     reset_properties,
                 } => {
                     no_conflict(cli)?;
-                    let path = file.as_deref().map(treefile_path).transpose()?;
-                    let planned = orbital.treefile_at(
-                        path.as_ref().map(|source| source.path()),
-                        &cli.properties,
-                        *reset_properties,
-                    )?;
-                    match file {
-                        Some(given) => super::of_treefile(given, false),
-                        None => {
-                            super::of_treefile(&orbital.kept_treefile().unwrap_or_default(), true)
-                        }
-                    }
-                    let file = planned;
-                    orbital.propose_treefile(&file)?
+                    let (asked, _read) = asked_of(files, *layer, cli, *reset_properties)?;
+                    let outcome = orbital.plan_intent(&asked)?;
+                    super::of_intent(&asked, &outcome);
+                    orbital.propose_outcome(&outcome)?
                 }
                 Plan::Reverse { id } => orbital.propose_reversal(&parse(id)?)?,
             };
@@ -570,6 +601,69 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             let manifest = reading(cli, out)?.contents(&parse(package)?)?;
             out.say(contents_json(&manifest), |out| {
                 contents_text(out, &manifest)
+            });
+            Ok(())
+        }
+        Command::Intent {
+            command: cli::Intent::Show { layers },
+        } => {
+            let Some(intent) = reading(cli, out)?.intent()? else {
+                out.say(json!({"intent": null}), |_| {
+                    "No intent is recorded: apply a Treefile with `ops apply FILE`".to_string()
+                });
+                return Ok(());
+            };
+            let treefile = intent.said.to_pkl(&intent.properties);
+            out.say(
+                json!({
+                    "intent": intent.said.to_value(),
+                    "properties": intent.properties.iter().map(|property| json!({
+                        "name": property.name,
+                        "type": property.kind,
+                        "value": property.value,
+                    })).collect::<Vec<_>>(),
+                    "layers": intent.layers.iter().map(|layer| json!({
+                        "mode": layer.mode,
+                        "origin": layer.origin,
+                        "applied": layer.applied,
+                        "replayable": layer.replayable,
+                    })).collect::<Vec<_>>(),
+                    "treefile": treefile,
+                }),
+                |out| match layers {
+                    false => treefile.trim_end().to_string(),
+                    true => out.table(
+                        &["#", "mode", "applied", "replayable", "treefile"],
+                        intent
+                            .layers
+                            .iter()
+                            .enumerate()
+                            .map(|(index, layer)| {
+                                vec![
+                                    (index + 1).to_string(),
+                                    layer.mode.clone(),
+                                    layer.applied.clone(),
+                                    match layer.replayable {
+                                        true => "yes".to_string(),
+                                        false => "no".to_string(),
+                                    },
+                                    layer.origin.clone(),
+                                ]
+                            })
+                            .collect(),
+                    ),
+                },
+            );
+            Ok(())
+        }
+        Command::Intent {
+            command: cli::Intent::Clear,
+        } => {
+            let mut orbital = changing(cli, out)?;
+            let had = orbital.clear_intent()?;
+            out.say(json!({"cleared": had}), |out| match had {
+                true => out.good("Cleared the tree's intent"),
+                false => "No intent is recorded: nothing to clear".to_string(),
             });
             Ok(())
         }

@@ -74,8 +74,12 @@ impl Failure {
     pub fn hint_of(error: &orbital::Error) -> Option<String> {
         use orbital::Error;
         match error {
-            Error::NoTreefile(_) => Some(
-                "give the path of a Treefile, as in `ops apply Treefile`: the tree keeps it for the next time"
+            Error::NoIntent(_) => Some(
+                "give the path of a Treefile, as in `ops apply Treefile`: what it says is recorded as the tree's intent"
+                    .to_string(),
+            ),
+            Error::NotReplayable(_) => Some(
+                "give the Treefile again with the new values, as in `ops apply Treefile --name value`"
                     .to_string(),
             ),
             Error::UnfinishedTransaction(id) => Some(format!(

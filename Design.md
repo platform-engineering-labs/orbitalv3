@@ -335,7 +335,8 @@ Every failure has a code, shared with the Go implementation.
 | `privileged` | a tree that root owns is to be changed by a user who is not root |
 | `not-owner` | a tree is to be changed by a user who does not own it |
 | `no-tree` | there is no tree to act on: none is current, and none was named |
-| `no-treefile` | no Treefile was given, and the tree keeps none to apply again |
+| `no-intent` | no Treefile was given, and the tree has no intent to apply again |
+| `not-replayable` | a Treefile a tree's intent is from cannot be evaluated again from what the tree has of it |
 | `no-such-tree` | the registry has no tree of a name, or at a path |
 | `tree-exists` | a tree is registered under a name, or at a path, already, or there is one where one is to be made |
 | `invalid-tree` | a directory is not a tree, or a registry is not one |
@@ -1329,21 +1330,30 @@ the tree's database, in the namespace `tree` of `config`: there is no file of it
 ### What is installed
 
 A tree's database, `.ops/state.db`, is a SQLite database with application id 1330795348 and
-version 2, made with the statements of `sql/state.sql`. It is made the first time the tree is
+version 3, made with the statements of `sql/state.sql`. It is made the first time the tree is
 opened to be changed, for everybody to read, and what reads it opens it read-only. It keeps a
 journal beside it while it is being changed, and no log that a reader would write to.
 
-- **A database of version 1 is a tree's too.** It has every table but `config`, which version
-  2 added.
-  - Opened to be read, it is read as it is, and keeps nothing in `config`: whoever reads a
-    tree need not be who may change it.
-  - Opened to be changed, it is made version 2 first, with the statements of
-    `sql/state-1-to-2.sql`, and is then the same as one that was made so.
-  - Any other version is `unsupported-version`. So an Orbital from before version 2 does not
-    open a tree that a newer one has changed.
+- **A database of version 1 or 2 is a tree's too.** The first has every table but `config`,
+  which version 2 added, and neither has the two tables of a tree's intent, which version 3
+  added.
+  - Opened to be read, it is read as it is, and has nothing in the tables it lacks: whoever
+    reads a tree need not be who may change it.
+  - Opened to be changed, it is made version 3 first, with the statements of
+    `sql/state-1-to-2.sql` and then of `sql/state-2-to-3.sql`, and is then the same as one
+    that was made so.
+  - Any other version is `unsupported-version`. So an Orbital from before a version does
+    not open a tree that a newer one has changed.
+- **A tree's intent is in `intent` and `intent_layer`.** `intent` has what is said, each a
+  kind, a name and a value: `setting` for `os`, `arch`, `security` and `history` where they
+  are said, `repository` with the repository as JSON, `package` with what is asked of it,
+  and `property` with what a property came to and what it is written as. Each kind is in
+  its own order. `intent_layer` has the Treefiles it is from, in the order they were
+  applied: how each was applied, what it was named, when, its text, and whether it can be
+  evaluated again. A tree with no row there has no intent.
 - **What a tree was told that is no package and no repository is in `config`,** each a name, a
   type and a value as text, under a namespace that says what it is for. The namespace
-  `properties` is the values the tree's Treefile was applied with, under Treefiles.
+  `properties` is the values the properties of the tree's Treefiles were given, under Treefiles.
   - One is set and unset by its namespace and name, with the rest as they were. A namespace
     is also set whole, as applying a Treefile sets `properties`: what it had and is not said
     again is gone.
@@ -2250,33 +2260,71 @@ not say is taken out.
     string whatever is in it. What a property is written as is told from its type alone, and
     never from the value.
   - A name that is no property of the Treefile is `invalid-treefile`.
-- **A tree keeps the Treefile that was applied to it,** as `.ops/Treefile`, and it is the one
-  that is applied where none is given: so a tree is made again what its Treefile says, and is
-  given other values for its properties, with nothing but the tree at hand.
-  - **It is kept when it is applied,** in the place of the one that was kept, whole and for
-    everybody to read. To see what applying would do keeps nothing.
-  - **With none given and none kept it is `no-treefile`,** and so it is where there is no
-    tree, with nothing made. A Treefile in the directory this is run from is not looked for:
-    which one is applied does not follow from where one stands.
-  - **It is kept only where a copy of it says what it says.** A Treefile may import files
-    beside it, which a copy of it alone does not have. So the copy is evaluated where it is
-    kept, with the values the tree keeps, and where that is not what the Treefile itself
-    evaluates to, it is not kept, and that is said. The one that was kept before is then
-    taken away too: an older Treefile is not applied in the place of the last.
-  - The one the tree keeps, applied again, is kept as it is.
-- **A tree keeps the values its Treefile was applied with,** in the namespace `properties` of
-  its database's `config`, each with its property's name, what it is written as, and the
-  value.
+- **A tree keeps its intent:** what the Treefiles that were applied to it said, as one. It is
+  in the tree's database, and is what they evaluated to and not what they were written as:
+  so a tree is made again what it is to be with nothing but the tree at hand, a Treefile
+  that imports files beside it is kept as any other is, and the intent is written out again
+  as one Treefile.
+  - **A Treefile is applied exactly, or as a layer.**
+    - **Exactly,** it is the whole of the intent, in the place of what the intent was, and
+      the tree is made exactly what it says: its trust list is the Treefile's repositories,
+      and what it does not list and nothing needs is removed.
+    - **As a layer,** it is laid over the intent, and the tree is given what it says: its
+      repositories are added to the trust list, or are in the place of those of the same
+      name, its packages are installed as it asks for them, and nothing is taken away.
+      More than one are laid in order, each over what came of those before it.
+  - **How one is laid over another.**
+    - A package is known by its publisher and name. One that was not said is added after
+      those that were, and one that was is asked for as the layer asks.
+    - A repository is known by its publisher and name. One that was not said is added after
+      those that were, and one that was is replaced whole.
+    - `security` and `history` are the layer's where it says them. So what a Treefile does
+      not say of them is not said, and is not their default: where none says, `security` is
+      `default` and `history` is 5.
+    - `os` and `arch` are the layer's where they were not said. Where both say one and it
+      is not the same, that is `invalid-platform`.
+  - **With no Treefile, the tree is made exactly what its intent says,** and nothing is
+    evaluated. With none and no intent it is `no-intent`, and so it is where there is no
+    tree, with nothing made. A Treefile in the directory this is run from is not looked
+    for: which one is applied does not follow from where one stands.
+  - **Intent is what Treefiles said, and nothing else.** A package that is installed and a
+    repository that is added another way are no part of it, and are taken away when the
+    tree is made exactly what its intent says.
+  - **The Treefiles the intent is from are kept with it,** as they were written, in the
+    order they were applied: the first since the intent was last made anew, and each that
+    was laid over it. With no Treefile and a value for a property, every one of them is
+    evaluated again with it, each laid over those before it, and what comes of that is the
+    intent, which the tree is made exactly.
+    - **One that imports files beside it cannot be evaluated again,** since the tree has
+      its text alone. Whether it can is found when it is applied: its text is evaluated
+      alone, with the values it was given, and where that is not what the Treefile itself
+      came to, it is marked. An intent with one such is applied as it is recorded still:
+      but to give it other values is `not-replayable`, and the Treefile is given again.
+  - **To see what applying would do records nothing.**
+  - **The intent is cleared,** and the tree has none, with what it kept for its Treefiles'
+    properties gone too. The tree's packages and repositories are as they were.
+  - **It is written out as a Treefile** that amends the schema and says each thing outright,
+    with what the properties came to in a comment: applied to another tree, it makes that
+    tree the same. A repository's `priority` and `prune` of 0, `enabled` that is true, and
+    what it has not, are left out.
+- **A tree keeps the values its Treefiles' properties were given,** in the namespace
+  `properties` of its database's `config`, each with its property's name, what it is written
+  as, and the value.
   - **A property has the value that is given.** Where none is, it has the value the tree
     kept, and where the tree kept none, its default.
-  - **What is kept is what it was evaluated with,** in place of what was kept before: so a
-    value that is given is kept, one that was kept stays, and one that was kept for a property
-    the Treefile has no more is gone. A Treefile that takes no properties leaves the tree
-    keeping none.
-  - **The value of a sensitive property is not kept.** It is given each time, or is its
-    default: a tree's database is for everybody to read. Where one is not given that is
-    warned of each time, since it is its default whatever it was the time before, and
-    nothing else would show it.
+  - **The same values are given to every Treefile that is applied together,** and each takes
+    those of its own properties: two Treefiles with a property of one name are given one
+    value. A value by a name that is no property of any of them is `invalid-treefile`.
+  - **What is kept is what they were evaluated with.** A Treefile applied exactly leaves the
+    tree keeping its own alone, so one that was kept for a property it has no more is gone.
+    One laid over the intent adds its own to what is kept.
+  - **What each property came to is in the intent,** its default where it was given nothing,
+    and as JSON where it is no `String`, `Int`, `Float` or `Boolean`: so that what reads a
+    tree later knows what its Treefiles were given. A layer's are laid over those there.
+  - **The value of a sensitive property is neither kept nor in the intent.** It is given
+    each time, or is its default: a tree's database is for everybody to read. Where one is
+    not given that is warned of each time, since it is its default whatever it was the time
+    before, and nothing else would show it.
   - **What was kept can be left out,** so that what is not given is its default again.
   - To see what applying would do keeps nothing.
   - A value that was kept and does not fit the Treefile any more is refused as one that is

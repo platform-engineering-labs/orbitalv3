@@ -45,6 +45,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         | Command::Contents { .. }
         | Command::Refresh
         | Command::Cfg { .. }
+        | Command::Intent { .. }
         | Command::Cache { .. } => packages::run(cli, out),
         Command::Tree { command } => trees::run(cli, out, command),
         Command::Transaction { command } => transactions::run(cli, out, command),
@@ -116,10 +117,15 @@ thread_local! {
     static TREEFILE: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Say which Treefile what follows is of: the one at `path`, which is the
-/// tree's own where `from_tree`.
-fn of_treefile(path: &std::path::Path, from_tree: bool) {
-    let said = json!({"path": path.display().to_string(), "from_tree": from_tree});
+/// Say what was asked of the tree's intent, for what follows: the
+/// Treefiles that were given, whether they were laid over the intent, and
+/// whether the intent is the one the tree had, with nothing evaluated.
+fn of_intent(asked: &orbital::engine::Asked, outcome: &orbital::engine::Outcome) {
+    let said = json!({
+        "files": asked.files.iter().map(|file| file.origin.clone()).collect::<Vec<_>>(),
+        "layer": asked.layer,
+        "recorded": outcome.as_recorded,
+    });
     TREEFILE.with(|kept| *kept.borrow_mut() = Some(said));
 }
 
@@ -127,8 +133,8 @@ fn of_treefile(path: &std::path::Path, from_tree: bool) {
 fn proposal_json(proposal: &Proposal) -> Value {
     let mut value = proposal_value(proposal);
     // only what applies a Treefile says one: its keys are its own
-    if let Some(treefile) = TREEFILE.with(|kept| kept.borrow().clone()) {
-        value["treefile"] = treefile;
+    if let Some(intent) = TREEFILE.with(|kept| kept.borrow().clone()) {
+        value["intent"] = intent;
     }
     value
 }

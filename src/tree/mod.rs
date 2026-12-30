@@ -36,7 +36,7 @@ pub use keys::{
     Existing, KEYS_APPLICATION_ID, KEYS_FILE, KEYS_SCHEMA, KEYS_VERSION, KeyInfo, KeyStore,
     StoredKey,
 };
-pub use open::{Access, CACHE_DIR, LOCK_FILE, STATE_FILE, TREEFILE, Tree, become_owner, may_write};
+pub use open::{Access, CACHE_DIR, LOCK_FILE, STATE_FILE, Tree, become_owner, may_write};
 pub use progress::{Event, Progress};
 pub use refresh::{
     Backends, Fetcher, Provided, RefreshReport, Remote, RepositoryRefresh, Snapshot, TrustLookup,
@@ -49,8 +49,9 @@ pub use registry::{
 };
 pub use reverse::Reversal;
 pub use state::{
-    Change, Clash, Kind, Operation, PROPERTIES, Record, STATE_APPLICATION_ID, STATE_SCHEMA,
-    STATE_UPGRADE_1, STATE_VERSION, Setting, State, Status, TREE, Transaction,
+    Change, Clash, IntentLayer, IntentRow, Kind, Operation, PROPERTIES, Record, RecordedIntent,
+    STATE_APPLICATION_ID, STATE_SCHEMA, STATE_UPGRADE_1, STATE_UPGRADE_2, STATE_VERSION, Setting,
+    State, Status, TREE, Transaction,
 };
 pub use trust::{RepositoryChange, TrustChange, TrustEntry};
 #[cfg(unix)]

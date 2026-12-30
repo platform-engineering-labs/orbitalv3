@@ -136,9 +136,13 @@ pub enum Error {
     /// There is no tree to act on: none is current, and none was named.
     #[error("no tree: {0}")]
     NoTree(String),
-    /// No Treefile was given, and the tree keeps none to apply again.
-    #[error("no Treefile: {0}")]
-    NoTreefile(String),
+    /// No Treefile was given, and the tree has no intent to apply again.
+    #[error("no intent is recorded: {0}")]
+    NoIntent(String),
+    /// A Treefile a tree's intent is from cannot be evaluated again from
+    /// what the tree has of it.
+    #[error("the intent cannot be evaluated again: {0}")]
+    NotReplayable(String),
     /// The registry has no tree of a name, or at a path.
     #[error("tree {0} is not registered")]
     NoSuchTree(String),
@@ -402,7 +406,8 @@ impl Code for Error {
             Error::Privileged(_) => "privileged",
             Error::NotOwner(_) => "not-owner",
             Error::NoTree(_) => "no-tree",
-            Error::NoTreefile(_) => "no-treefile",
+            Error::NoIntent(_) => "no-intent",
+            Error::NotReplayable(_) => "not-replayable",
             Error::NoSuchTree(_) => "no-such-tree",
             Error::TreeExists(_) => "tree-exists",
             Error::InvalidTree(_) => "invalid-tree",
