@@ -2005,6 +2005,26 @@ packages {{
         assert_eq!(seen.intent.layers.len(), 4);
         assert_eq!(orbital.intent().unwrap().unwrap().layers.len(), 3);
         drop(orbital);
+        // One that is laid over itself is there once, however often: but
+        // laid over another it is there again, since it is what holds then.
+        for _ in 0..2 {
+            let (orbital, outcome) = open().with_intent(&asked(&[&last], true)).unwrap();
+            assert_eq!(outcome.intent.layers.len(), 3);
+            assert_eq!(outcome.intent.layers[0].mode, "exact");
+            assert!(
+                orbital
+                    .propose_outcome(&outcome)
+                    .unwrap()
+                    .operations()
+                    .is_empty()
+            );
+        }
+        let seen = open()
+            .open()
+            .unwrap()
+            .plan_intent(&asked(&[&app, &app, &last, &last], true))
+            .unwrap();
+        assert_eq!(seen.intent.layers.len(), 5);
 
         // The intent, applied with no Treefile, is what the tree is made
         // exactly: what was installed and added by hand is taken away.

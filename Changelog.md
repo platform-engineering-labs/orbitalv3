@@ -3,6 +3,21 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.15.2 - 2026-12-30
+
+Added:
+
+- **The setup script takes `--layer`**, with a Treefile: the Treefile is laid over what the
+  tree has, as `ops apply --layer` does, so that what it lists is added and nothing is
+  removed. An installer that wraps the script with its own Treefile is run again and again,
+  and on a tree that holds other things.
+
+Changed:
+
+- **A Treefile that is laid over itself is recorded once.** `ops apply --layer FILE` run
+  again with the same Treefile, as it was written, does not add to the Treefiles the
+  tree's intent is from.
+
 ## v0.15.1 - 2026-12-30
 
 Changed:

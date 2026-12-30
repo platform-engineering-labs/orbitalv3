@@ -57,7 +57,7 @@ curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --path ~/t
 It installs the newest `ops`. To install a version of it, name it as `ops install` would:
 
 ```sh
-curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.15.1
+curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.15.2
 ```
 
 Run it with `--help` for every option. Orbital runs on Linux (x86-64 and arm64) and macOS (arm64).
@@ -154,10 +154,13 @@ A Treefile can also declare properties, which become options of `ops apply`: see
 `ops apply --help`. The tree remembers what they were given, and `ops apply --name value` with
 no Treefile evaluates the tree's Treefiles again with the new value.
 
-The setup script takes one too, to bootstrap a machine in a single step:
+The setup script takes one too, to bootstrap a machine in a single step. With `--layer` the
+Treefile is laid over what the tree has, so an installer of your own can wrap the script and
+be run again and again:
 
 ```sh
 curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --path ./tools --treefile Treefile --yes
+curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --treefile Mine --layer --yes
 ```
 
 ## GitHub Actions
@@ -275,7 +278,7 @@ the version it has.
 
 ```toml
 [dependencies]
-orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.15.1", features = ["dns"] }
+orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.15.2", features = ["dns"] }
 ```
 
 The Go library, [orbital-go](https://github.com/platform-engineering-labs/orbital-go), has the

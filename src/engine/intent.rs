@@ -266,7 +266,10 @@ fn replayable(source: &str, evaluated: &Evaluated) -> bool {
 ///   the first and each after it laid over it, in the place of what it
 ///   was: and the tree is made exactly that.
 /// - **With Treefiles as layers,** they are laid over the intent, in
-///   order, and the tree is given what they say.
+///   order, and the tree is given what they say. One that is the same as
+///   the one before it, as it was written, is recorded once: so a Treefile
+///   is laid over a tree again and again, and the intent is no longer for
+///   it.
 /// - **With none,** the intent is as it was, and the tree is made exactly
 ///   that. Where values are given, or those kept are left out, every
 ///   Treefile the intent is from is evaluated again with them, and the
@@ -375,7 +378,20 @@ pub fn work_out(
     };
     intent.said.merge(&said)?;
     intent.properties = laid(&intent.properties, &properties);
-    intent.layers.extend(layers);
+    // A Treefile that is laid over itself is there once: the same one
+    // applied again and again does not make the intent longer. Only one
+    // that follows itself is so, since laid over another it is what holds.
+    for layer in layers {
+        match intent.layers.last_mut() {
+            Some(last) if last.source == layer.source => {
+                *last = IntentLayer {
+                    mode: last.mode.clone(),
+                    ..layer
+                };
+            }
+            _ => intent.layers.push(layer),
+        }
+    }
     // what was kept for a property of these Treefiles is left out with
     // the rest, where it is to be: what other Treefiles were given stays
     let theirs = |setting: &&Setting| {

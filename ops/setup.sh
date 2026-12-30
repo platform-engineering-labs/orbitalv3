@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
 #   sh setup.sh [--yes] [--name NAME] [--path PATH] [--repo ADDRESS] [--channel CHANNEL]
-#               [--treefile FILE] [--no-register] [REQUEST]
+#               [--treefile FILE] [--layer] [--no-register] [REQUEST]
 #
 # REQUEST is the package `ops` is installed from, as `ops install` takes one:
 # `orbital`, which it is where none is given, or `orbital@1.2.3` for a version
@@ -22,8 +22,10 @@
 #      one of your own, the Treefile is the publisher's repository and the
 #      `ops` package of that version; with --treefile or OPS_TREEFILE the tree
 #      is made to match yours, and has `ops` in it only if yours lists it. The
-#      downloaded binary is only used to do this. A tree that already exists
-#      is reused. One that Orbital 0.2 made is upgraded where it is, after
+#      downloaded binary is only used to do this. With --layer your Treefile
+#      is laid over what the tree has instead: what it lists is added, and
+#      nothing is removed, so it is run again and again on a tree that holds
+#      other things. A tree that already exists is reused. One that Orbital 0.2 made is upgraded where it is, after
 #      asking: it keeps its packages, and gets the Treefile's repositories.
 #      `sudo` is used when the path is not writable, as with the default,
 #      /opt/pel.
@@ -54,6 +56,8 @@ CHANNEL="${OPS_CHANNEL:-stable}"
 NAME="default"
 TREE=""
 GIVEN=""
+# Whether the Treefile is laid over the tree's intent, and is not all of it.
+LAYER=""
 # A Treefile that says what the tree holds: a path, - for standard input, or
 # in OPS_TREEFILE either a path or the Treefile's text.
 TREEFILE="${OPS_TREEFILE:-}"
@@ -185,6 +189,9 @@ Options:
                      Make the tree match this Treefile instead of installing
                      ops: its repositories and exactly its packages. Use - to
                      read it from standard input (not with `curl | sh`)
+      --layer        Lay the Treefile over what the tree has: add what it
+                     lists and remove nothing. Safe to run again, and on a
+                     tree that holds other things. Needs a Treefile
       --no-register  Do not register the tree or make it your current tree,
                      as on a build machine
   -h, --help         Print this help
@@ -209,6 +216,7 @@ while [ $# -gt 0 ]; do
     --repo) [ $# -ge 2 ] || die "--repo requires a value"; REPOSITORY="$2"; shift ;;
     --channel) [ $# -ge 2 ] || die "--channel requires a value"; CHANNEL="$2"; shift ;;
     --treefile) [ $# -ge 2 ] || die "--treefile requires a value"; TREEFILE="$2"; shift ;;
+    --layer) LAYER="--layer" ;;
     --no-register) REGISTER="" ;;
     -h|--help) usage; exit 0 ;;
     -*) die "unknown option $1" "see --help for the options" ;;
@@ -218,6 +226,9 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+[ -z "$LAYER" ] || [ -n "$TREEFILE" ] ||
+  die "--layer needs a Treefile to lay over the tree" "give one with --treefile FILE, or in OPS_TREEFILE"
 
 # The request: a package, with its publisher or without, and after an @ the
 # version of it. The version of ops that is downloaded is the release it
@@ -475,14 +486,21 @@ if [ -n "$UPGRADED" ]; then
   : # the upgrade updated the tree and installed what the Treefile lists
 elif [ -n "$SUPPLIED" ] || [ -z "$EXISTS" ]; then
   # `ops apply` creates the tree if needed, sets its repositories, and installs
-  # and removes packages until the tree matches the Treefile exactly.
-  [ -z "$EXISTS" ] || note "Applying the Treefile to the existing tree at $TREE"
+  # and removes packages until the tree matches the Treefile exactly. With
+  # --layer it adds the Treefile's repositories and packages to what the
+  # tree has, and removes nothing.
+  if [ -n "$EXISTS" ]; then
+    case "$LAYER" in
+      "") note "Applying the Treefile to the existing tree at $TREE" ;;
+      *) note "Laying the Treefile over the existing tree at $TREE" ;;
+    esac
+  fi
   if [ -n "$REGISTER" ]; then
-    $AS "$WORK/ops" --tree "$TREE" --yes apply "$WORK/Treefile" --name "$NAME"
+    $AS "$WORK/ops" --tree "$TREE" --yes apply $LAYER "$WORK/Treefile" --name "$NAME"
   else
     # `ops apply` registers a tree it creates: here it is given a registry of
     # its own.
-    unregistered $AS "$WORK/ops" --tree "$TREE" --yes apply "$WORK/Treefile" || exit 1
+    unregistered $AS "$WORK/ops" --tree "$TREE" --yes apply $LAYER "$WORK/Treefile" || exit 1
   fi
 else
   # An existing tree and no Treefile: the tree may hold other packages by now,

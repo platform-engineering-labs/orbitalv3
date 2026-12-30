@@ -2272,7 +2272,9 @@ not say is taken out.
     - **As a layer,** it is laid over the intent, and the tree is given what it says: its
       repositories are added to the trust list, or are in the place of those of the same
       name, its packages are installed as it asks for them, and nothing is taken away.
-      More than one are laid in order, each over what came of those before it.
+      More than one are laid in order, each over what came of those before it. One that is
+      the same as the one before it, as it was written, is recorded once: so the same
+      Treefile is laid over a tree again and again, and the intent is no longer for it.
   - **How one is laid over another.**
     - A package is known by its publisher and name. One that was not said is added after
       those that were, and one that was is asked for as the layer asks.
