@@ -1956,6 +1956,10 @@ in Rust and in Go together. The rules are in `Design.md`, under Treefiles.
 - **Tried on a tree that root owns** by the user, 2026-12-30, with the `ops` that was built
   and not yet released: a Treefile laid over the intent by a user, which runs `ops` again
   under `sudo`, and the intent shown and cleared. It went well.
+- **The setup script gives a Treefile's properties to `ops apply`** (2026-12-30): what
+  follows a `--` is passed on as it is, since the script cannot know a Treefile's properties
+  before it has an `ops` to ask. The action takes them as `name=value` lines. This is the
+  gap that was left on 2026-12-29. To have `ops` write installers is still not done.
 - **The setup script is left as it is** (the user's decision, 2026-12-30). On a tree that is
   there, with no Treefile, it installs `ops` by hand, which is no part of the intent: it
   could lay its own Treefile over the intent with `--layer`, and is not to.

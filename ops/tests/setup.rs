@@ -216,6 +216,9 @@ fn the_program_is_found_checked_and_a_tree_is_made_with_it() {
         (&["orbital", "other"], "more than one request"),
         (&["orbital@v1.10.0"], "does not name a version"),
         (&["--version", "1.10.0"], "unknown option"),
+        // what follows a -- is for a Treefile's properties, and needs one
+        (&["--", "--channel", "beta"], "no Treefile was given"),
+        (&["--channel-of", "beta"], "after a --"),
         // and a Treefile is laid over a tree only where there is one
         (&["--layer"], "--layer needs a Treefile"),
     ] {

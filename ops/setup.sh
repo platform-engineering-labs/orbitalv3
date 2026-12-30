@@ -4,10 +4,14 @@
 #   curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
 #   sh setup.sh [--yes] [--name NAME] [--path PATH] [--repo ADDRESS] [--channel CHANNEL]
 #               [--treefile FILE] [--layer] [--no-register] [REQUEST]
+#               [-- PROPERTY...]
 #
 # REQUEST is the package `ops` is installed from, as `ops install` takes one:
 # `orbital`, which it is where none is given, or `orbital@1.2.3` for a version
 # of it.
+#
+# What follows a -- is given to `ops apply` with your Treefile as it is: the
+# options that are your Treefile's properties, as in `-- --channel beta`.
 #
 # What it does:
 #   1. Looks up the publisher's signature records for `ops` in DNS, over HTTPS,
@@ -57,6 +61,8 @@ CHANNEL="${OPS_CHANNEL:-stable}"
 NAME="default"
 TREE=""
 GIVEN=""
+# Whether a -- was given: what followed it is what is left of the arguments.
+PASSED=""
 # Whether the Treefile is laid over the tree's intent, and is not all of it.
 LAYER=""
 # A Treefile that says what the tree holds: a path, - for standard input, or
@@ -172,13 +178,16 @@ usage() {
   cat <<'USAGE'
 Install ops, the Orbital Package System, into a tree.
 
-Usage: sh setup.sh [OPTIONS] [REQUEST]
-       curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- [OPTIONS] [REQUEST]
+Usage: sh setup.sh [OPTIONS] [REQUEST] [-- PROPERTY...]
+       curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- [OPTIONS] [REQUEST] [-- PROPERTY...]
 
 Arguments:
   [REQUEST]          The package ops is installed from, and with @VERSION the
                      version of it, as in orbital@1.2.3 [default: orbital, at
                      the newest version published]
+  [-- PROPERTY...]   Options for your Treefile's properties, given to
+                     `ops apply` as they are: -- --channel beta. Needs a
+                     Treefile. The tree remembers what they were given
 
 Options:
   -y, --yes          Do not prompt; use the default tree path
@@ -220,7 +229,10 @@ while [ $# -gt 0 ]; do
     --layer) LAYER="--layer" ;;
     --no-register) REGISTER="" ;;
     -h|--help) usage; exit 0 ;;
-    -*) die "unknown option $1" "see --help for the options" ;;
+    # what follows is for `ops apply`, and is left as it is: the options
+    # that are the Treefile's properties, which are not known here
+    --) shift; PASSED=1; break ;;
+    -*) die "unknown option $1" "see --help for the options, and give a Treefile's properties after a --" ;;
     *)
       [ -z "$GIVEN" ] || die "more than one request was given: $GIVEN and $1" "see --help"
       GIVEN="$1"; REQUEST="$1" ;;
@@ -228,6 +240,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+[ -z "$PASSED" ] || [ $# -eq 0 ] || [ -n "$TREEFILE" ] ||
+  die "what follows the -- is for a Treefile's properties, and no Treefile was given" "give one with --treefile FILE, or in OPS_TREEFILE"
 [ -z "$LAYER" ] || [ -n "$TREEFILE" ] ||
   die "--layer needs a Treefile to lay over the tree" "give one with --treefile FILE, or in OPS_TREEFILE"
 
@@ -483,9 +497,9 @@ if [ -e "$TREE/.ops" ]; then
     # `ops tree upgrade` fetches what it needs before it changes the tree,
     # then updates its packages and installs what the Treefile lists.
     if [ -n "$REGISTER" ]; then
-      $AS "$WORK/ops" --tree "$TREE" --yes tree upgrade "$WORK/Treefile" --name "$NAME"
+      $AS "$WORK/ops" --tree "$TREE" --yes tree upgrade "$WORK/Treefile" --name "$NAME" "$@"
     else
-      unregistered $AS "$WORK/ops" --tree "$TREE" --yes tree upgrade "$WORK/Treefile" || exit 1
+      unregistered $AS "$WORK/ops" --tree "$TREE" --yes tree upgrade "$WORK/Treefile" "$@" || exit 1
     fi
     EXISTS=1
     UPGRADED=1
@@ -513,11 +527,11 @@ elif [ -n "$SUPPLIED" ] || [ -z "$EXISTS" ]; then
     esac
   fi
   if [ -n "$REGISTER" ]; then
-    $AS "$WORK/ops" --tree "$TREE" --yes apply $LAYER "$WORK/Treefile" --name "$NAME"
+    $AS "$WORK/ops" --tree "$TREE" --yes apply $LAYER "$WORK/Treefile" --name "$NAME" "$@"
   else
     # `ops apply` registers a tree it creates: here it is given a registry of
     # its own.
-    unregistered $AS "$WORK/ops" --tree "$TREE" --yes apply $LAYER "$WORK/Treefile" || exit 1
+    unregistered $AS "$WORK/ops" --tree "$TREE" --yes apply $LAYER "$WORK/Treefile" "$@" || exit 1
   fi
 else
   # An existing tree and no Treefile: the tree may hold other packages by now,

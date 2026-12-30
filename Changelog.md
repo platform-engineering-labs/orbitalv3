@@ -3,6 +3,14 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.15.4 - 2026-12-30
+
+Added:
+
+- **The setup script gives what follows a `--` to `ops apply`**, with the Treefile it was
+  given: the options that are the Treefile's properties, as in `sh setup.sh --treefile
+  Mine -- --channel beta`. So an installer that wraps the script takes properties.
+
 ## v0.15.3 - 2026-12-30
 
 Changed:
