@@ -1358,6 +1358,54 @@ journal beside it while it is being changed, and no log that a reader would writ
     is also set whole, as applying a Treefile sets `properties`: what it had and is not said
     again is gone.
   - What a tree was told is read in the order of the namespaces, and then of the names.
+  - **A value is a `String`, an `Int`, a `Float` or a `Boolean`,** or it is `other`: what is
+    none of them, a listing say, as JSON.
+- **`sys` is what the machine is,** and is not in the table: it is found each time it is
+  read, and is not set. A machine is not what it was when a tree was made on it, and a tree
+  is not always on the machine it was made on.
+
+  | Name | Is |
+  | --- | --- |
+  | `cores` | the machine's logical processors |
+  | `memory` | the machine's memory, in bytes |
+  | `cores_limit` | the processors a container is held to, which may be a part of one |
+  | `memory_limit` | the memory a container is held to, in bytes |
+  | `cores_usable` | the lesser of `cores` and `cores_limit`, whole, and at least 1 |
+  | `memory_usable` | the lesser of `memory` and `memory_limit` |
+  | `hostname` | the machine's name |
+  | `fqdn` | the machine's name with its domain, where the machine says one |
+  | `domain` | that domain: what follows the first `.` of `fqdn` |
+  | `os`, `os_version`, `arch` | the system that is running, which need not be what the tree is for: `os_version` is the kernel's release on Linux, and the version of macOS on a Mac |
+
+  - **A machine's name with its domain is what the machine itself says,** in its name, its
+    `/etc/hosts` and its `/etc/resolv.conf`. Nothing is looked up: so it is the same with no
+    network, and takes no time, and is not always what a lookup of the name would give.
+    1. A name with a `.` in it has its domain already, and is it.
+    2. Otherwise, where a line of `/etc/hosts` has the name among its names, the first name
+       on that line that is the name and then a `.` and more.
+    3. Otherwise, where `/etc/resolv.conf` says a domain, the name, a `.` and it: the
+       domain is what follows `domain`, or the first of what follows `search`, on whichever
+       such line is last.
+    4. Otherwise the name alone, and there is no `domain`.
+
+    Names are compared without regard to case, what follows a `#` on a line is not read, and
+    a `.` at the end of a domain is left off.
+  - **The two limits are there only where there is one,** and so is `domain`. A number that may be a part of a
+    processor is written in full and with its fraction: `1.5`, `4.0`.
+  - **What a container is held to is read from Linux's cgroups,** of either version, as the
+    files they are. The cgroup the process is in is what `/proc/self/cgroup` says, and it is
+    held to the least of what that cgroup and each one above it is held to.
+    - Version 2 is where `/sys/fs/cgroup/cgroup.controllers` is. The cgroup is the line
+      `0::<path>`, memory is `memory.max`, and processors are `cpu.max`, a quota and a
+      period. `max` is no limit.
+    - Version 1 is otherwise. Memory is `memory.limit_in_bytes` under
+      `/sys/fs/cgroup/memory`, in the cgroup the line with `memory` names. Processors are
+      `cpu.cfs_quota_us` over `cpu.cfs_period_us`, under `/sys/fs/cgroup/cpu` or
+      `/sys/fs/cgroup/cpu,cpuacct`, in the cgroup the line with `cpu` names.
+    - A memory limit of 2^62 or more, a quota that is not over 0, and what is no number,
+      are no limit. A cgroup that is named and is not there is passed over, and the root
+      is read still: a container may see the host's names.
+  - What a container is promised and is not held to cannot be read from inside one.
 
 - **A package is installed once,** whatever its version: the row of a package is found by its
   publisher and name. The row has the package's whole manifest as it is written, and its header
@@ -2331,6 +2379,30 @@ not say is taken out.
   - To see what applying would do keeps nothing.
   - A value that was kept and does not fit the Treefile any more is refused as one that is
     given is: it is given anew, or what was kept is left out.
+- **It says what the tree is told,** in `config`, by namespace: the settings that templates
+  are to read.
+
+  ```pkl
+  config {
+    ["app"] {
+      port = 8443
+      hostnames { "app.example.com" }
+    }
+  }
+  ```
+
+  - **A namespace a Treefile says is the Treefile's.** Applied exactly, the namespace is
+    exactly what is said of it: a setting it had and is not said is gone, whoever set it.
+    One that the tree's intent said before and says no more is left with nothing.
+  - **Laid over the intent,** what is said is added to the namespace, and is in the place of
+    what was said of the same name. Nothing is taken out of it.
+  - **A namespace that no Treefile says is left as it is,** so what was set by hand under a
+    name of one's own stays.
+  - **`tree`, `properties` and `sys` are not said:** they are the tree's own, and that is
+    `invalid-treefile`. A namespace is letters, digits, `-` and `_`, and a name may have a
+    `.` too.
+  - What is null is not said. A namespace with nothing said of it is the Treefile's still,
+    and has nothing.
 - **What it evaluates to is checked again.** A file that does not amend the schema is still a
   Treefile if it says nothing that is not known: what it leaves out is as the schema has it, but
   for a repository's address and channels. Otherwise it is `invalid-treefile`, and a value that

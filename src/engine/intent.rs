@@ -84,6 +84,19 @@ impl Intent {
                 request.to_string(),
             );
         }
+        // a namespace is said, and then each setting of it: so that one
+        // with nothing said of it is there still
+        for (namespace, settings) in &self.said.config {
+            row("config", namespace.clone(), "namespace", String::new());
+            for setting in settings {
+                row(
+                    "config",
+                    format!("{namespace}.{}", setting.name),
+                    &setting.kind,
+                    setting.value.clone(),
+                );
+            }
+        }
         for property in &self.properties {
             row(
                 "property",
@@ -109,6 +122,7 @@ impl Intent {
         let mut whole = serde_json::Map::new();
         let (mut repositories, mut packages) = (Vec::new(), Vec::new());
         let mut properties = Vec::new();
+        let mut config: BTreeMap<String, Vec<Setting>> = BTreeMap::new();
         for row in recorded.rows {
             match row.kind.as_str() {
                 "setting" if row.name == "history" => {
@@ -126,6 +140,19 @@ impl Intent {
                         .map_err(|error| bad(format!("repository {}: {error}", row.name)))?,
                 ),
                 "package" => packages.push(Value::from(row.value)),
+                "config" => match row.name.split_once('.') {
+                    None => {
+                        config.entry(row.name).or_default();
+                    }
+                    Some((namespace, name)) => config
+                        .entry(namespace.to_string())
+                        .or_default()
+                        .push(Setting {
+                            name: name.to_string(),
+                            kind: row.written,
+                            value: row.value,
+                        }),
+                },
                 "property" => properties.push(Setting {
                     name: row.name,
                     kind: row.written,
@@ -137,8 +164,16 @@ impl Intent {
         whole.insert("repositories".into(), repositories.into());
         whole.insert("packages".into(), packages.into());
         properties.sort();
+        let mut said = Treefile::from_value(Value::Object(whole))?;
+        // as it was recorded, and not as it would be read again: a value
+        // that is JSON is kept as the text it was
+        for settings in config.values_mut() {
+            settings.sort();
+        }
+        said.config = config;
+        said.validate()?;
         Ok(Intent {
-            said: Treefile::from_value(Value::Object(whole))?,
+            said,
             properties,
             layers: recorded.layers,
         })

@@ -3,6 +3,30 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## Unreleased
+
+Added:
+
+- **`ops cfg show sys` says what the machine is**: `cores`, `memory`, `hostname`, `fqdn`,
+  `domain`, `os`, `os_version` and `arch`. It is found each time it is shown, and cannot be
+  set.
+  - **`fqdn` and `domain` are what the machine itself says**, in its name, `/etc/hosts` and
+    `/etc/resolv.conf`. Nothing is looked up, so they are the same with no network.
+  - **In a container it says what the container is held to**, from Linux's cgroups of either
+    version: `cores_limit`, which may be a part of a processor, and `memory_limit`.
+  - **`cores_usable` and `memory_usable`** are the lesser of what the machine has and what
+    it is held to, and are right on a machine, in a virtual one and in a container.
+- **A Treefile says what the tree is told**, in a `config` block, by namespace:
+  `config { ["app"] { port = 8443 } }`. A namespace a Treefile says is exactly what it says
+  when it is applied, and `ops apply --layer` adds to it. A namespace that no Treefile says,
+  set with `ops cfg set`, is left as it is. `tree`, `properties` and `sys` are not said.
+- **A setting may be a listing or a mapping**, where a Treefile says one: its type is
+  `other`, and its value is JSON.
+- In the library: `tree::Facts`, `Limits`, `limits` and `SYS`; `Treefile::config` and
+  `engine::treefile::RESERVED`.
+
+These are the first of what templates are to read: see the plan.
+
 ## v0.15.4 - 2026-12-30
 
 Added:

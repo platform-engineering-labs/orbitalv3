@@ -31,9 +31,9 @@ use crate::{
     repository::{Channel, RepositoryName},
     solve::Installed,
     tree::{
-        Access, Cleaned, PROPERTIES, Progress, RefreshReport, Registry, Remote, Setting, State,
-        Status, TREE, Transaction, TransactionId, Tree, TreeConfig, TrustEntry, become_owner,
-        is_tree, tree_of, user_dir,
+        Access, Cleaned, Facts, PROPERTIES, Progress, RefreshReport, Registry, Remote, SYS,
+        Setting, State, Status, TREE, Transaction, TransactionId, Tree, TreeConfig, TrustEntry,
+        become_owner, is_tree, tree_of, user_dir,
     },
 };
 use std::cell::RefCell;
@@ -457,6 +457,7 @@ impl Open {
             _ => self.with_treefile(&outcome.intent.said)?,
         };
         orbital.record_intent(&outcome)?;
+        orbital.tell(recorded.as_ref(), &outcome)?;
         Ok((orbital, outcome))
     }
 
@@ -696,6 +697,13 @@ pub fn recorded_properties(root: &Path) -> Vec<super::treefile::Property> {
         Ok(all)
     };
     found().unwrap_or_default()
+}
+
+/// The error for setting or unsetting what the machine is.
+fn not_set() -> Error {
+    Error::InvalidTree(
+        "the namespace `sys` is what the machine is: it is found, and is not set".to_string(),
+    )
 }
 
 /// A time as it is recorded: as RFC 3339 says it, to the second.
@@ -1009,6 +1017,14 @@ impl Orbital {
         let mut tree = self.tree.config().settings();
         tree.sort();
         all.extend(tree.into_iter().map(|setting| (TREE.to_string(), setting)));
+        // what the machine is is found, and is not what was kept
+        all.retain(|(namespace, _)| namespace != SYS);
+        let machine = Facts::gather().settings();
+        all.extend(
+            machine
+                .into_iter()
+                .map(|setting| (SYS.to_string(), setting)),
+        );
         all.sort();
         Ok(all)
     }
@@ -1030,6 +1046,9 @@ impl Orbital {
     /// what the tree is already. Any other name is [`Error::InvalidTree`].
     pub fn set(&mut self, namespace: &str, setting: &Setting) -> Result<()> {
         self.tree.writable()?;
+        if namespace == SYS {
+            return Err(not_set());
+        }
         if namespace != TREE {
             return self.tree.state()?.set(namespace, setting);
         }
@@ -1071,6 +1090,9 @@ impl Orbital {
     /// [`Error::InvalidPlatform`] to unset.
     pub fn unset(&mut self, namespace: &str, name: &str) -> Result<bool> {
         self.tree.writable()?;
+        if namespace == SYS {
+            return Err(not_set());
+        }
         if namespace != TREE {
             return self.tree.state()?.unset(namespace, name);
         }
@@ -1130,6 +1152,44 @@ impl Orbital {
         let mut state = self.tree.state()?;
         state.set_intent(Some(&outcome.intent.record()))?;
         state.set_config(PROPERTIES, &outcome.keep)
+    }
+
+    /// Tell the tree what the Treefiles of `outcome` say it is told, by
+    /// namespace: its intent before was `before`.
+    ///
+    /// - Where the tree is made exactly what its intent says, each
+    ///   namespace the intent says is made exactly what it says, and one
+    ///   that the intent said before and says no more is left with
+    ///   nothing.
+    /// - Where Treefiles are laid over the intent, what they say is added
+    ///   to each namespace, and is in the place of what was said of the
+    ///   same name.
+    ///
+    /// A namespace that no Treefile says is left as it is.
+    fn tell(&mut self, before: Option<&Intent>, outcome: &Outcome) -> Result<()> {
+        let mut state = self.tree.state()?;
+        match &outcome.change {
+            Change::Exactly => {
+                let said = &outcome.intent.said.config;
+                for (namespace, settings) in said {
+                    state.set_config(namespace, settings)?;
+                }
+                let was = before.map(|intent| &intent.said.config);
+                for namespace in was.into_iter().flat_map(|was| was.keys()) {
+                    if !said.contains_key(namespace) {
+                        state.set_config(namespace, &[])?;
+                    }
+                }
+            }
+            Change::Adding(over) => {
+                for (namespace, settings) in &over.config {
+                    for setting in settings {
+                        state.set(namespace, setting)?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Leave the tree with no intent, and with nothing kept for the

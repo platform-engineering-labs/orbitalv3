@@ -2079,6 +2079,166 @@ packages {{
         assert_eq!(orbital.tree().config().history, 7);
     }
 
+    /// What a Treefile tells a tree, by namespace, is what the tree is
+    /// told: a namespace a Treefile says is its own, and one that none says
+    /// is left as it is. What the machine is is found, and is not set.
+    #[test]
+    fn what_a_treefile_tells_a_tree_is_in_its_namespaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let outside = std::rc::Rc::new(publisher_only());
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Orbital::at(root.clone()).remote(remote).clock(now)
+        };
+        let write = |name: &str, config: &str| -> PathBuf {
+            let path = dir.path().join(name);
+            let text = format!(
+                "amends \"orbital:/treefile.pkl\"\n\nos = \"linux\"\narch = \"arm64\"\n\nconfig {{\n{config}}}\n"
+            );
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let apply = |files: &[&Path], layer: bool| {
+            let asked = orbital::engine::Asked {
+                files: files
+                    .iter()
+                    .map(|path| orbital::engine::TreefileAt::at(*path))
+                    .collect(),
+                layer,
+                ..Default::default()
+            };
+            open().with_intent(&asked).unwrap().0
+        };
+        // what the tree was told, but for what it is and what the machine is
+        let told = |orbital: &Orbital| -> Vec<String> {
+            orbital
+                .settings()
+                .unwrap()
+                .into_iter()
+                .filter(|(namespace, _)| namespace != "tree" && namespace != "sys")
+                .map(|(namespace, one)| {
+                    format!("{namespace}.{}:{}={}", one.name, one.kind, one.value)
+                })
+                .collect()
+        };
+        let setting = |name: &str, value: &str| orbital::tree::Setting {
+            name: name.to_string(),
+            kind: "String".to_string(),
+            value: value.to_string(),
+        };
+
+        let base = write(
+            "Base",
+            "  [\"app\"] {\n    port = 8443\n    hostnames { \"a.example\" }\n  }\n  [\"logging\"] { level = \"warn\" }\n",
+        );
+        let mut orbital = apply(&[&base], false);
+        assert_eq!(
+            told(&orbital),
+            [
+                "app.hostnames:other=[\"a.example\"]",
+                "app.port:Int=8443",
+                "logging.level:String=warn"
+            ]
+        );
+        // set by hand: in a namespace no Treefile says, and in one that one
+        // does
+        orbital.set("mine", &setting("note", "kept")).unwrap();
+        orbital.set("app", &setting("port", "changed")).unwrap();
+        orbital.set("app", &setting("more", "by hand")).unwrap();
+        drop(orbital);
+
+        // laid over: what it says is added, and is in the place of what
+        // was said of the same name. What was set by hand in the namespace
+        // stays, since nothing is taken away.
+        let over = write(
+            "Over",
+            "  [\"app\"] { port = 9000 }\n  [\"cache\"] { size = 64 }\n",
+        );
+        let orbital = apply(&[&over], true);
+        assert_eq!(
+            told(&orbital),
+            [
+                "app.hostnames:other=[\"a.example\"]",
+                "app.more:String=by hand",
+                "app.port:Int=9000",
+                "cache.size:Int=64",
+                "logging.level:String=warn",
+                "mine.note:String=kept"
+            ]
+        );
+        drop(orbital);
+
+        // The intent again, exactly: each namespace it says is what it
+        // says, so what was set by hand in one is gone. The one that no
+        // Treefile says is as it was.
+        let orbital = apply(&[], false);
+        assert_eq!(
+            told(&orbital),
+            [
+                "app.hostnames:other=[\"a.example\"]",
+                "app.port:Int=9000",
+                "cache.size:Int=64",
+                "logging.level:String=warn",
+                "mine.note:String=kept"
+            ]
+        );
+        drop(orbital);
+
+        // A Treefile that says fewer: the namespaces the intent said and
+        // says no more are left with nothing.
+        let fewer = write("Fewer", "  [\"app\"] { port = 1 }\n");
+        let mut orbital = apply(&[&fewer], false);
+        assert_eq!(told(&orbital), ["app.port:Int=1", "mine.note:String=kept"]);
+
+        // what the machine is is there to be read, and is not set
+        let all = orbital.settings().unwrap();
+        let machine: Vec<&str> = all
+            .iter()
+            .filter(|(namespace, _)| namespace == "sys")
+            .map(|(_, one)| one.name.as_str())
+            .collect();
+        for name in [
+            "arch",
+            "cores",
+            "cores_usable",
+            "hostname",
+            "memory",
+            "memory_usable",
+            "os",
+            "os_version",
+        ] {
+            assert!(machine.contains(&name), "{name}: {machine:?}");
+        }
+        assert_eq!(
+            orbital
+                .set("sys", &setting("cores", "99"))
+                .unwrap_err()
+                .code(),
+            "invalid-tree"
+        );
+        assert_eq!(
+            orbital.unset("sys", "cores").unwrap_err().code(),
+            "invalid-tree"
+        );
+        // and what was kept under its name by an older orbital is not it
+        let cores = all
+            .iter()
+            .find(|(namespace, one)| namespace == "sys" && one.name == "cores");
+        assert!(cores.unwrap().1.value.parse::<u64>().unwrap() >= 1);
+        // a Treefile does not say the tree's own namespaces
+        let bad = write("Bad", "  [\"sys\"] { cores = 99 }\n");
+        let asked = orbital::engine::Asked {
+            files: vec![orbital::engine::TreefileAt::at(&bad)],
+            ..Default::default()
+        };
+        drop(orbital);
+        assert_eq!(
+            open().with_intent(&asked).unwrap_err().code(),
+            "invalid-treefile"
+        );
+    }
+
     #[test]
     fn a_treefile_makes_a_tree_and_makes_it_be_what_it_says() {
         let dir = tempfile::tempdir().unwrap();
@@ -2956,6 +3116,44 @@ packages {{
             open().with_treefile(&made).unwrap_err().code(),
             "invalid-treefile"
         );
+
+        // one that tells the tree what a Treefile may not: a namespace of
+        // the tree's own, one that is none, a name that is none, and a
+        // name twice
+        let told = |namespace: &str, names: &[&str]| {
+            let mut made = good.clone();
+            let settings = names
+                .iter()
+                .map(|name| orbital::tree::Setting {
+                    name: name.to_string(),
+                    kind: "String".to_string(),
+                    value: "x".to_string(),
+                })
+                .collect();
+            made.config.insert(namespace.to_string(), settings);
+            made
+        };
+        assert!(
+            told("app", &["port", "log-level", "a.b"])
+                .validate()
+                .is_ok()
+        );
+        for made in [
+            told("tree", &["history"]),
+            told("properties", &["channel"]),
+            told("sys", &["cores"]),
+            told("a.b", &["c"]),
+            told("", &["c"]),
+            told("app", &["a name"]),
+            told("app", &[""]),
+            told("app", &["port", "port"]),
+        ] {
+            assert_eq!(made.validate().unwrap_err().code(), "invalid-treefile");
+            assert_eq!(
+                open().with_treefile(&made).unwrap_err().code(),
+                "invalid-treefile"
+            );
+        }
 
         // and one whose repositories are not ones: the tree's are as they
         // were

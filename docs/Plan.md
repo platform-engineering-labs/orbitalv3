@@ -2046,6 +2046,7 @@ this says what is to be.
   | `cores_usable` | the lesser of the two, as a whole number, and at least 1 |
   | `memory_usable` | the lesser of the two |
   | `hostname` | the machine's name |
+  | `fqdn`, `domain` | the machine's name with its domain, and that domain, as the machine's own files say them, with nothing looked up (asked for by the user when it was built) |
   | `os`, `os_version`, `arch` | the system that is running, which need not be what the tree is for |
 
   - **The limits are Linux's cgroups,** of either version, read from the files they are:
@@ -2083,6 +2084,11 @@ this says what is to be.
 - **A new kind of action is a change to the format:** a package with a template needs an
   `ops` that knows one, and an older one is to refuse it and not pass it over. To be
   settled when it is built.
+- **Built in three steps,** each of which is released alone:
+  1. `sys`, and a Treefile's `config` block. **Built 2026-12-30.**
+  2. What makes a template a Pkl module, and `ops configure`, with what is written
+     recorded, verified and repaired.
+  3. A tree's own templates, and a package typing a namespace.
 - **Not in this:** secrets, which wait on credentials (layer 8), and actions of configure
   other than templates, a service among them.
 

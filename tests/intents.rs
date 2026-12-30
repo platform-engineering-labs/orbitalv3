@@ -377,6 +377,142 @@ fn cases() -> Vec<Case> {
             vec![json!({"os": "darwin"}), json!({"arch": "x8664"})],
             "invalid-platform",
         ),
+        // What the tree is told, by namespace. A setting is a string, an
+        // integer, a number or a Boolean, and anything else is JSON. What
+        // is null is not said, and a namespace with nothing said of it is
+        // there still.
+        ok(
+            "what-the-tree-is-told",
+            vec![json!({
+                "config": {
+                    "app": {
+                        "port": 8443,
+                        "ratio": 0.5,
+                        "whole": 2.0,
+                        "debug": false,
+                        "log-level": "info",
+                        "hostnames": ["a.example", "b.example"],
+                        "upstreams": {"api": {"weight": 3, "url": "http://10.0.0.5"}},
+                        "nothing": null,
+                    },
+                    "empty": {},
+                },
+            })],
+            &[],
+            json!({
+                "repositories": [],
+                "packages": [],
+                "config": {
+                    "app": {
+                        "debug": false,
+                        "hostnames": ["a.example", "b.example"],
+                        "log-level": "info",
+                        "port": 8443,
+                        "ratio": 0.5,
+                        "upstreams": {"api": {"url": "http://10.0.0.5", "weight": 3}},
+                        "whole": 2.0,
+                    },
+                    "empty": {},
+                },
+            }),
+            "amends \"orbital:/treefile.pkl\"\n\nrepositories {}\n\npackages {}\n\n\
+             config {\n  [\"app\"] {\n    debug = false\n    \
+             hostnames = new Listing { \"a.example\"; \"b.example\" }\n    \
+             `log-level` = \"info\"\n    port = 8443\n    ratio = 0.5\n    \
+             upstreams = new Mapping { [\"api\"] = new Mapping { [\"url\"] = \"http://10.0.0.5\"; [\"weight\"] = 3 } }\n    \
+             whole = 2.0\n  }\n  [\"empty\"] {}\n}\n",
+            &[
+                ["config", "app", "namespace", ""],
+                ["config", "app.debug", "Boolean", "false"],
+                [
+                    "config",
+                    "app.hostnames",
+                    "other",
+                    "[\"a.example\",\"b.example\"]",
+                ],
+                ["config", "app.log-level", "String", "info"],
+                ["config", "app.port", "Int", "8443"],
+                ["config", "app.ratio", "Float", "0.5"],
+                [
+                    "config",
+                    "app.upstreams",
+                    "other",
+                    "{\"api\":{\"url\":\"http://10.0.0.5\",\"weight\":3}}",
+                ],
+                ["config", "app.whole", "Float", "2.0"],
+                ["config", "empty", "namespace", ""],
+            ],
+        ),
+        // A layer adds a namespace, and in one that is there adds a
+        // setting or is in the place of the one of its name: what it does
+        // not say is as it was.
+        ok(
+            "a-layer-adds-to-what-the-tree-is-told",
+            vec![
+                json!({"config": {"app": {"port": 8443, "name": "one"}, "logging": {"level": "warn"}}}),
+                json!({"config": {"app": {"port": "none", "extra": true}, "cache": {"size": 64}}}),
+            ],
+            &[],
+            json!({
+                "repositories": [],
+                "packages": [],
+                "config": {
+                    "app": {"extra": true, "name": "one", "port": "none"},
+                    "cache": {"size": 64},
+                    "logging": {"level": "warn"},
+                },
+            }),
+            "amends \"orbital:/treefile.pkl\"\n\nrepositories {}\n\npackages {}\n\n\
+             config {\n  [\"app\"] {\n    extra = true\n    name = \"one\"\n    port = \"none\"\n  }\n  \
+             [\"cache\"] {\n    size = 64\n  }\n  [\"logging\"] {\n    level = \"warn\"\n  }\n}\n",
+            &[
+                ["config", "app", "namespace", ""],
+                ["config", "app.extra", "Boolean", "true"],
+                ["config", "app.name", "String", "one"],
+                ["config", "app.port", "String", "none"],
+                ["config", "cache", "namespace", ""],
+                ["config", "cache.size", "Int", "64"],
+                ["config", "logging", "namespace", ""],
+                ["config", "logging.level", "String", "warn"],
+            ],
+        ),
+        // the tree's own namespaces are not a Treefile's to say
+        refused(
+            "the-namespace-of-the-tree-is-not-said",
+            vec![json!({"config": {"tree": {"history": 9}}})],
+            "invalid-treefile",
+        ),
+        refused(
+            "the-namespace-of-properties-is-not-said",
+            vec![json!({"config": {"properties": {"channel": "beta"}}})],
+            "invalid-treefile",
+        ),
+        refused(
+            "the-namespace-of-the-machine-is-not-said",
+            vec![json!({"config": {"sys": {"cores": 99}}})],
+            "invalid-treefile",
+        ),
+        // a namespace has no `.` in it, and a name may
+        refused(
+            "a-namespace-with-a-dot-is-refused",
+            vec![json!({"config": {"a.b": {"c": 1}}})],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-name-that-is-none-is-refused",
+            vec![json!({"config": {"app": {"a name": 1}}})],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-namespace-that-is-no-settings-is-refused",
+            vec![json!({"config": {"app": 8443}})],
+            "invalid-treefile",
+        ),
+        refused(
+            "what-the-tree-is-told-that-is-no-mapping-is-refused",
+            vec![json!({"config": ["app"]})],
+            "invalid-treefile",
+        ),
         // each is held to what a Treefile may say
         refused(
             "a-layer-that-is-no-treefile-is-refused",

@@ -75,6 +75,29 @@ jobs:
           program=$(cargo test --test trees --no-run 2>&1 | sed -n 's/.*(\(target[^)]*\)).*/\1/p' | tail -1)
           sudo -E "$program" --ignored --exact root_becomes_the_owner_of_a_users_tree | tee root.log
           grep -q "1 passed" root.log
+      # What a container is held to is read from the files Linux has of it,
+      # which are a container's: the vectors say how they are read, and this
+      # that they are where they are read. So `ops` is run in a container
+      # that is held to a processor and a half and to half a gibibyte.
+      - name: In a container that is held to less
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          cargo build -p ops
+          docker run --rm --cpus 1.5 --memory 512m \
+            -v "$PWD/target/debug/ops:/usr/local/bin/ops:ro" ubuntu:24.04 sh -euc '
+              ops tree init held /tree >/dev/null
+              ops --tree /tree cfg show sys
+              test "$(ops --tree /tree cfg show sys.cores_limit)" = 1.5
+              test "$(ops --tree /tree cfg show sys.cores_usable)" = 1
+              test "$(ops --tree /tree cfg show sys.memory_limit)" = 536870912
+              test "$(ops --tree /tree cfg show sys.memory_usable)" = 536870912
+              test "$(ops --tree /tree cfg show sys.cores)" -ge 2
+            '
+          # and on the machine itself, which is held to nothing
+          target/debug/ops tree init free "$RUNNER_TEMP/free" >/dev/null
+          ! target/debug/ops --tree "$RUNNER_TEMP/free" cfg show sys.cores_limit
+          test "$(target/debug/ops --tree "$RUNNER_TEMP/free" cfg show sys.cores)" -ge 1
 
   audit:
     runs-on: ubuntu-latest

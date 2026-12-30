@@ -42,7 +42,14 @@ pub struct Treefile {
     /// The tree's packages, each with its publisher: these and what they
     /// need are all the tree has.
     pub packages: Vec<Request>,
+    /// What the tree is told, by namespace, each namespace's settings in
+    /// the order of their names. A namespace that is here is exactly what
+    /// is here of it, and one that is not is not this Treefile's.
+    pub config: BTreeMap<String, Vec<Setting>>,
 }
+
+/// The namespaces a Treefile does not say: they are the tree's own.
+pub const RESERVED: [&str; 3] = ["tree", "properties", "sys"];
 
 /// What a value of a property is written as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -322,6 +329,176 @@ pub struct Evaluated {
     /// What each property came to, its default where it was given nothing:
     /// all but what is sensitive, and what came to nothing.
     pub resolved: Vec<Setting>,
+}
+
+/// What a Treefile says the tree is told, read from what it evaluates to: a
+/// mapping of namespaces, each a mapping of names to values.
+///
+/// - A string, an integer, a number and a Boolean are settings of that
+///   kind. Anything else, a listing say, is `other`, and its value is JSON.
+/// - What is null is not said.
+fn read_config(told: Option<Value>) -> Result<BTreeMap<String, Vec<Setting>>> {
+    let mut config = BTreeMap::new();
+    let namespaces = match told {
+        None => return Ok(config),
+        Some(Value::Object(namespaces)) => namespaces,
+        Some(_) => return Err(invalid("`config` in the Treefile must be a mapping")),
+    };
+    for (namespace, said) in namespaces {
+        if !plain(&namespace, false) {
+            return Err(invalid(format!(
+                "{namespace:?} is not a namespace: letters, digits, `-` and `_`"
+            )));
+        }
+        if RESERVED.contains(&namespace.as_str()) {
+            return Err(invalid(format!(
+                "the namespace `{namespace}` is the tree's own, and is not said in a Treefile"
+            )));
+        }
+        let settings = match said {
+            Value::Object(settings) => settings,
+            // one with nothing said of it evaluates to no members at all
+            Value::Array(none) if none.is_empty() => Map::new(),
+            _ => {
+                return Err(invalid(format!(
+                    "the namespace `{namespace}` must be settings, each by its name"
+                )));
+            }
+        };
+        let mut all = Vec::new();
+        for (name, value) in settings {
+            if !plain(&name, true) {
+                return Err(invalid(format!(
+                    "{name:?} in the namespace `{namespace}` is not a name: letters, digits, `-`, `_` and `.`"
+                )));
+            }
+            let (kind, value) = match value {
+                Value::Null => continue,
+                Value::String(text) => ("String", text),
+                Value::Bool(said) => ("Boolean", said.to_string()),
+                Value::Number(number) if number.is_i64() || number.is_u64() => {
+                    ("Int", number.to_string())
+                }
+                Value::Number(number) => {
+                    let written = number.as_f64().unwrap_or_default().to_string();
+                    let written = match written.contains('.') {
+                        true => written,
+                        false => format!("{written}.0"),
+                    };
+                    ("Float", written)
+                }
+                other => ("other", other.to_string()),
+            };
+            all.push(Setting {
+                name,
+                kind: kind.to_string(),
+                value,
+            });
+        }
+        all.sort();
+        config.insert(namespace, all);
+    }
+    Ok(config)
+}
+
+/// Whether `text` is letters, digits, `-` and `_`, and with `dot` a `.` too,
+/// and is not nothing.
+fn plain(text: &str, dot: bool) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || (dot && c == '.'))
+}
+
+/// Whether a Treefile may say the namespace: it is a namespace, and is not
+/// one of the tree's own.
+fn namespace_may_be_said(namespace: &str) -> Result<()> {
+    if !plain(namespace, false) {
+        return Err(invalid(format!(
+            "{namespace:?} is not a namespace: letters, digits, `-` and `_`"
+        )));
+    }
+    if RESERVED.contains(&namespace) {
+        return Err(invalid(format!(
+            "the namespace `{namespace}` is the tree's own, and is not said in a Treefile"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether a Treefile may say a setting of the name in the namespace.
+fn name_may_be_said(namespace: &str, name: &str) -> Result<()> {
+    match plain(name, true) {
+        true => Ok(()),
+        false => Err(invalid(format!(
+            "{name:?} in the namespace `{namespace}` is not a name: letters, digits, `-`, `_` and `.`"
+        ))),
+    }
+}
+
+/// A setting's value as a Treefile evaluates to it.
+fn setting_value(setting: &Setting) -> Value {
+    let parsed = || serde_json::from_str::<Value>(&setting.value).ok();
+    match setting.kind.as_str() {
+        "String" => Some(Value::from(setting.value.clone())),
+        "Boolean" => setting.value.parse::<bool>().ok().map(Value::from),
+        // one over the most a signed one can be is an integer still
+        "Int" => (setting.value.parse::<i64>().ok().map(Value::from))
+            .or_else(|| setting.value.parse::<u64>().ok().map(Value::from)),
+        "Float" => setting.value.parse::<f64>().ok().map(Value::from),
+        _ => parsed(),
+    }
+    // what is not what its kind says is said as the text it is
+    .unwrap_or_else(|| Value::from(setting.value.clone()))
+}
+
+/// A name as a member of an object is written: as it is where it is a
+/// name Pkl takes, and between backticks where it is not.
+fn member(name: &str) -> String {
+    let mut chars = name.chars();
+    let plain = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    match plain {
+        true => name.to_string(),
+        false => format!("`{name}`"),
+    }
+}
+
+/// A value as Pkl writes one: a listing and a mapping are new ones, with
+/// what they hold written the same way.
+fn written(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_string(),
+        Value::Bool(said) => said.to_string(),
+        Value::Number(number) if number.is_i64() || number.is_u64() => number.to_string(),
+        Value::Number(number) => {
+            let written = number.as_f64().unwrap_or_default().to_string();
+            match written.contains('.') {
+                true => written,
+                false => format!("{written}.0"),
+            }
+        }
+        Value::String(text) => quoted(text),
+        Value::Array(values) => {
+            let inner: Vec<String> = values.iter().map(written).collect();
+            match inner.is_empty() {
+                true => "new Listing {}".to_string(),
+                false => format!("new Listing {{ {} }}", inner.join("; ")),
+            }
+        }
+        Value::Object(values) => {
+            let inner: Vec<String> = values
+                .iter()
+                .map(|(name, value)| format!("[{}] = {}", quoted(name), written(value)))
+                .collect();
+            match inner.is_empty() {
+                true => "new Mapping {}".to_string(),
+                false => format!("new Mapping {{ {} }}", inner.join("; ")),
+            }
+        }
+    }
 }
 
 /// A repository as a Treefile evaluates to one, with what is as it is where
@@ -636,6 +813,9 @@ impl Treefile {
     ///   has is replaced whole.
     /// - `security` and `history` are `over`'s where it says them.
     /// - `os` and `arch` are `over`'s where this does not say them.
+    /// - A namespace of what the tree is told that this has not is added,
+    ///   and in one it has, a setting is added or is in the place of the
+    ///   one of its name.
     ///
     /// Nothing is taken away.
     ///
@@ -685,6 +865,14 @@ impl Treefile {
                 None => self.packages.push(request.clone()),
             }
         }
+        for (namespace, settings) in &over.config {
+            let held = self.config.entry(namespace.clone()).or_default();
+            for setting in settings {
+                held.retain(|was| was.name != setting.name);
+                held.push(setting.clone());
+            }
+            held.sort();
+        }
         Ok(())
     }
 
@@ -697,6 +885,7 @@ impl Treefile {
             history: None,
             repositories: Vec::new(),
             packages: Vec::new(),
+            config: BTreeMap::new(),
         }
     }
 
@@ -727,6 +916,20 @@ impl Treefile {
                     .collect(),
             ),
         );
+        if !self.config.is_empty() {
+            let told: Map<String, Value> = self
+                .config
+                .iter()
+                .map(|(namespace, settings)| {
+                    let said: Map<String, Value> = settings
+                        .iter()
+                        .map(|setting| (setting.name.clone(), setting_value(setting)))
+                        .collect();
+                    (namespace.clone(), Value::Object(said))
+                })
+                .collect();
+            whole.insert("config".to_string(), Value::Object(told));
+        }
         Value::Object(whole)
     }
 
@@ -821,6 +1024,26 @@ impl Treefile {
                 }
                 out.push_str("}\n");
             }
+        }
+        if !self.config.is_empty() {
+            out.push_str("\nconfig {\n");
+            for (namespace, settings) in &self.config {
+                match settings.is_empty() {
+                    true => out.push_str(&format!("  [{}] {{}}\n", quoted(namespace))),
+                    false => {
+                        out.push_str(&format!("  [{}] {{\n", quoted(namespace)));
+                        for setting in settings {
+                            out.push_str(&format!(
+                                "    {} = {}\n",
+                                member(&setting.name),
+                                written(&setting_value(setting))
+                            ));
+                        }
+                        out.push_str("  }\n");
+                    }
+                }
+            }
+            out.push_str("}\n");
         }
         out
     }
@@ -931,6 +1154,7 @@ impl Treefile {
             }
             packages.push(request);
         }
+        let config = read_config(fields.take("config"))?;
         fields.finish()?;
 
         let file = Treefile {
@@ -940,6 +1164,7 @@ impl Treefile {
             history,
             repositories,
             packages,
+            config,
         };
         file.validate()?;
         Ok((file, came_to))
@@ -952,8 +1177,9 @@ impl Treefile {
     /// # Errors
     ///
     /// [`Error::InvalidTreefile`] for a platform that is `all`, a
-    /// repository or a package that is listed twice, and a package that is
-    /// named without its publisher; [`Error::InvalidPlatform`] for an
+    /// repository or a package that is listed twice, a package that is
+    /// named without its publisher, and a namespace or a setting of what
+    /// the tree is told that a Treefile may not say; [`Error::InvalidPlatform`] for an
     /// operating system and an architecture that are no platform; and what
     /// [`TrustEntry::validate`] gives.
     pub fn validate(&self) -> Result<()> {
@@ -987,6 +1213,19 @@ impl Treefile {
                     "package {} is listed more than once",
                     request.reference
                 )));
+            }
+        }
+        for (namespace, settings) in &self.config {
+            namespace_may_be_said(namespace)?;
+            let mut names = BTreeSet::new();
+            for setting in settings {
+                name_may_be_said(namespace, &setting.name)?;
+                if !names.insert(&setting.name) {
+                    return Err(invalid(format!(
+                        "{} is said more than once in the namespace `{namespace}`",
+                        setting.name
+                    )));
+                }
             }
         }
         Ok(())

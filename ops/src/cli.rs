@@ -132,8 +132,13 @@ pub enum Command {
     ///
     ///   tree        what the tree is: os, arch, security and history
     ///   properties  the values of the tree's Treefile properties
+    ///   sys         what the machine is: cores, memory, hostname, fqdn, os, arch
     ///
-    /// Any other namespace is free to use.
+    /// Any other namespace is free to use, and a Treefile sets them in its `config` block.
+    ///
+    /// `sys` is found each time it is shown, and cannot be set. In a container it also has
+    /// `cores_limit` and `memory_limit`; `cores_usable` and `memory_usable` are the lesser
+    /// of what the machine has and what the container is held to.
     ///
     /// In `tree`, `security` is how publisher keys are checked when verifying packages
     /// (`default` looks up keys that have expired or are missing, `offline` uses the stored

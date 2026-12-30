@@ -19,6 +19,8 @@ mod refresh;
 mod registry;
 mod reverse;
 mod state;
+#[cfg(unix)]
+mod sys;
 mod trust;
 #[cfg(unix)]
 mod verify;
@@ -53,6 +55,8 @@ pub use state::{
     STATE_APPLICATION_ID, STATE_SCHEMA, STATE_UPGRADE_1, STATE_UPGRADE_2, STATE_VERSION, Setting,
     State, Status, TREE, Transaction,
 };
+#[cfg(unix)]
+pub use sys::{Facts, Limits, SYS, fqdn, limits, listed, meminfo_total};
 pub use trust::{RepositoryChange, TrustChange, TrustEntry};
 #[cfg(unix)]
 pub use verify::{

@@ -1370,9 +1370,9 @@ packages {{}}
             .as_array()
             .unwrap()
             .iter()
-            // what the tree itself is is among them, and is not looked at
-            // here
-            .filter(|one| one["namespace"] != "tree")
+            // what the tree itself is, and what the machine is, are among
+            // them, and are not looked at here
+            .filter(|one| one["namespace"] != "tree" && one["namespace"] != "sys")
             .map(|one| {
                 format!(
                     "{}.{}:{}={}",
@@ -1392,6 +1392,42 @@ packages {{}}
             "properties.release-channel:String=beta"
         ]
     );
+    // What the machine is is shown, found as it is asked for, and is not
+    // set.
+    let machine = json(&set(&["cfg", "show", "sys"]));
+    let names: Vec<&str> = machine["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["name"].as_str().unwrap())
+        .collect();
+    for name in [
+        "arch",
+        "cores",
+        "cores_usable",
+        "memory",
+        "memory_usable",
+        "os",
+    ] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
+    let cores = json(&set(&["cfg", "show", "sys.cores"]));
+    assert!(
+        cores["settings"][0]["value"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            >= 1
+    );
+    for refused in [
+        set(&["cfg", "set", "sys.cores", "99"]),
+        set(&["cfg", "unset", "sys.cores"]),
+    ] {
+        assert_eq!(refused.code, 1);
+        assert_eq!(json(&refused)["error"]["code"], "invalid-tree");
+    }
+
     let done = set(&["cfg", "set", "properties.history", "3"]);
     assert_eq!(done.code, 0, "{}", done.err);
     assert_eq!(
