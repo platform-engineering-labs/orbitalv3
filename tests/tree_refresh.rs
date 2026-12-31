@@ -8,9 +8,8 @@ use orbital::{
     archive::Archive,
     build::{Builder, Contents},
     opki::{Algorithm, Domain, DomainTrust, KeyId, PrivateKey, SigningKey, ca},
-    repository::{
-        Channel, MemoryStore, Metadata, Refresh, Repository, RepositoryName, Source, Store,
-    },
+    ostore::{MemoryStore, Meta, ObjectKey, Size, Source, Store},
+    repository::{Channel, Metadata, Refresh, Repository, RepositoryName},
     tree::{
         Access, Backends, Fetcher, RepositoryRefresh, Security, Tree, TreeConfig, TrustEntry,
         TrustLookup,
@@ -711,7 +710,7 @@ mod obtaining {
         let key = format!("linux-arm64/lib@1.0.0_{BUILT}-linux-arm64.opkg");
         let (other, _) = signer("a.example", NOW);
         let forged = build(dir.path(), "a.example", "lib@1.0.0", "linux-arm64", &other);
-        orbital::repository::Store::write(store, &key.parse().unwrap(), &forged).unwrap();
+        Store::write(store, &key.parse().unwrap(), &forged, &Meta::none()).unwrap();
         // It has the header that was listed, so it is told apart by its
         // size, or where that happens to be the same, by its signature.
         let error = obtain(&tree, &outside, &[id("lib@1.0.0")], NOW).unwrap_err();
@@ -804,7 +803,7 @@ mod obtaining {
             .size(&key.parse().unwrap())
             .unwrap()
         {
-            orbital::repository::Size::Known(bytes) => bytes,
+            Size::Known(bytes) => bytes,
             other => panic!("{other:?}"),
         }
     }
@@ -4551,7 +4550,7 @@ packages {{
             &self,
             platform: Platform,
             _: std::time::SystemTime,
-        ) -> orbital::Result<Vec<orbital::repository::ObjectKey>> {
+        ) -> orbital::Result<Vec<ObjectKey>> {
             self.note(format!("gc {platform}"))
         }
     }
@@ -4774,7 +4773,7 @@ mod online {
             foundation::{apply, propose},
         },
         opki::dns::{Lookup, TxtAnswer, TxtRrset, desired_records},
-        repository::FsStore,
+        ostore::FsStore,
         solve::Job,
     };
     use std::{future::Future, pin::Pin, sync::Mutex};

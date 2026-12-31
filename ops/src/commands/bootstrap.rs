@@ -15,10 +15,8 @@ use opki::{
 };
 use orbital::{
     Arch, Os, Platform,
-    repository::{
-        AzureCredentials, AzureStore, FsStore, GcsCredentials, GcsStore, ObjectKey, S3Credentials,
-        S3Store, Store,
-    },
+    ostore::{self, Meta, ObjectKey, Store},
+    repository::CACHE_IMMUTABLE,
     tree::{KeyStore, user_dir},
 };
 use serde_json::json;
@@ -105,33 +103,22 @@ impl Place {
     /// `to`: a bucket that is named for the host that serves it.
     fn new(to: &str, url: Option<&str>) -> Result<Place> {
         let to = to.trim_end_matches('/');
-        let (store, follows): (Box<dyn Store>, String) = match to.split_once("://") {
-            Some(("s3", rest)) => (
-                Box::new(S3Store::new(to, S3Credentials::Ambient)?),
-                format!("https://{rest}"),
-            ),
-            Some(("gs", rest)) => (
-                Box::new(GcsStore::new(to, GcsCredentials::Ambient)?),
-                format!("https://{rest}"),
-            ),
+        let follows = match to.split_once("://") {
+            Some(("s3", rest)) => format!("https://{rest}"),
+            Some(("gs", rest)) => format!("https://{rest}"),
             // a container is served by its storage account
             Some(("az", rest)) => {
                 let (account, path) = rest.split_once('/').unwrap_or((rest, ""));
-                (
-                    Box::new(AzureStore::new(to, AzureCredentials::Ambient)?),
-                    format!("https://{account}.blob.core.windows.net/{path}"),
-                )
+                format!("https://{account}.blob.core.windows.net/{path}")
             }
-            Some(("file", rest)) => (
-                Box::new(FsStore::new(rest.strip_prefix("localhost").unwrap_or(rest))),
-                to.to_string(),
-            ),
+            Some(("file", _)) => to.to_string(),
             _ => {
                 return Err(usage(format!(
                     "invalid destination {to}: expected an s3://, gs://, az:// or file:// address"
                 )));
             }
         };
+        let store = ostore::open(to).map_err(orbital::Error::from)?;
         Ok(Place {
             store,
             url: url.map_or(follows, |url| url.trim_end_matches('/').to_string()),
@@ -139,7 +126,7 @@ impl Place {
     }
 
     fn key(platform: Platform, name: &str, version: &str) -> Result<ObjectKey> {
-        Ok(ObjectKey::new(format!("{platform}/{name}@{version}"))?)
+        Ok(ObjectKey::new(format!("{platform}/{name}@{version}")).map_err(orbital::Error::from)?)
     }
 
     fn uri(&self, key: &ObjectKey) -> String {
@@ -284,7 +271,7 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 fn delete(place: &Place, withdrawn: &[(String, Vec<String>)]) -> Result<()> {
     for uri in withdrawn.iter().flat_map(|(_, uris)| uris) {
         if let Some(key) = place.key_of(uri) {
-            place.store.delete(&key)?;
+            place.store.delete(&key).map_err(orbital::Error::from)?;
         }
     }
     Ok(())
@@ -359,7 +346,10 @@ pub fn run(_: &Cli, out: &Out, command: &cli::Bootstrap) -> Result<()> {
             // signatures of all of them are published in one change
             let mut signed = Vec::new();
             for (platform, file, key, uri) in &builds {
-                place.store.write(key, file)?;
+                place
+                    .store
+                    .write(key, file, &Meta::none().cache_control(CACHE_IMMUTABLE))
+                    .map_err(orbital::Error::from)?;
                 let tags = [
                     ("ver", version.to_string()),
                     ("os", platform.os().to_string()),

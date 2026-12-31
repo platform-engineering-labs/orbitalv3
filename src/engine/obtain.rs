@@ -5,7 +5,7 @@ use crate::{
     Error, Id, Result,
     archive::Archive,
     error::io_at,
-    repository::{Got, Metadata, ObjectKey, Repository, Size, Source, Tag},
+    repository::{Metadata, Repository},
     tree::{Event, Remote, Tree},
 };
 use opki::{Domain, DomainTrust, KeyId, VerifyPolicy};
@@ -283,14 +283,14 @@ const SAID_EVERY: u64 = 64 * 1024;
 
 /// A repository's store, with what is read of a package said as it comes.
 pub(crate) struct Counted<'a> {
-    pub(crate) source: &'a dyn Source,
+    pub(crate) source: &'a dyn ostore::Source,
     pub(crate) tree: &'a Tree,
     pub(crate) id: &'a Id,
     pub(crate) size: u64,
 }
 
-impl Source for Counted<'_> {
-    fn read(&self, key: &ObjectKey, to: &mut dyn Write) -> Result<bool> {
+impl ostore::Source for Counted<'_> {
+    fn read(&self, key: &ostore::ObjectKey, to: &mut dyn Write) -> ostore::Result<bool> {
         let mut counting = Counting {
             to,
             of: self,
@@ -300,17 +300,43 @@ impl Source for Counted<'_> {
         self.source.read(key, &mut counting)
     }
 
+    fn read_from(
+        &self,
+        key: &ostore::ObjectKey,
+        offset: u64,
+        to: &mut dyn Write,
+    ) -> ostore::Result<bool> {
+        let mut counting = Counting {
+            to,
+            of: self,
+            fetched: offset,
+            said: offset,
+        };
+        self.source.read_from(key, offset, &mut counting)
+    }
+
     fn read_versioned(
         &self,
-        key: &ObjectKey,
-        known: Option<&Tag>,
+        key: &ostore::ObjectKey,
+        known: Option<&ostore::Tag>,
         to: &mut dyn Write,
-    ) -> Result<Got> {
+    ) -> ostore::Result<ostore::Got> {
         self.source.read_versioned(key, known, to)
     }
 
-    fn size(&self, key: &ObjectKey) -> Result<Size> {
+    fn size(&self, key: &ostore::ObjectKey) -> ostore::Result<ostore::Size> {
         self.source.size(key)
+    }
+
+    fn media_type(&self, key: &ostore::ObjectKey) -> ostore::Result<Option<String>> {
+        self.source.media_type(key)
+    }
+
+    fn metadata(
+        &self,
+        key: &ostore::ObjectKey,
+    ) -> ostore::Result<Option<std::collections::BTreeMap<String, String>>> {
+        self.source.metadata(key)
     }
 }
 

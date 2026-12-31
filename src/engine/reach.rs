@@ -3,10 +3,11 @@
 
 use crate::{
     Result,
-    repository::{Operations, Source, Store},
+    repository::Operations,
     tree::{Backends, Fetcher, Remote, TrustEntry, TrustLookup},
 };
 use opki::{Domain, DomainTrust, KeyId};
+use ostore::{Source, Store};
 use std::cell::OnceCell;
 
 /// What reaches outside a tree, made when it is first used and not when it

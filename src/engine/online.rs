@@ -3,13 +3,13 @@
 
 use crate::{
     Error, Result,
-    repository::{FsStore, HttpAuth, HttpSource, Source, Store},
     tree::{Backends, Fetcher, TrustEntry, TrustLookup},
 };
 use opki::{
     Domain, DomainTrust, KeyId,
     dns::{self, Lookup, Resolver},
 };
+use ostore::{ObjectKey, Source, Store};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use time::OffsetDateTime;
 use tokio::runtime::Runtime;
@@ -149,45 +149,8 @@ impl<L> Online<L> {
         }
         let bad = |why: &str| Error::InvalidRepository(format!("{uri} {why}"));
         let client = match uri.split_once("://").map(|(scheme, _)| scheme) {
-            Some("file") => {
-                let rest = uri.strip_prefix("file://").unwrap_or(uri);
-                let path = rest.strip_prefix("localhost").unwrap_or(rest);
-                Client::Write(Rc::new(FsStore::new(path)))
-            }
-            Some("https" | "http") => Client::Read(Rc::new(HttpSource::new(uri, HttpAuth::None)?)),
-            #[cfg(feature = "s3")]
-            Some("s3") => Client::Write(Rc::new(crate::repository::S3Store::new(
-                uri,
-                crate::repository::S3Credentials::Ambient,
-            )?)),
-            #[cfg(not(feature = "s3"))]
-            Some("s3") => {
-                return Err(bad(
-                    "is an S3 address, but this build lacks the `s3` feature",
-                ));
-            }
-            #[cfg(feature = "gcs")]
-            Some("gs") => Client::Write(Rc::new(crate::repository::GcsStore::new(
-                uri,
-                crate::repository::GcsCredentials::Ambient,
-            )?)),
-            #[cfg(not(feature = "gcs"))]
-            Some("gs") => {
-                return Err(bad(
-                    "is a Google Cloud Storage address, but this build lacks the `gcs` feature",
-                ));
-            }
-            #[cfg(feature = "azure")]
-            Some("az") => Client::Write(Rc::new(crate::repository::AzureStore::new(
-                uri,
-                crate::repository::AzureCredentials::Ambient,
-            )?)),
-            #[cfg(not(feature = "azure"))]
-            Some("az") => {
-                return Err(bad(
-                    "is an Azure Blob Storage address, but this build lacks the `azure` feature",
-                ));
-            }
+            Some("https" | "http") => Client::Read(Rc::from(ostore::open_source(uri)?)),
+            Some("file" | "s3" | "gs" | "az") => Client::Write(Rc::from(ostore::open(uri)?)),
             _ => return Err(bad("has an unsupported URL scheme")),
         };
         self.clients.borrow_mut().insert(key, client.clone());
@@ -218,7 +181,7 @@ impl<L: Lookup> Backends for Online<L> {
 impl<L: Lookup> Fetcher for Online<L> {
     fn fetch(&self, url: &str, to: &mut dyn std::io::Write) -> Result<()> {
         let (base, key) = parted(url)?;
-        let key = &crate::repository::ObjectKey::new(key)?;
+        let key = &ObjectKey::new(key)?;
         let found = match url.split_once("://").map(|(scheme, _)| scheme) {
             Some("https" | "http" | "s3" | "gs" | "az") => match self.client(base)? {
                 Client::Read(source) => source.read(key, to)?,

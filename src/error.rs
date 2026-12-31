@@ -223,6 +223,10 @@ pub enum Error {
     /// A publisher, digest or envelope is not what opki accepts, or signing failed.
     #[error(transparent)]
     Opki(#[from] opki::Error),
+    /// Reading, writing or opening a store failed.
+    #[cfg(feature = "repository")]
+    #[error(transparent)]
+    Ostore(#[from] ostore::Error),
 }
 
 /// One of the things that cannot all hold when there is no solution: where a
@@ -418,6 +422,8 @@ impl Code for Error {
             Error::InvalidTemplate(_) => "invalid-template",
             Error::Database(_) => "database",
             Error::Opki(err) => err.code(),
+            #[cfg(feature = "repository")]
+            Error::Ostore(err) => err.code(),
         }
     }
 }

@@ -103,3 +103,8 @@ pub(crate) fn has_control(text: &str) -> bool {
 /// [`Domain`](opki::Domain), a file's digest a [`Digest`](opki::Digest), and a
 /// signature a pair of [`Envelope`](opki::Envelope)s.
 pub use opki;
+
+/// The stores that repositories are kept in: a directory, memory, HTTPS, S3,
+/// Google Cloud Storage and Azure Blob Storage.
+#[cfg(feature = "repository")]
+pub use ostore;

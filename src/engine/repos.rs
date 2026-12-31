@@ -311,7 +311,7 @@ impl<'a> TrustedRepository<'a> {
         &self,
         platform: Platform,
         before: std::time::SystemTime,
-    ) -> Result<Vec<crate::repository::ObjectKey>> {
+    ) -> Result<Vec<ostore::ObjectKey>> {
         self.published()?.gc(platform, before)
     }
 }

@@ -14,57 +14,16 @@ use orbital::{
     archive::Archive,
     build::Builder,
     opki::{Algorithm, DomainTrust, PrivateKey, SigningKey, VerifyPolicy, ca},
-    repository::{
-        Got, Metadata, ObjectKey, Prefix, Refresh, Repository, S3Credentials, S3Store, Size,
-        Source, Store, Tag, When, Wrote,
-    },
+    ostore::{Prefix, S3Credentials, S3Store, Store},
+    repository::{Metadata, Refresh, Repository, RepositoryName},
 };
 use pelz::Code;
 use std::{path::Path, time::SystemTime};
 use time::{Duration, OffsetDateTime};
 
-/// A key of a store.
-fn k(text: &str) -> ObjectKey {
-    text.parse().unwrap()
-}
-
 /// How keys begin, to list them by.
 fn p(text: &str) -> Prefix {
     text.parse().unwrap()
-}
-
-#[test]
-fn a_url_names_a_bucket_and_nothing_more() {
-    for url in [
-        "https://bucket/repo",
-        "bucket/repo",
-        "s3://",
-        "s3:///repo",
-        "s3://KEY:SECRET@bucket/repo",
-        "s3://bucket/repo?region=us-west-2",
-        "s3://bucket/repo#stable",
-        "s3://bucket/a b",
-    ] {
-        let error = S3Store::new(url, S3Credentials::Ambient).unwrap_err();
-        assert_eq!(error.code(), "invalid-repository", "{url}");
-        // a user that was put in a URL is not said back
-        assert!(!error.to_string().contains("SECRET"), "{error}");
-    }
-    // what is said of a URL of another kind is said of that URL, without
-    // its user
-    let other = S3Store::new("https://KEY:SECRET@host/a/b", S3Credentials::Ambient).unwrap_err();
-    assert!(other.to_string().contains("https://host/a/b"), "{other}");
-    assert!(!other.to_string().contains("SECRET"), "{other}");
-    let keys = S3Credentials::Keys {
-        access_key_id: "AKIDEXAMPLE".to_string(),
-        secret_access_key: "hunter2".to_string(),
-        session_token: None,
-    };
-    let shown = format!("{keys:?}");
-    assert!(
-        !shown.contains("hunter2") && !shown.contains("AKID"),
-        "{shown}"
-    );
 }
 
 /// The URL of a repository at a path of this test's own in the bucket that
@@ -75,11 +34,10 @@ fn url(test: &str) -> String {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let url = format!(
+    format!(
         "{}/tests/{test}-{at}/a.example/main",
         bucket.trim_end_matches('/')
-    );
-    url
+    )
 }
 
 /// A store at a path of this test's own in the bucket that was given.
@@ -92,127 +50,6 @@ fn empty(store: &S3Store) {
         store.delete(&object.key).unwrap();
     }
     assert!(store.list(&p("")).unwrap().is_empty());
-}
-
-#[test]
-#[ignore = "reaches S3"]
-fn a_store_in_a_bucket() {
-    let store = store("store");
-    let dir = tempfile::tempdir().unwrap();
-    let file = |name: &str, contents: &[u8]| {
-        let path = dir.path().join(name);
-        std::fs::write(&path, contents).unwrap();
-        path
-    };
-    let read = |key: &str, known: Option<&Tag>| {
-        let mut out = Vec::new();
-        let got = store.read_versioned(&k(key), known, &mut out).unwrap();
-        (got, out)
-    };
-
-    assert_eq!(read("a/one", None).0, Got::Missing);
-    assert_eq!(store.size(&k("a/one")).unwrap(), Size::Missing);
-    store.delete(&k("a/one")).unwrap();
-
-    store.write(&k("a/one"), &file("1", b"first")).unwrap();
-    let mut plain = Vec::new();
-    assert!(store.read(&k("a/one"), &mut plain).unwrap());
-    assert_eq!(plain, b"first");
-    assert!(!store.read(&k("a/none"), &mut plain).unwrap());
-    assert_eq!(store.size(&k("a/one")).unwrap(), Size::Known(5));
-    let (Got::Found(Some(first)), contents) = read("a/one", None) else {
-        panic!()
-    };
-    assert_eq!(contents, b"first");
-    assert_eq!(read("a/one", Some(&first)), (Got::Unchanged, Vec::new()));
-
-    // written only if it is absent, or as it was read
-    assert_eq!(
-        store
-            .write_if(&k("a/one"), &file("2", b"second"), &When::Absent)
-            .unwrap(),
-        Wrote::Conflict
-    );
-    let stale = Tag("\"00000000000000000000000000000000\"".to_string());
-    assert_eq!(
-        store
-            .write_if(&k("a/one"), &file("2", b"second"), &When::Is(stale.clone()))
-            .unwrap(),
-        Wrote::Conflict
-    );
-    assert_eq!(read("a/one", None).1, b"first");
-    assert_eq!(
-        store
-            .write_if(&k("a/one"), &file("2", b"second"), &When::Is(first.clone()))
-            .unwrap(),
-        Wrote::Written
-    );
-    // which version it then is is read, and not said by the write
-    let Got::Found(Some(second)) = read("a/one", None).0 else {
-        panic!()
-    };
-    assert_ne!(first, second);
-    assert_eq!(
-        read("a/one", Some(&first)),
-        (Got::Found(Some(second)), b"second".to_vec())
-    );
-    assert_eq!(
-        store
-            .write_if(&k("a/one"), &file("3", b"third"), &When::Is(first))
-            .unwrap(),
-        Wrote::Conflict
-    );
-    assert!(
-        store
-            .write_if(&k("b/two"), &file("3", b"third"), &When::Absent)
-            .unwrap()
-            == Wrote::Written
-    );
-    assert_eq!(
-        store
-            .write_if(&k("b/two"), &file("3", b"third"), &When::Absent)
-            .unwrap(),
-        Wrote::Conflict
-    );
-    // on a condition that names a version, an object that is gone is not written
-    assert_eq!(
-        store
-            .write_if(&k("b/gone"), &file("3", b"third"), &When::Is(stale))
-            .unwrap(),
-        Wrote::Conflict
-    );
-    store.write(&k("a/three"), &file("4", b"")).unwrap();
-
-    // an object that is written in parts
-    let big = vec![9u8; (70 << 20) + 17];
-    store.write(&k("a/big"), &file("big", &big)).unwrap();
-    assert_eq!(
-        store.size(&k("a/big")).unwrap(),
-        Size::Known(big.len() as u64)
-    );
-    let mut back = Vec::new();
-    assert!(store.read(&k("a/big"), &mut back).unwrap());
-    assert!(back == big);
-
-    let listed: Vec<(String, u64)> = store
-        .list(&p(""))
-        .unwrap()
-        .into_iter()
-        .map(|object| (object.key.to_string(), object.size))
-        .collect();
-    assert_eq!(
-        listed,
-        [
-            ("a/big".to_string(), big.len() as u64),
-            ("a/one".to_string(), 6),
-            ("a/three".to_string(), 0),
-            ("b/two".to_string(), 5)
-        ]
-    );
-    assert_eq!(store.list(&p("b/")).unwrap().len(), 1);
-    let written = store.list(&p("b/")).unwrap()[0].modified;
-    assert!(written.elapsed().unwrap() < std::time::Duration::from_secs(3600));
-    empty(&store);
 }
 
 /// A signed package, its publisher's trust, and a policy for now.
@@ -340,7 +177,7 @@ fn a_repository_in_a_bucket() {
 fn publishers_in_a_bucket_at_once_lose_nothing() {
     let url = url("publishers");
     let open = || S3Store::new(&url, S3Credentials::Ambient).unwrap();
-    let name: orbital::repository::RepositoryName = "a.example/main".parse().unwrap();
+    let name: RepositoryName = "a.example/main".parse().unwrap();
     let dir = tempfile::tempdir().unwrap();
     Repository::new(&open(), name.clone()).init().unwrap();
     let archives: Vec<std::path::PathBuf> = (0..4)
@@ -383,46 +220,4 @@ fn publishers_in_a_bucket_at_once_lose_nothing() {
         );
     }
     empty(&store);
-}
-
-/// Run on a machine with no credentials at all, which a test cannot make of
-/// one that has them:
-///
-///     AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
-///     AWS_EC2_METADATA_DISABLED=true ORBITAL_S3_ANONYMOUS=1 \
-///     ORBITAL_S3_TEST=s3://orbital-repo-test cargo test --features s3 --test s3 -- --ignored anybody
-#[test]
-#[ignore = "reaches S3"]
-fn without_credentials_a_bucket_is_read_as_anybody_may_and_not_written() {
-    if std::env::var("ORBITAL_S3_ANONYMOUS").is_err() {
-        return;
-    }
-    let store = store("anybody");
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("file");
-    std::fs::write(&file, b"contents").unwrap();
-    // what the bucket does not let anybody read is, to anybody, not there
-    assert_eq!(store.size(&k(".ops")).unwrap(), Size::Missing);
-    let mut out = Vec::new();
-    assert!(!store.read(&k("a/one"), &mut out).unwrap());
-    assert_eq!(
-        store.read_versioned(&k("a/one"), None, &mut out).unwrap(),
-        Got::Missing
-    );
-    // and nothing is written
-    assert_eq!(
-        store.write(&k("a/one"), &file).unwrap_err().code(),
-        "access-denied"
-    );
-    assert_eq!(
-        store
-            .write_if(&k("a/one"), &file, &When::Absent)
-            .unwrap_err()
-            .code(),
-        "access-denied"
-    );
-    assert_eq!(
-        store.delete(&k("a/one")).unwrap_err().code(),
-        "access-denied"
-    );
 }

@@ -2978,6 +2978,34 @@ dependencies = [
 name = "orbital"
 version = "0.16.0"
 dependencies = [
+ "libc",
+ "log",
+ "opki",
+ "osat",
+ "ostore",
+ "pelz",
+ "pklr",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "svix-ksuid",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "zstd",
+]
+
+[[package]]
+name = "osat"
+version = "0.2.0"
+source = "git+https://github.com/platform-engineering-labs/osat?tag=v0.2.0#6be7b02ea015c643645cdfbebff961ea33682f3c"
+
+[[package]]
+name = "ostore"
+version = "0.1.0"
+source = "git+https://github.com/platform-engineering-labs/ostore?tag=v0.1.0#70a65368313e143d438ee081fa709c993708d4e4"
+dependencies = [
  "aws-config",
  "aws-credential-types",
  "aws-sdk-s3",
@@ -2988,29 +3016,14 @@ dependencies = [
  "google-cloud-auth",
  "google-cloud-gax",
  "google-cloud-storage",
- "libc",
- "log",
- "opki",
- "osat",
- "pelz",
- "pklr",
- "rusqlite",
  "rustls-native-certs",
- "serde",
  "serde_json",
- "svix-ksuid",
+ "sha2",
  "tempfile",
  "thiserror",
- "time",
  "tokio",
  "ureq",
- "zstd",
 ]
-
-[[package]]
-name = "osat"
-version = "0.2.0"
-source = "git+https://github.com/platform-engineering-labs/osat?tag=v0.2.0#6be7b02ea015c643645cdfbebff961ea33682f3c"
 
 [[package]]
 name = "outref"

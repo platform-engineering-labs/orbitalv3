@@ -4,9 +4,10 @@
 use super::{config::Security, open::Tree, progress::Event, state::State, trust::TrustEntry};
 use crate::{
     Error, Platform, Result,
-    repository::{self, Operations, Repository, RepositoryName, Source, Store},
+    repository::{self, Operations, Repository, RepositoryName},
 };
 use opki::{Domain, DomainTrust, KeyId, VerifyPolicy};
+use ostore::{Source, Store};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use time::{Duration, OffsetDateTime};
