@@ -2098,7 +2098,33 @@ this says what is to be.
      - **`pkg.version` is the release,** without when it was built.
      - **Packages are configured in the order of their names,** and not of what they
        depend on, which is put off until an action needs it: a template's does not.
-  3. A tree's own templates, and a package typing a namespace.
+  3. A tree's own templates, and properties that are given when a tree is configured
+     (the user's decision, 2026-12-31, to do the second here and not after). **Built in
+     Rust 2026-12-31.**
+     - **A file a Treefile names is kept in the tree's database,** in a table that
+       version 4 was given before it was released, so that such a Treefile is evaluated
+       again: which giving a property when a tree is configured needs.
+     - **Left for later (the user's decision, 2026-12-31):** taking away what a template
+       wrote follows a symbolic link that was put above it by hand after it was written.
+       Writing refuses one; removing and verifying do not look. Also noted and left: what
+       is looked for and the write are two steps, and a package's own files are put
+       through a directory that is a symbolic link, by design.
+     - **Clashes are looked for with what templates wrote,** and not only with what
+       packages have: where a template of the tree's alone writes is in no package.
+     - **A property is marked `@Runtime`,** and is then an option of `ops configure`,
+       where no other property is. The tree's Treefiles are evaluated again with what
+       is given, and only what the tree is told and what the properties came to is
+       taken: where anything else would differ it is refused, and what would is said.
+       One that is marked sensitive too is refused. `ops apply` gives every property
+       still.
+     - **Not in it:** one command that configures and then runs a program in its place,
+       for what a container starts with. It needs a design of its own (the user's
+       judgement), and is with the review of containers below. Until there is one, what
+       starts a container is a script that configures and then runs the program.
+     - **A package typing a namespace is put off** (proposed here, 2026-12-31, and not
+       yet answered by the user): properties are how what a tree is told is given, and
+       they have their types. To be looked at again if a package is found to need
+       defaults of its own.
 - **Not in this:** secrets, which wait on credentials (layer 8), and actions of configure
   other than templates, a service among them.
 

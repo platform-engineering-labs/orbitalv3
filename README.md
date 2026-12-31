@@ -195,6 +195,16 @@ ops apply Treefile --configure     # both, in one step
 Configuring reads no repository and needs no network, so a tree can be built on one machine and
 configured on another. `ops cfg show sys` shows what a template sees of the machine.
 
+A Treefile property marked `@Runtime` can be given when configuring, and changes only the tree's
+settings and templates:
+
+```sh
+ops configure --port 9000
+```
+
+A Treefile can also carry templates of its own, to replace a package's or add to them: see the
+`templates` block in `schema/treefile.pkl`.
+
 ## GitHub Actions
 
 [setup-orbital](https://github.com/platform-engineering-labs/setup-orbital) creates a tree from a

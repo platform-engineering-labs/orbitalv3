@@ -84,6 +84,31 @@ impl Intent {
                 request.to_string(),
             );
         }
+        for template in &self.said.templates {
+            let mut value = said
+                .get("templates")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|one| {
+                    one.get("package").and_then(Value::as_str)
+                        == Some(template.package.to_string().as_str())
+                        && one.get("name").and_then(Value::as_str) == Some(template.name.as_str())
+                })
+                .cloned()
+                .unwrap_or_default();
+            // which it is is its name, and is not said twice
+            if let Some(fields) = value.as_object_mut() {
+                fields.remove("package");
+                fields.remove("name");
+            }
+            row(
+                "template",
+                format!("{}:{}", template.package, template.name),
+                "",
+                value.to_string(),
+            );
+        }
         // a namespace is said, and then each setting of it: so that one
         // with nothing said of it is there still
         for (namespace, settings) in &self.said.config {
@@ -121,6 +146,7 @@ impl Intent {
         let bad = |why: String| Error::InvalidTreefile(format!("the tree's intent: {why}"));
         let mut whole = serde_json::Map::new();
         let (mut repositories, mut packages) = (Vec::new(), Vec::new());
+        let mut templates = Vec::new();
         let mut properties = Vec::new();
         let mut config: BTreeMap<String, Vec<Setting>> = BTreeMap::new();
         for row in recorded.rows {
@@ -140,6 +166,15 @@ impl Intent {
                         .map_err(|error| bad(format!("repository {}: {error}", row.name)))?,
                 ),
                 "package" => packages.push(Value::from(row.value)),
+                "template" => {
+                    let wrong = || bad(format!("template {}", row.name));
+                    let (package, name) = row.name.rsplit_once(':').ok_or_else(wrong)?;
+                    let mut one: serde_json::Map<String, Value> =
+                        serde_json::from_str(&row.value).map_err(|_| wrong())?;
+                    one.insert("package".into(), package.into());
+                    one.insert("name".into(), name.into());
+                    templates.push(Value::Object(one));
+                }
                 "config" => match row.name.split_once('.') {
                     None => {
                         config.entry(row.name).or_default();
@@ -163,6 +198,9 @@ impl Intent {
         }
         whole.insert("repositories".into(), repositories.into());
         whole.insert("packages".into(), packages.into());
+        if !templates.is_empty() {
+            whole.insert("templates".into(), templates.into());
+        }
         properties.sort();
         let mut said = Treefile::from_value(Value::Object(whole))?;
         // as it was recorded, and not as it would be read again: a value
@@ -278,14 +316,79 @@ fn evaluate_all(
     Ok(all)
 }
 
+/// Write a Treefile in `dir` as a tree keeps one: its text, and beside it
+/// the files it named and did not import, each where it was. Where the
+/// Treefile is is what is given.
+fn written_as_kept(dir: &Path, source: &str, files: &[(String, String)]) -> Result<PathBuf> {
+    let path = dir.join("Treefile");
+    std::fs::write(&path, source).map_err(crate::error::io_at(&path))?;
+    for (apart, text) in files {
+        // Where a file was is what was recorded of it, and is held to what
+        // it was held to when it was read: beside the Treefile, or beneath
+        // where it is. A tree's database is not taken at its word for
+        // where to write.
+        let inside = !apart.is_empty()
+            && Path::new(apart).is_relative()
+            && Path::new(apart)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !inside {
+            return Err(Error::InvalidTree(format!(
+                "the tree's intent has a file of a Treefile at {apart:?}, which is not beside the Treefile"
+            )));
+        }
+        let at = dir.join(apart);
+        if let Some(above) = at.parent() {
+            std::fs::create_dir_all(above).map_err(crate::error::io_at(above))?;
+        }
+        std::fs::write(&at, text).map_err(crate::error::io_at(&at))?;
+    }
+    Ok(path)
+}
+
+/// The properties of the Treefiles an intent is from, each once, in the
+/// order of their names: the first Treefile that has one says what it is.
+///
+/// # Errors
+///
+/// [`Error::NotReplayable`] where a Treefile of it cannot be evaluated
+/// again from what the tree has of it, and what evaluating one gives.
+pub fn properties_of(intent: &Intent) -> Result<Vec<super::treefile::Property>> {
+    not_replayable(intent)?;
+    let dir = tempfile::tempdir()?;
+    let mut all: Vec<super::treefile::Property> = Vec::new();
+    for (index, layer) in intent.layers.iter().enumerate() {
+        let at = dir.path().join(index.to_string());
+        std::fs::create_dir(&at).map_err(crate::error::io_at(&at))?;
+        let path = written_as_kept(&at, &layer.source, &layer.files)?;
+        for property in Treefile::properties(&path)? {
+            if !all.iter().any(|held| held.name == property.name) {
+                all.push(property);
+            }
+        }
+    }
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(all)
+}
+
+/// The error where a Treefile of the intent cannot be evaluated again.
+fn not_replayable(intent: &Intent) -> Result<()> {
+    match intent.layers.iter().find(|layer| !layer.replayable) {
+        Some(layer) => Err(Error::NotReplayable(format!(
+            "the tree does not have all of the Treefile {}, which imports other files",
+            layer.origin
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Whether the Treefile whose text is `source` says, alone and with the
 /// values it was evaluated with, what `evaluated` says: one that imports
 /// files beside it does not, and cannot be evaluated again from its text.
 fn replayable(source: &str, evaluated: &Evaluated) -> bool {
     let alone = || -> Result<bool> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("Treefile");
-        std::fs::write(&path, source).map_err(crate::error::io_at(&path))?;
+        let path = written_as_kept(dir.path(), source, &evaluated.files)?;
         // what the first evaluation warned of is not said twice
         let again = Treefile::resolve_saying(&path, &[], &evaluated.values, false)?;
         Ok(again.file == evaluated.file && again.resolved == evaluated.resolved)
@@ -343,20 +446,13 @@ pub fn work_out(
                 as_recorded: true,
             });
         }
-        if let Some(layer) = recorded.layers.iter().find(|layer| !layer.replayable) {
-            return Err(Error::NotReplayable(format!(
-                "the tree does not have all of the Treefile {}, which imports other files",
-                layer.origin
-            )));
-        }
+        not_replayable(recorded)?;
         let dir = tempfile::tempdir()?;
         let mut paths = Vec::new();
         for (index, layer) in recorded.layers.iter().enumerate() {
             let at = dir.path().join(index.to_string());
             std::fs::create_dir(&at).map_err(crate::error::io_at(&at))?;
-            let path = at.join("Treefile");
-            std::fs::write(&path, &layer.source).map_err(crate::error::io_at(&path))?;
-            paths.push(path);
+            paths.push(written_as_kept(&at, &layer.source, &layer.files)?);
         }
         let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
         let evaluated = evaluate_all(&paths, kept_used, &asked.given)?;
@@ -389,6 +485,7 @@ pub fn work_out(
             applied: now.to_string(),
             replayable: replayable(&source, one),
             source,
+            files: one.files.clone(),
         });
     }
     if !asked.layer {

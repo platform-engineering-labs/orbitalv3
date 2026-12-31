@@ -15,7 +15,16 @@ use std::{
 };
 
 /// The commands that take a Treefile, each as the names that lead to it.
-const TAKING: [&[&str]; 3] = [&["apply"], &["plan", "apply"], &["tree", "upgrade"]];
+const TAKING: [&[&str]; 5] = [
+    &["apply"],
+    &["plan", "apply"],
+    &["tree", "upgrade"],
+    &["configure"],
+    &["plan", "configure"],
+];
+/// Those of them that configure a tree, and take only the properties that
+/// are given then: the ones a Treefile marks `@Runtime`.
+const CONFIGURING: [&[&str]; 2] = [&["configure"], &["plan", "configure"]];
 /// What an option of a property is kept under, before its name.
 const ID: &str = "property:";
 /// The heading the options are listed under.
@@ -238,6 +247,9 @@ pub fn with_options(command: Command, arguments: &[OsString]) -> (Command, Optio
     }
     if named.is_empty() && names != ["tree", "upgrade"] {
         properties = recorded_of(&lenient);
+    }
+    if CONFIGURING.contains(&names) {
+        properties.retain(|property| property.runtime);
     }
     properties.sort_by(|a, b| a.name.cmp(&b.name));
     // one that is no String, Int, Float or Boolean is given no value, and

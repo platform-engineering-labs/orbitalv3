@@ -7,7 +7,8 @@
 //! `Design.md`, under Treefiles.
 
 use crate::{
-    Arch, Error, Os, Platform, Request, Requirement, Result, schema,
+    Arch, Error, Mode, Os, Owner, PackageName, Platform, Request, Requirement, Result, Template,
+    TreePath, schema,
     tree::{Security, Setting, TreeConfig, TrustEntry},
 };
 use serde_json::{Map, Value};
@@ -46,6 +47,31 @@ pub struct Treefile {
     /// the order of their names. A namespace that is here is exactly what
     /// is here of it, and one that is not is not this Treefile's.
     pub config: BTreeMap<String, Vec<Setting>>,
+    /// The tree's own templates, each of a package and by a name: in the
+    /// order of the packages and then of the names.
+    pub templates: Vec<TreeTemplate>,
+}
+
+/// A template a tree has of its own, for a package: see
+/// [`Treefile::templates`].
+///
+/// One of a name the package has a template of is in that one's place: its
+/// text is this one's, and where it is written and how are the package's
+/// but for what is said here. One of another name is the tree's alone, and
+/// says where it is written.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TreeTemplate {
+    /// The package it is of.
+    pub package: PackageName,
+    /// What it is called.
+    pub name: String,
+    /// The template itself.
+    pub text: String,
+    /// Where what it writes goes in a tree, where that is said.
+    pub path: Option<TreePath>,
+    pub mode: Option<Mode>,
+    pub owner: Option<Owner>,
+    pub group: Option<Owner>,
 }
 
 /// The namespaces a Treefile does not say: they are the tree's own.
@@ -96,6 +122,7 @@ impl PropertyKind {
             kind: self,
             default: None,
             sensitive: false,
+            runtime: false,
             about: None,
         };
         property.literal(value).is_ok()
@@ -131,6 +158,9 @@ pub struct Property {
     pub default: Option<String>,
     /// Whether its value is not to be shown, and is not kept by a tree.
     pub sensitive: bool,
+    /// Whether it may be given when a tree is configured, and not only when
+    /// a Treefile is applied.
+    pub runtime: bool,
     /// What the Treefile says of it: the member's doc comment.
     pub about: Option<String>,
 }
@@ -314,6 +344,11 @@ impl Property {
     }
 }
 
+/// What reading an evaluated Treefile gives: what it says, what its
+/// properties came to, each by the name of its member, and the files it
+/// named and did not import, each where it was and its text.
+type Read = (Treefile, Map<String, Value>, Vec<(String, String)>);
+
 /// A Treefile as it was evaluated for a tree: see [`Treefile::resolve`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Evaluated {
@@ -329,6 +364,130 @@ pub struct Evaluated {
     /// What each property came to, its default where it was given nothing:
     /// all but what is sensitive, and what came to nothing.
     pub resolved: Vec<Setting>,
+    /// The files it named and did not import, each where it was beside the
+    /// Treefile and its text: the templates it gave by where their files
+    /// are.
+    pub files: Vec<(String, String)>,
+}
+
+/// A template of a tree's own, read from what a Treefile evaluates to.
+///
+/// - Its text is said, as `text`, or is in a file beside the Treefile, at
+///   `source`: one of the two. A file is read from `beside`, and what was
+///   read is put with `files`. Where it is has no `..` in it and does not
+///   begin at the root, so that it is beside the Treefile and is kept with
+///   it.
+/// - Its package is said with its publisher.
+fn read_template(
+    value: Value,
+    beside: Option<&Path>,
+    files: &mut Vec<(String, String)>,
+) -> Result<TreeTemplate> {
+    let mut fields = Fields::new(value, "a template")?;
+    let package = fields
+        .string("package")?
+        .ok_or_else(|| invalid("`package` is required in a template"))?;
+    let package: PackageName = package.parse().map_err(|_| {
+        invalid(format!(
+            "the package {package:?} of a template must be said with its publisher, as publisher/name"
+        ))
+    })?;
+    let name = fields
+        .string("name")?
+        .ok_or_else(|| invalid("`name` is required in a template"))?;
+    Template::check_name(&name).map_err(|error| invalid(error.to_string()))?;
+    let what = format!("the template {name} of {package}");
+    let text = match (fields.string("text")?, fields.string("source")?) {
+        (Some(text), None) => text,
+        (None, Some(source)) => {
+            let apart = Path::new(&source);
+            let inside = !source.is_empty()
+                && apart.is_relative()
+                && apart
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)));
+            if !inside {
+                return Err(invalid(format!(
+                    "the `source` of {what}, {source:?}, must be a file beside the Treefile or beneath where it is"
+                )));
+            }
+            let Some(beside) = beside else {
+                return Err(invalid(format!(
+                    "{what} is given by where its file is, {source:?}, and there is nowhere to read it from"
+                )));
+            };
+            let at = beside.join(apart);
+            let text = std::fs::read_to_string(&at).map_err(|error| {
+                invalid(format!(
+                    "the file of {what}, {}, cannot be read: {error}",
+                    at.display()
+                ))
+            })?;
+            files.push((source, text.clone()));
+            text
+        }
+        (Some(_), Some(_)) => {
+            return Err(invalid(format!(
+                "{what} says both `text` and `source`: it is to say one"
+            )));
+        }
+        (None, None) => {
+            return Err(invalid(format!(
+                "{what} says neither `text` nor `source`: it is to say one"
+            )));
+        }
+    };
+    let path = fields
+        .string("path")?
+        .map(|path| path.parse::<TreePath>())
+        .transpose()?;
+    // The bits that make what is written run as its owner, and the like,
+    // are a package's to say, which is signed: a Treefile is not, and what
+    // it writes in a tree that root owns would be root's.
+    let mode = fields
+        .number("mode", 0o777)?
+        .map(|bits| format!("{bits:04o}").parse::<Mode>())
+        .transpose()?;
+    let owner = fields
+        .string("owner")?
+        .map(|owner| owner.parse::<Owner>())
+        .transpose()?;
+    let group = fields
+        .string("group")?
+        .map(|group| group.parse::<Owner>())
+        .transpose()?;
+    fields.finish()?;
+    Ok(TreeTemplate {
+        package,
+        name,
+        text,
+        path,
+        mode,
+        owner,
+        group,
+    })
+}
+
+/// A template of a tree's own as a Treefile evaluates to one, with its text
+/// said.
+fn template_value(template: &TreeTemplate) -> Value {
+    let mut one = Map::new();
+    one.insert("package".into(), template.package.to_string().into());
+    one.insert("name".into(), template.name.clone().into());
+    one.insert("text".into(), template.text.clone().into());
+    if let Some(path) = &template.path {
+        one.insert("path".into(), path.to_string().into());
+    }
+    if let Some(mode) = template.mode {
+        one.insert("mode".into(), mode.bits().into());
+    }
+    if let Some(owner) = &template.owner {
+        one.insert("owner".into(), owner.as_str().into());
+    }
+    if let Some(group) = &template.group {
+        one.insert("group".into(), group.as_str().into());
+    }
+    Value::Object(one)
 }
 
 /// What a Treefile says the tree is told, read from what it evaluates to: a
@@ -689,7 +848,7 @@ impl Treefile {
                 ..schema::Options::default()
             },
         )?;
-        Treefile::read(evaluated)
+        Ok(Treefile::read_whole(evaluated, path.parent())?.0)
     }
 
     /// The properties the Treefile at `path` takes, in the order of their
@@ -717,8 +876,22 @@ impl Treefile {
                     Some(other) => Some(other.to_string()),
                 },
                 sensitive: about.get("sensitive") == Some(&Value::Bool(true)),
+                runtime: about.get("runtime") == Some(&Value::Bool(true)),
                 about: text("about").map(|said| said.trim().to_string()),
             });
+        }
+        // A value that is given when a tree is configured is an option of
+        // a command that is run where the tree is, and is seen by whoever
+        // lists what runs there: so one that is not to be shown is not
+        // given so.
+        if let Some(both) = properties
+            .iter()
+            .find(|property| property.runtime && property.sensitive)
+        {
+            return Err(invalid(format!(
+                "the property {} is marked both @Runtime and @Sensitive: one that is sensitive is not given when a tree is configured",
+                both.name
+            )));
         }
         properties.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(properties)
@@ -752,7 +925,7 @@ impl Treefile {
         path: &Path,
         properties: &[Property],
         values: &BTreeMap<String, String>,
-    ) -> Result<(Treefile, Map<String, Value>)> {
+    ) -> Result<Read> {
         let evaluated = match values.is_empty() {
             true => schema::evaluate(
                 path,
@@ -763,7 +936,7 @@ impl Treefile {
             )?,
             false => evaluate_beside(&amending_module(&file_uri(path)?, properties, values)?)?,
         };
-        Treefile::read_whole(evaluated)
+        Treefile::read_whole(evaluated, path.parent())
     }
 
     /// Evaluate the Treefile at `path` for a tree that kept `kept` from the
@@ -823,7 +996,7 @@ impl Treefile {
                 );
             }
         }
-        let (file, came_to) = Treefile::evaluate_with(path, &properties, &values)?;
+        let (file, came_to, files) = Treefile::evaluate_with(path, &properties, &values)?;
         let open = properties.iter().filter(|property| !property.sensitive);
         let given = open
             .clone()
@@ -850,6 +1023,7 @@ impl Treefile {
             values,
             given,
             resolved,
+            files,
         })
     }
 
@@ -862,6 +1036,8 @@ impl Treefile {
     ///   has is replaced whole.
     /// - `security` and `history` are `over`'s where it says them.
     /// - `os` and `arch` are `over`'s where this does not say them.
+    /// - A template of the tree's own is added, and is in the place of one
+    ///   of the same package and name, whole.
     /// - A namespace of what the tree is told that this has not is added,
     ///   and in one it has, a setting is added or is in the place of the
     ///   one of its name.
@@ -914,6 +1090,12 @@ impl Treefile {
                 None => self.packages.push(request.clone()),
             }
         }
+        for template in &over.templates {
+            self.templates
+                .retain(|held| (&held.package, &held.name) != (&template.package, &template.name));
+            self.templates.push(template.clone());
+        }
+        self.templates.sort();
         for (namespace, settings) in &over.config {
             let held = self.config.entry(namespace.clone()).or_default();
             for setting in settings {
@@ -935,6 +1117,7 @@ impl Treefile {
             repositories: Vec::new(),
             packages: Vec::new(),
             config: BTreeMap::new(),
+            templates: Vec::new(),
         }
     }
 
@@ -965,6 +1148,12 @@ impl Treefile {
                     .collect(),
             ),
         );
+        if !self.templates.is_empty() {
+            whole.insert(
+                "templates".to_string(),
+                self.templates.iter().map(template_value).collect(),
+            );
+        }
         if !self.config.is_empty() {
             let told: Map<String, Value> = self
                 .config
@@ -1074,6 +1263,32 @@ impl Treefile {
                 out.push_str("}\n");
             }
         }
+        if !self.templates.is_empty() {
+            out.push_str("\ntemplates {\n");
+            for template in &self.templates {
+                out.push_str("  new {\n");
+                out.push_str(&format!(
+                    "    package = {}\n",
+                    quoted(&template.package.to_string())
+                ));
+                out.push_str(&format!("    name = {}\n", quoted(&template.name)));
+                if let Some(path) = &template.path {
+                    out.push_str(&format!("    path = {}\n", quoted(path.as_str())));
+                }
+                if let Some(mode) = template.mode {
+                    out.push_str(&format!("    mode = 0o{:o}\n", mode.bits()));
+                }
+                if let Some(owner) = &template.owner {
+                    out.push_str(&format!("    owner = {}\n", quoted(owner.as_str())));
+                }
+                if let Some(group) = &template.group {
+                    out.push_str(&format!("    group = {}\n", quoted(group.as_str())));
+                }
+                out.push_str(&format!("    text = {}\n", quoted(&template.text)));
+                out.push_str("  }\n");
+            }
+            out.push_str("}\n");
+        }
         if !self.config.is_empty() {
             out.push_str("\nconfig {\n");
             for (namespace, settings) in &self.config {
@@ -1099,12 +1314,17 @@ impl Treefile {
 
     /// What an evaluated Treefile says.
     pub(crate) fn read(evaluated: Value) -> Result<Treefile> {
-        Ok(Treefile::read_whole(evaluated)?.0)
+        Ok(Treefile::read_whole(evaluated, None)?.0)
     }
 
     /// What an evaluated Treefile says, and what its properties came to,
     /// each by the name of its member.
-    fn read_whole(evaluated: Value) -> Result<(Treefile, Map<String, Value>)> {
+    ///
+    /// A template that is given by where its file is has its text read from
+    /// beside the Treefile, `beside`: what was read is given too, each
+    /// where it was and its text. With nowhere to read from, one that is
+    /// given so is an error.
+    fn read_whole(evaluated: Value, beside: Option<&Path>) -> Result<Read> {
         let mut fields = Fields::new(evaluated, "the Treefile")?;
         // what it was given is in what it says by now
         let came_to = match fields.take("properties") {
@@ -1204,6 +1424,14 @@ impl Treefile {
             packages.push(request);
         }
         let config = read_config(fields.take("config"))?;
+        let mut files = Vec::new();
+        let mut templates = Vec::new();
+        for value in fields.array("templates")? {
+            templates.push(read_template(value, beside, &mut files)?);
+        }
+        templates.sort();
+        files.sort();
+        files.dedup();
         fields.finish()?;
 
         let file = Treefile {
@@ -1214,9 +1442,10 @@ impl Treefile {
             repositories,
             packages,
             config,
+            templates,
         };
         file.validate()?;
-        Ok((file, came_to))
+        Ok((file, came_to, files))
     }
 
     /// Whether this is what a Treefile may say, by the rules a file is
@@ -1261,6 +1490,22 @@ impl Treefile {
                 return Err(invalid(format!(
                     "package {} is listed more than once",
                     request.reference
+                )));
+            }
+        }
+        let mut named = BTreeSet::new();
+        for template in &self.templates {
+            Template::check_name(&template.name).map_err(|error| invalid(error.to_string()))?;
+            if template.mode.is_some_and(|mode| mode.bits() > 0o777) {
+                return Err(invalid(format!(
+                    "the template {} of {} has a mode over 0o777: a tree's own template does not set the set-user-id, set-group-id or sticky bits",
+                    template.name, template.package
+                )));
+            }
+            if !named.insert((&template.package, &template.name)) {
+                return Err(invalid(format!(
+                    "the template {} of {} is said more than once",
+                    template.name, template.package
                 )));
             }
         }

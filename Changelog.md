@@ -57,8 +57,17 @@ Added:
   - **What is written is its package's**: it is recorded with its digest, removed with the
     package, found by `ops tree verify` where it was changed, and written again by
     `ops tree repair`. One that was changed by hand is written over.
+- **A tree has templates of its own**, in its Treefile's `templates` block: one in the
+  place of a package's of the same name, or beside them. Its text is said there, or is in a
+  file beside the Treefile, which is kept with the tree. `ops intent show` says them.
+- **A property is given when a tree is configured**, where its Treefile marks it
+  `@Runtime`: `ops configure --port 8443`, and `ops plan configure`. The tree's Treefiles
+  are evaluated again, and only what the tree is told and its templates are taken: a value
+  that would change the packages or the repositories is refused. What was given is
+  remembered. A property that is `@Sensitive` too is refused.
 - In the library: `engine::template` (`compile`, `render`, `roots`), `Orbital::configure`
-  and `plan_configure`, `engine::Written`, `Tree::write_rendered` and `rendered_faults`,
+  and `plan_configure`, `configure_given` and `plan_configure_given`, `Property::runtime`,
+  `TreeTemplate` and `Treefile::templates`, `IntentLayer::files`, `engine::Written`, `Tree::write_rendered` and `rendered_faults`,
   `tree::Rendered`, `State::rendered` and `set_rendered`, and `Kind::Template`.
 
 Fixed:

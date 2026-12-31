@@ -2756,6 +2756,546 @@ packages {{
         assert_eq!(read("etc/conf/machine").as_deref(), Some("another's\n"));
     }
 
+    /// A tree has templates of its own, which its Treefile says: one in the
+    /// place of a package's of the same name, and one beside them. They are
+    /// part of its intent, and are written when it is configured.
+    #[test]
+    fn a_tree_has_templates_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let mut outside = publisher_only();
+        with_templates(
+            &mut outside,
+            "conf@1.0.0",
+            "the package's, for <%= cfg.app.port %>\n",
+        );
+        outside.publish_with("a.example", "grab@1.0.0", "linux-arm64", &|builder| {
+            let owner = || "root".parse().unwrap();
+            builder
+                .file(
+                    "etc/conf/limits".parse().unwrap(),
+                    owner(),
+                    owner(),
+                    "0644".parse().unwrap(),
+                    Contents::Bytes(b"another's\n".to_vec()),
+                )
+                .unwrap();
+        });
+        let outside = std::rc::Rc::new(outside);
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Orbital::at(root.clone()).remote(remote).clock(now)
+        };
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).ok();
+        // a Treefile with a property, what the tree is told, and templates
+        let write = |name: &str, templates: &str| -> PathBuf {
+            let path = dir.path().join(name);
+            let text = format!(
+                "extends \"orbital:/treefile.pkl\"\n\nproperties: Given\nclass Given {{\n  port: UInt16 = 8080\n}}\n\n\
+                 os = \"linux\"\narch = \"arm64\"\n\
+                 repositories {{\n  new {{\n    address = \"https://r.example/a.example/main\"\n    channels {{ \"stable\" }}\n  }}\n}}\n\
+                 packages {{\n  \"a.example/conf\"\n}}\n\
+                 config {{\n  [\"app\"] {{ port = properties.port }}\n}}\n\
+                 templates {{\n{templates}}}\n"
+            );
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let asked = |files: &[&Path], layer: bool, given: &[(&str, &str)]| orbital::engine::Asked {
+            files: files
+                .iter()
+                .map(|path| orbital::engine::TreefileAt::at(*path))
+                .collect(),
+            layer,
+            given: given
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            forget: false,
+        };
+        let apply = |asked: &orbital::engine::Asked| {
+            let (mut orbital, outcome) = open().with_intent(asked).unwrap();
+            orbital.refresh().unwrap();
+            let proposal = orbital.propose_outcome(&outcome).unwrap();
+            orbital.apply(&proposal).unwrap();
+            (orbital, outcome)
+        };
+
+        // One in the place of the package's, given by where its file is,
+        // which is beside the Treefile: and one of the tree's alone, which
+        // says where it is written.
+        std::fs::create_dir(dir.path().join("templates")).unwrap();
+        std::fs::write(
+            dir.path().join("templates/server.conf.otpl"),
+            "the tree's, for <%= cfg.app.port %> on <%= tree.properties.port %>\n",
+        )
+        .unwrap();
+        let file = write(
+            "Treefile",
+            "  new {\n    package = \"a.example/conf\"\n    name = \"server.conf\"\n    source = \"templates/server.conf.otpl\"\n    mode = 0o600\n  }\n  \
+             new {\n    package = \"a.example/conf\"\n    name = \"limits\"\n    path = \"etc/conf/limits\"\n    text = \"\"\"\n      cores <%= sys.cores_usable %>\n      \"\"\"\n  }\n  \
+             new {\n    package = \"a.example/absent\"\n    name = \"x\"\n    path = \"etc/x\"\n    text = \"x\"\n  }\n",
+        );
+        let (mut orbital, outcome) = apply(&asked(&[&file], false, &[]));
+        // they are the intent's, with their text: and the file that was
+        // named is kept with the Treefile, which is evaluated again so
+        let templates: Vec<String> = outcome
+            .intent
+            .said
+            .templates
+            .iter()
+            .map(|one| format!("{} {}", one.package, one.name))
+            .collect();
+        assert_eq!(
+            templates,
+            [
+                "a.example/absent x",
+                "a.example/conf limits",
+                "a.example/conf server.conf"
+            ]
+        );
+        let layer = &outcome.intent.layers[0];
+        assert!(layer.replayable);
+        assert_eq!(layer.files.len(), 1);
+        assert_eq!(layer.files[0].0, "templates/server.conf.otpl");
+        assert_eq!(orbital.intent().unwrap().unwrap(), outcome.intent);
+        // applying wrote nothing of them
+        assert_eq!(read("etc/conf/server.conf"), None);
+
+        // Configured: the tree's is written in the place of the package's,
+        // where the package says and as the tree says, and the tree's own
+        // where it says. The package's other is the package's still.
+        let written: Vec<String> = orbital
+            .configure(&[])
+            .unwrap()
+            .iter()
+            .map(|one| format!("{} {}", one.name, one.path))
+            .collect();
+        assert_eq!(
+            written,
+            [
+                "limits etc/conf/limits",
+                "machine etc/conf/machine",
+                "server.conf etc/conf/server.conf"
+            ]
+        );
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("the tree's, for 8080 on 8080\n")
+        );
+        assert!(read("etc/conf/limits").unwrap().starts_with("cores "));
+        assert!(
+            read("etc/conf/machine")
+                .unwrap()
+                .starts_with("a.example/conf 1.0.0")
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &str| {
+            std::fs::metadata(root.join(path))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        assert_eq!(mode("etc/conf/server.conf"), 0o600);
+        assert_eq!(mode("etc/conf/limits"), 0o644);
+        // where the tree's own wrote is the package's, and no other's
+        let grab = InstallTarget::Package("a.example/grab".parse().unwrap());
+        assert_eq!(
+            orbital
+                .install(std::slice::from_ref(&grab))
+                .unwrap_err()
+                .code(),
+            "clash"
+        );
+
+        // What is written out of the intent says them, with their text,
+        // and applied it is the same intent.
+        let intent = orbital.intent().unwrap().unwrap();
+        let shown = dir.path().join("Shown");
+        std::fs::write(&shown, intent.said.to_pkl(&intent.properties)).unwrap();
+        let same = orbital.plan_intent(&asked(&[&shown], false, &[])).unwrap();
+        assert_eq!(same.intent.said, intent.said);
+        drop(orbital);
+
+        // With the file that was named gone from beside the Treefile, the
+        // Treefile is evaluated again all the same, from what the tree
+        // kept: and a property that is given changes what is written.
+        std::fs::remove_dir_all(dir.path().join("templates")).unwrap();
+        let (mut orbital, outcome) = apply(&asked(&[], false, &[("port", "9000")]));
+        assert!(!outcome.as_recorded);
+        orbital.configure(&[]).unwrap();
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("the tree's, for 9000 on 9000\n")
+        );
+        drop(orbital);
+
+        // Laid over: one of the same package and name is in the place of
+        // the one that was said, whole.
+        let over = write(
+            "Over",
+            "  new {\n    package = \"a.example/conf\"\n    name = \"limits\"\n    path = \"etc/conf/bounds\"\n    text = \"laid over\\n\"\n  }\n",
+        );
+        let (mut orbital, _) = apply(&asked(&[&over], true, &[]));
+        orbital.configure(&[]).unwrap();
+        assert_eq!(read("etc/conf/bounds").as_deref(), Some("laid over\n"));
+        // what it wrote before and writes no more is gone: and what the
+        // property was given is what it is still
+        assert_eq!(read("etc/conf/limits"), None);
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("the tree's, for 9000 on 9000\n")
+        );
+        // and the path it left is another's to have
+        orbital.install(&[grab]).unwrap();
+        drop(orbital);
+
+        // A Treefile that says none: the package's own are written, and
+        // what the tree's wrote is gone.
+        let plain = write("Plain", "");
+        let (mut orbital, _) = apply(&asked(&[&plain], false, &[]));
+        orbital.configure(&[]).unwrap();
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("the package's, for 9000\n")
+        );
+        assert_eq!(read("etc/conf/bounds"), None);
+        assert_eq!(mode("etc/conf/server.conf"), 0o640);
+        drop(orbital);
+
+        // What a Treefile may not say of one
+        for (templates, code) in [
+            // neither its text nor where it is, and both
+            (
+                "  new { package = \"a.example/conf\"; name = \"x\" }\n",
+                "invalid-treefile",
+            ),
+            (
+                "  new { package = \"a.example/conf\"; name = \"x\"; text = \"a\"; source = \"b\" }\n",
+                "invalid-treefile",
+            ),
+            // a file that is not beside the Treefile, and one that is not there
+            (
+                "  new { package = \"a.example/conf\"; name = \"x\"; source = \"../x.otpl\" }\n",
+                "invalid-treefile",
+            ),
+            (
+                "  new { package = \"a.example/conf\"; name = \"x\"; source = \"/etc/hosts\" }\n",
+                "invalid-treefile",
+            ),
+            (
+                "  new { package = \"a.example/conf\"; name = \"x\"; source = \"none.otpl\" }\n",
+                "invalid-treefile",
+            ),
+            // a package without its publisher, a name that is none, and one twice
+            (
+                "  new { package = \"conf\"; name = \"x\"; text = \"a\" }\n",
+                "invalid-treefile",
+            ),
+            (
+                "  new { package = \"a.example/conf\"; name = \"a name\"; text = \"a\" }\n",
+                "invalid-treefile",
+            ),
+            (
+                "  new { package = \"a.example/conf\"; name = \"x\"; text = \"a\" }\n  new { package = \"a.example/conf\"; name = \"x\"; text = \"b\" }\n",
+                "invalid-treefile",
+            ),
+        ] {
+            let bad = write("Bad", templates);
+            let error = open().with_intent(&asked(&[&bad], false, &[])).unwrap_err();
+            assert_eq!(error.code(), code, "{templates}: {error}");
+        }
+        // A template of the tree's own does not write over what its
+        // package has, nor where another of the package's templates
+        // writes: found before anything is written or recorded.
+        for (path, said) in [
+            ("bin/conf", "its package has a File at bin/conf"),
+            ("share/conf/machine.otpl", "its package has a File"),
+            ("bin/conf/beneath", "its package has a File at bin/conf"),
+            ("share/conf", "its package has a File at share/conf/"),
+            ("etc/conf/machine", "two templates of its package write it"),
+        ] {
+            let over = write(
+                "Over",
+                &format!(
+                    "  new {{ package = \"a.example/conf\"; name = \"mine\"; path = \"{path}\"; text = \"mine\" }}\n"
+                ),
+            );
+            let (mut orbital, _) = apply(&asked(&[&over], false, &[]));
+            let recorded = orbital.tree().state().unwrap().rendered().unwrap();
+            let error = orbital.configure(&[]).unwrap_err();
+            assert_eq!(error.code(), "invalid-tree", "{path}: {error}");
+            assert!(error.to_string().contains(said), "{path}: {error}");
+            assert_eq!(read("bin/conf").as_deref(), Some("conf 1.0.0"), "{path}");
+            assert_eq!(
+                orbital.tree().state().unwrap().rendered().unwrap(),
+                recorded
+            );
+            assert_eq!(orbital.verify(&[]).unwrap(), [], "{path}");
+        }
+        // A symbolic link above where one is written is not followed:
+        // where it leads may be outside the tree.
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("out")).unwrap();
+        let through = write(
+            "Through",
+            "  new { package = \"a.example/conf\"; name = \"mine\"; path = \"out/escaped\"; text = \"mine\" }\n",
+        );
+        let (mut orbital, _) = apply(&asked(&[&through], false, &[]));
+        let error = orbital.configure(&[]).unwrap_err();
+        assert_eq!(error.code(), "invalid-tree", "{error}");
+        assert!(error.to_string().contains("is a symbolic link"), "{error}");
+        assert!(!elsewhere.join("escaped").exists());
+        std::fs::remove_file(root.join("out")).unwrap();
+        // the tree is one's at a time: it is let go before it is opened again
+        drop(orbital);
+
+        // Two packages' templates do not write one path: found of them
+        // together, before either is written.
+        let none = write("None", "");
+        let (mut orbital, _) = apply(&asked(&[&none], false, &[]));
+        orbital.configure(&[]).unwrap();
+        drop(orbital);
+        let shared = write(
+            "Shared",
+            "  new { package = \"a.example/conf\"; name = \"mine\"; path = \"etc/shared\"; text = \"conf's\" }\n  \
+             new { package = \"a.example/grab\"; name = \"mine\"; path = \"etc/shared\"; text = \"grab's\" }\n",
+        );
+        let (mut orbital, _) = apply(&asked(&[&shared], false, &[]));
+        orbital
+            .install(&[InstallTarget::Package("a.example/grab".parse().unwrap())])
+            .unwrap();
+        let recorded = orbital.tree().state().unwrap().rendered().unwrap();
+        let error = orbital.configure(&[]).unwrap_err();
+        assert_eq!(error.code(), "invalid-tree", "{error}");
+        assert!(error.to_string().contains("both write it"), "{error}");
+        assert_eq!(read("etc/shared"), None);
+        assert_eq!(
+            orbital.tree().state().unwrap().rendered().unwrap(),
+            recorded
+        );
+        drop(orbital);
+
+        // It does not set the bits that make what is written run as its
+        // owner.
+        let high = write(
+            "High",
+            "  new { package = \"a.example/conf\"; name = \"x\"; path = \"etc/x\"; text = \"a\"; mode = 0o4755 }\n",
+        );
+        assert_eq!(
+            open()
+                .with_intent(&asked(&[&high], false, &[]))
+                .unwrap_err()
+                .code(),
+            "pkl"
+        );
+        // A file that is recorded of a Treefile at a place that is not
+        // beside it is not written: a database is not taken at its word.
+        let mut intent = open().open().unwrap().intent().unwrap().unwrap();
+        for outside in ["../escaped", "/tmp/escaped", "a/../../escaped", ""] {
+            intent.layers[0].files = vec![(outside.to_string(), "text".to_string())];
+            let error = orbital::engine::intent::properties_of(&intent).unwrap_err();
+            assert_eq!(error.code(), "invalid-tree", "{outside:?}: {error}");
+        }
+
+        // One of the tree's alone that does not say where it is written is
+        // found when the tree is configured, since which the package has
+        // is known then.
+        let nowhere = write(
+            "Nowhere",
+            "  new { package = \"a.example/conf\"; name = \"nowhere\"; text = \"a\" }\n",
+        );
+        let (mut orbital, _) = apply(&asked(&[&nowhere], false, &[]));
+        let error = orbital.configure(&[]).unwrap_err();
+        assert_eq!(error.code(), "invalid-treefile");
+        assert!(error.to_string().contains("nowhere"), "{error}");
+    }
+
+    /// A property that is marked for it is given when a tree is configured:
+    /// the tree's Treefiles are evaluated again, and only what the tree is
+    /// told and its templates are taken of what they then say.
+    #[test]
+    fn a_property_is_given_when_a_tree_is_configured() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let mut outside = publisher_only();
+        with_templates(
+            &mut outside,
+            "conf@1.0.0",
+            "listen <%= cfg.app.port %>; # <%= tree.properties.port %>\n",
+        );
+        let outside = std::rc::Rc::new(outside);
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Orbital::at(root.clone()).remote(remote).clock(now)
+        };
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).ok();
+        let given = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect()
+        };
+        let file = dir.path().join("Treefile");
+        std::fs::write(
+            &file,
+            "extends \"orbital:/treefile.pkl\"\n\nproperties: Given\nclass Given {\n  \
+             channel: \"stable\"|\"beta\" = \"stable\"\n  \
+             @Runtime {}\n  port: UInt16 = 8080\n  \
+             @Runtime {}\n  tool: Boolean = false\n}\n\n\
+             os = \"linux\"\narch = \"arm64\"\n\
+             repositories {\n  new {\n    address = \"https://r.example/a.example/main\"\n    channels { properties.channel }\n  }\n}\n\
+             packages {\n  \"a.example/conf\"\n  when (properties.tool) { \"a.example/tool\" }\n}\n\
+             config {\n  [\"app\"] { port = properties.port }\n}\n",
+        )
+        .unwrap();
+        // which of them are given when it is configured is said of them
+        let marked: Vec<String> = Treefile::properties(&file)
+            .unwrap()
+            .iter()
+            .map(|one| format!("{}:{}", one.name, one.runtime))
+            .collect();
+        assert_eq!(marked, ["channel:false", "port:true", "tool:true"]);
+
+        let asked = orbital::engine::Asked {
+            files: vec![orbital::engine::TreefileAt::at(&file)],
+            ..Default::default()
+        };
+        let (mut orbital, outcome) = open().with_intent(&asked).unwrap();
+        orbital.refresh().unwrap();
+        let proposal = orbital.propose_outcome(&outcome).unwrap();
+        orbital.apply(&proposal).unwrap();
+        orbital.configure(&[]).unwrap();
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("listen 8080; # 8080\n")
+        );
+        let before = orbital.intent().unwrap().unwrap();
+
+        // to see what one would do records nothing, and writes nothing
+        let would = orbital
+            .plan_configure_given(&[], &given(&[("port", "9000")]))
+            .unwrap();
+        assert!(
+            would
+                .iter()
+                .any(|one| one.name == "server.conf" && one.changed)
+        );
+        assert_eq!(orbital.intent().unwrap().unwrap(), before);
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("listen 8080; # 8080\n")
+        );
+
+        // Given, it is what the tree is told, what the property came to,
+        // and what is kept of what was given: and what is written.
+        orbital
+            .configure_given(&[], &given(&[("port", "9000")]))
+            .unwrap();
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("listen 9000; # 9000\n")
+        );
+        let told = |orbital: &Orbital| -> Vec<String> {
+            orbital
+                .settings()
+                .unwrap()
+                .into_iter()
+                .filter(|(namespace, _)| namespace == "app" || namespace == "properties")
+                .map(|(namespace, one)| format!("{namespace}.{}={}", one.name, one.value))
+                .collect()
+        };
+        assert_eq!(told(&orbital), ["app.port=9000", "properties.port=9000"]);
+        let after = orbital.intent().unwrap().unwrap();
+        assert_eq!(after.said.packages, before.said.packages);
+        assert_eq!(after.layers, before.layers);
+        assert!(
+            after
+                .properties
+                .iter()
+                .any(|one| one.name == "port" && one.value == "9000")
+        );
+        // configured again with none given, it is what was given
+        orbital.configure(&[]).unwrap();
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("listen 9000; # 9000\n")
+        );
+
+        // What is not given when a tree is configured is refused: a
+        // property that is not marked, a name that is none, a value that
+        // will not do, and one that would change more than what the tree
+        // is told. Nothing is recorded or written of any.
+        for (name, value, code, said) in [
+            ("channel", "beta", "invalid-treefile", "not marked @Runtime"),
+            ("prot", "1", "invalid-treefile", "no property prot"),
+            ("port", "70000", "pkl", "port"),
+            ("port", "1 + 1", "invalid-treefile", "port"),
+            (
+                "tool",
+                "true",
+                "invalid-treefile",
+                "would change the packages",
+            ),
+        ] {
+            let error = orbital
+                .configure_given(&[], &given(&[(name, value)]))
+                .unwrap_err();
+            assert_eq!(error.code(), code, "{name}={value}: {error}");
+            assert!(error.to_string().contains(said), "{name}={value}: {error}");
+            assert_eq!(
+                orbital
+                    .plan_configure_given(&[], &given(&[(name, value)]))
+                    .unwrap_err()
+                    .code(),
+                code
+            );
+        }
+        assert_eq!(orbital.intent().unwrap().unwrap(), after);
+        assert_eq!(told(&orbital), ["app.port=9000", "properties.port=9000"]);
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("listen 9000; # 9000\n")
+        );
+
+        // Where what is written cannot be, nothing is recorded of what was
+        // given either: the tree is as it was.
+        std::fs::remove_file(root.join("etc/conf/server.conf")).unwrap();
+        std::fs::create_dir(root.join("etc/conf/server.conf")).unwrap();
+        let error = orbital
+            .configure_given(&[], &given(&[("port", "7000")]))
+            .unwrap_err();
+        assert_eq!(error.code(), "invalid-tree");
+        assert_eq!(orbital.intent().unwrap().unwrap(), after);
+        assert_eq!(told(&orbital), ["app.port=9000", "properties.port=9000"]);
+        std::fs::remove_dir(root.join("etc/conf/server.conf")).unwrap();
+        orbital.configure(&[]).unwrap();
+
+        // applying gives every property still, and what was given when it
+        // was configured is what it has where it is given nothing
+        let asked = orbital::engine::Asked {
+            files: vec![orbital::engine::TreefileAt::at(&file)],
+            given: given(&[("tool", "true")]),
+            ..Default::default()
+        };
+        drop(orbital);
+        let (mut orbital, outcome) = open().with_intent(&asked).unwrap();
+        assert_eq!(outcome.intent.said.packages.len(), 2);
+        assert_eq!(told(&orbital)[0], "app.port=9000");
+
+        // with no intent there is no property to give
+        assert!(orbital.clear_intent().unwrap());
+        assert_eq!(
+            orbital
+                .configure_given(&[], &given(&[("port", "1")]))
+                .unwrap_err()
+                .code(),
+            "no-intent"
+        );
+    }
+
     #[test]
     fn a_treefile_makes_a_tree_and_makes_it_be_what_it_says() {
         let dir = tempfile::tempdir().unwrap();

@@ -60,8 +60,8 @@ pub use read::PackageStatus;
 pub use releases::{PackageChange, Release, Releases, Standing};
 pub use repos::{Listed, TrustedRepository, View};
 pub use treefile::{
-    Evaluated, HISTORY, Property, PropertyKind, Treefile, amending_module, asking_module,
-    module_uri, unknown_property,
+    Evaluated, HISTORY, Property, PropertyKind, TreeTemplate, Treefile, amending_module,
+    asking_module, module_uri, unknown_property,
 };
 
 // what looking at a tree finds, and what putting it right did

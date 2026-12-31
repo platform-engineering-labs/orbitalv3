@@ -1382,6 +1382,12 @@ journal beside it while it is being changed, and no log that a reader would writ
   its own order. `intent_layer` has the Treefiles it is from, in the order they were
   applied: how each was applied, what it was named, when, its text, and whether it can be
   evaluated again. A tree with no row there has no intent.
+  - `intent` has also `config`, for what the tree is told: a row for each namespace, of the
+    type `namespace`, and one for each setting, named `namespace.name`; and `template`, for
+    a template of the tree's own, named `publisher/name:template`, whose value is the
+    template as JSON without its package and name.
+  - `intent_layer_file`, which version 4 added, has the files a Treefile named and did not
+    import, each by the Treefile it is of, where it was beside it, and its text.
 - **What a tree was told that is no package and no repository is in `config`,** each a name, a
   type and a value as text, under a namespace that says what it is for. The namespace
   `properties` is the values the properties of the tree's Treefiles were given, under Treefiles.
@@ -1859,7 +1865,9 @@ configuring.
   - **One that was changed by hand is written over.** What is to be different is said in
     what the tree is told.
   - A path another package has, or another package's template wrote, or that is in the
-    tree's own directory, is not written: that is `invalid-tree`, before anything is.
+    tree's own directory, is not written: that is `invalid-tree`, before anything is. So is
+    one with a directory at it, or with something above it that is no directory. This is
+    looked for of every package before anything of any is written.
   - What a package's templates wrote and write no more is removed.
 - **The path a template writes is its package's from when the package is installed,**
   written or not: it is recorded with the paths the package has, as of kind `template`. So
@@ -2467,8 +2475,13 @@ not say is taken out.
     was laid over it. With no Treefile and a value for a property, every one of them is
     evaluated again with it, each laid over those before it, and what comes of that is the
     intent, which the tree is made exactly.
+    - **A file a Treefile names is kept with it:** the text of a template it gives by
+      where its file is. Where it was is held, when it is written out again, to what it was
+      held to when it was read: a tree's database is not taken at its word for where to
+      write. Such a file is read by what applies the Treefile, which knows
+      which it read, and not by Pkl: so the Treefile is evaluated again with it.
     - **One that imports files beside it cannot be evaluated again,** since the tree has
-      its text alone. Whether it can is found when it is applied: its text is evaluated
+      its text and no more of what Pkl read. Whether it can is found when it is applied: its text is evaluated
       alone, with the values it was given, and where that is not what the Treefile itself
       came to, it is marked. An intent with one such is applied as it is recorded still:
       but to give it other values is `not-replayable`, and the Treefile is given again.
@@ -2501,6 +2514,94 @@ not say is taken out.
   - To see what applying would do keeps nothing.
   - A value that was kept and does not fit the Treefile any more is refused as one that is
     given is: it is given anew, or what was kept is left out.
+- **A property may be given when a tree is configured,** where it is marked `@Runtime`:
+  it is then an option of configuring, as every property is one of applying.
+
+  ```pkl
+  class Props {
+    /// Which channel packages come from.
+    channel: "stable"|"beta" = "stable"
+
+    /// The port to listen on.
+    @Runtime {}
+    port: UInt16 = 8080
+  }
+
+  config {
+    ["app"] { port = properties.port }
+  }
+  ```
+
+  - **The Treefiles the tree's intent is from are evaluated again** with what is given, and
+    with what was given before for the rest. So what is given is held to the property's
+    type, as when it is applied.
+  - **Only what the tree is told, and its templates, are taken** of what they then say,
+    with what the properties came to. Where anything else would differ, the packages, the
+    repositories or what the tree is, that is `invalid-treefile`, which says what would
+    change, and nothing is done. So that such a property changes only what templates read
+    is held to, and is not only meant.
+  - **A property that is not marked is not given so:** that is `invalid-treefile`. So is a
+    name that is no property.
+  - **What was given is kept,** as what a property is given when a Treefile is applied is:
+    the tree is configured again with it where none is given.
+  - **Nothing is recorded where anything cannot be written.** Every template is evaluated,
+    and what would stop any of them being written is looked for, before what was given is
+    kept or the intent is changed.
+  - **One that is marked `@Sensitive` too is refused,** when the Treefile's properties are
+    read. What is given when a tree is configured is an option of a command, which whoever
+    lists what runs on the machine sees.
+  - With no intent it is `no-intent`, and where a Treefile of the intent cannot be
+    evaluated again, `not-replayable`.
+  - To see what configuring would write with one records nothing.
+- **It says the tree's own templates,** in `templates`: each for a package, by a name.
+
+  ```pkl
+  templates {
+    new {
+      package = "a.example/app"
+      name = "server.conf"
+      source = "templates/server.conf.otpl"
+    }
+    new {
+      package = "a.example/app"
+      name = "limits"
+      path = "etc/app/limits.conf"
+      text = "workers <%= sys.cores_usable %>\n"
+    }
+  }
+  ```
+
+  - **One of a name the package has a template of is in that one's place.** Its text is
+    the tree's, and where it is written, and its mode and owner, are the package's but for
+    what the tree says.
+  - **Its mode is the permissions, and no more:** one over `0o777` is refused. The bits that
+    make what is written run as its owner are a package's to set, which is signed, and a
+    Treefile is not: what it writes in a tree that root owns would be root's. In the place
+    of a package's template that has those bits, the tree's is written without them, where
+    it says no mode.
+  - **One of another name is the tree's alone,** and says where it is written. Its mode is
+    `0644` and its owner `root` where it does not say. One that does not say where is
+    `invalid-treefile` when the tree is configured, since which names the package has is
+    known then.
+  - **Each is of a package,** said with its publisher, and is written, verified and removed
+    with it. One for a package that is not installed is passed over when the tree is
+    configured, and that is said.
+  - **Its text is `text`, or is in the file at `source`:** one of the two. A file is beside
+    the Treefile or beneath where it is: where it is has no `..` in it and does not begin at
+    the root. It is read when the Treefile is applied, and kept with it.
+  - **Laid over the intent,** one is added, or is in the place of the one of the same
+    package and name, whole: what it does not say is not said.
+  - What the intent is written out as says each with its text.
+  - **It does not write over what its package has:** a path the package has a directory, a
+    file or a symlink at, or one beneath a file of it, or one with something of it beneath,
+    is `invalid-tree` when the tree is configured. Nor do two templates write one path, of
+    one package or of two: found of all of them together, before any is written.
+  - **A symbolic link above where it is written is not followed:** that is `invalid-tree`.
+    Where a link leads may be outside the tree, and a Treefile says any path.
+  - **Where one of the tree's alone wrote is in no package,** so a package that would have
+    anything there, above it or beneath it, is a `clash` with the package the template is
+    of. That is from when it was written: before the tree is first configured the path is
+    nobody's, and a package that takes it then is found when the tree is configured.
 - **It says what the tree is told,** in `config`, by namespace: the settings that templates
   are to read.
 

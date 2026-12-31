@@ -1608,8 +1608,8 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
     {
         let conn = rusqlite::Connection::open(&old).unwrap();
         conn.execute_batch(
-            "DROP TABLE config; DROP TABLE intent; DROP TABLE intent_layer; DROP TABLE rendered; \
-             PRAGMA user_version = 1;",
+            "DROP TABLE config; DROP TABLE intent_layer_file; DROP TABLE intent; \
+             DROP TABLE intent_layer; DROP TABLE rendered; PRAGMA user_version = 1;",
         )
         .unwrap();
     }
@@ -1620,8 +1620,8 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
         let conn = rusqlite::Connection::open(&second).unwrap();
         conn.execute_batch(
             "INSERT INTO config VALUES ('properties', 'channel', 'String', 'beta'); \
-             DROP TABLE intent; DROP TABLE intent_layer; DROP TABLE rendered; \
-             PRAGMA user_version = 2;",
+             DROP TABLE intent_layer_file; DROP TABLE intent; DROP TABLE intent_layer; \
+             DROP TABLE rendered; PRAGMA user_version = 2;",
         )
         .unwrap();
     }
@@ -1657,6 +1657,11 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
                 applied: "2026-12-30T00:00:00Z".to_string(),
                 source: "amends \"orbital:/treefile.pkl\"\n".to_string(),
                 replayable: true,
+                // the files it named, in the order of where they were
+                files: vec![
+                    ("a/x.otpl".to_string(), "one\n".to_string()),
+                    ("b.otpl".to_string(), "<%= two %>".to_string()),
+                ],
             },
             IntentLayer {
                 mode: "layer".to_string(),
@@ -1664,6 +1669,7 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
                 applied: "2026-12-30T00:00:01Z".to_string(),
                 source: "import \"other.pkl\"\n".to_string(),
                 replayable: false,
+                files: Vec::new(),
             },
         ],
     };
@@ -1689,9 +1695,18 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
     drop(state);
     {
         let conn = rusqlite::Connection::open(&third).unwrap();
-        conn.execute_batch("DROP TABLE rendered; PRAGMA user_version = 3;")
-            .unwrap();
+        conn.execute_batch(
+            "DROP TABLE rendered; DROP TABLE intent_layer_file; PRAGMA user_version = 3;",
+        )
+        .unwrap();
     }
+    // it has the intent, and none of the files its Treefiles named, which
+    // that version did not keep
+    let mut without = intent.clone();
+    for layer in &mut without.layers {
+        layer.files.clear();
+    }
+    let intent = without;
     let reader = State::open(&third, Access::ReadOnly).unwrap();
     assert_eq!(reader.intent().unwrap().as_ref(), Some(&intent));
     assert_eq!(reader.rendered().unwrap(), []);

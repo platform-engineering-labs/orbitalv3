@@ -53,45 +53,10 @@ impl Tree {
         written: &[(Template, Vec<u8>)],
     ) -> Result<Vec<bool>> {
         self.writable()?;
+        let paths: Vec<&Template> = written.iter().map(|(template, _)| template).collect();
+        self.check_rendered(package, &paths)?;
         let mut state = self.state()?;
-        if state.get(package)?.is_none() {
-            return Err(Error::NotInstalled(package.to_string()));
-        }
-        let apart = [package.clone()];
         let before = state.rendered()?;
-        for (template, _) in written {
-            let path = template.path.as_str();
-            let refused =
-                |why: &str| Error::InvalidTree(format!("{path} cannot be written: {why}"));
-            if path == super::DATA_DIR || path.starts_with(&format!("{}/", super::DATA_DIR)) {
-                return Err(refused("it is in the tree's own directory"));
-            }
-            if state.needs(path, &apart)? {
-                return Err(refused("another package has it"));
-            }
-            if before
-                .iter()
-                .any(|was| was.path == template.path && was.package != *package)
-            {
-                return Err(refused("another package's template wrote it"));
-            }
-            // What would stop it being written is looked for before any is
-            // written: a directory where it is to be, and something that is
-            // no directory above it.
-            let place = self.root().join(path);
-            if fs::symlink_metadata(&place).is_ok_and(|found| found.is_dir()) {
-                return Err(refused("a directory is there"));
-            }
-            for above in template.path.ancestors() {
-                let above = self.root().join(above);
-                if fs::metadata(&above).is_ok_and(|found| !found.is_dir()) {
-                    return Err(refused(&format!(
-                        "{} is above it, and is not a directory",
-                        above.display()
-                    )));
-                }
-            }
-        }
         let owners = self.is_privileged()?.then_some(MachineOwners);
         let mut changed = Vec::new();
         let mut recorded = Vec::new();
@@ -141,6 +106,100 @@ impl Tree {
         }
         state.set_rendered(package, &recorded)?;
         Ok(changed)
+    }
+
+    /// Look for what would stop the templates of an installed package
+    /// writing where they say, with nothing written: what
+    /// [`Tree::write_rendered`] looks for before it writes anything. It is
+    /// here to be asked of every package before any is written.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotInstalled`] if the package is not installed.
+    /// - [`Error::InvalidTree`] where a path:
+    ///   - is inside the tree's own directory;
+    ///   - is one two of the templates write;
+    ///   - is one the package itself has a directory, a file or a symlink
+    ///     at, or is beneath a file or a symlink of it, or has something of
+    ///     it beneath;
+    ///   - is one another package has, or another package's template wrote;
+    ///   - has a directory at it, or something above it that is no
+    ///     directory, a symbolic link to one among them.
+    pub fn check_rendered(&self, package: &PackageName, written: &[&Template]) -> Result<()> {
+        let state = self.state()?;
+        let Some(record) = state.get(package)? else {
+            return Err(Error::NotInstalled(package.to_string()));
+        };
+        let apart = [package.clone()];
+        let before = state.rendered()?;
+        for (at, template) in written.iter().enumerate() {
+            let path = template.path.as_str();
+            let refused =
+                |why: &str| Error::InvalidTree(format!("{path} cannot be written: {why}"));
+            if path == super::DATA_DIR || path.starts_with(&format!("{}/", super::DATA_DIR)) {
+                return Err(refused("it is in the tree's own directory"));
+            }
+            if written[..at]
+                .iter()
+                .any(|other| other.path == template.path)
+            {
+                return Err(refused("two templates of its package write it"));
+            }
+            // What the package itself has is not written over: a template
+            // of the tree's own may say any path, its package's files among
+            // them.
+            for action in super::files::placed(&record.manifest) {
+                let Some(has) = action.path().map(|has| has.as_str()) else {
+                    continue;
+                };
+                let beneath = path.starts_with(&format!("{has}/"))
+                    && !matches!(action, crate::Action::Dir(_));
+                if has == path || has.starts_with(&format!("{path}/")) || beneath {
+                    return Err(refused(&format!(
+                        "its package has a {} at {has}",
+                        action.type_name()
+                    )));
+                }
+            }
+            if state.needs(path, &apart)? {
+                return Err(refused("another package has it"));
+            }
+            if before
+                .iter()
+                .any(|was| was.path == template.path && was.package != *package)
+            {
+                return Err(refused("another package's template wrote it"));
+            }
+            // What would stop it being written is looked for before any is
+            // written: a directory where it is to be, and something that is
+            // no directory above it.
+            let place = self.root().join(path);
+            if fs::symlink_metadata(&place).is_ok_and(|found| found.is_dir()) {
+                return Err(refused("a directory is there"));
+            }
+            for above in template.path.ancestors() {
+                let above = self.root().join(above);
+                // A symbolic link above it is not followed: where it leads
+                // may be outside the tree, and what says the path may be a
+                // Treefile, which is not signed.
+                let Ok(found) = fs::symlink_metadata(&above) else {
+                    continue;
+                };
+                if found.file_type().is_symlink() {
+                    return Err(refused(&format!(
+                        "{} is above it, and is a symbolic link",
+                        above.display()
+                    )));
+                }
+                if !found.is_dir() {
+                    return Err(refused(&format!(
+                        "{} is above it, and is not a directory",
+                        above.display()
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// What is wrong with what was written when the tree was configured:

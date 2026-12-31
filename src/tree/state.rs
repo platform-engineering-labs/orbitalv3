@@ -88,8 +88,11 @@ pub struct IntentLayer {
     pub applied: String,
     /// The Treefile as it was written.
     pub source: String,
-    /// Whether it can be evaluated again from `source` alone.
+    /// Whether it can be evaluated again from `source` and `files` alone.
     pub replayable: bool,
+    /// The files it named and did not import, each where it was beside the
+    /// Treefile and its text, in the order of where they were.
+    pub files: Vec<(String, String)>,
 }
 
 /// A tree's intent as its database has it: what is said, each kind in its
@@ -390,7 +393,12 @@ impl State {
         )
         .chain(
             (version >= STATE_VERSION)
-                .then_some("SELECT path, package, name, digest FROM rendered LIMIT 0"),
+                .then_some([
+                    "SELECT path, package, name, digest FROM rendered LIMIT 0",
+                    "SELECT layer, path, text FROM intent_layer_file LIMIT 0",
+                ])
+                .into_iter()
+                .flatten(),
         ) {
             conn.prepare(probe).map_err(|error| {
                 invalid(format!(
@@ -521,7 +529,7 @@ impl State {
                 "SELECT mode, origin, applied, source, replayable FROM intent_layer ORDER BY seq",
             )
             .map_err(db)?;
-        let layers = read
+        let mut layers = read
             .query_map([], |row| {
                 Ok(IntentLayer {
                     mode: row.get(0)?,
@@ -529,6 +537,7 @@ impl State {
                     applied: row.get(2)?,
                     source: row.get(3)?,
                     replayable: row.get::<_, i64>(4)? != 0,
+                    files: Vec::new(),
                 })
             })
             .map_err(db)?
@@ -536,6 +545,30 @@ impl State {
             .map_err(db)?;
         if layers.is_empty() {
             return Ok(None);
+        }
+        if self.version >= STATE_VERSION {
+            let mut read = self
+                .conn
+                .prepare("SELECT layer, path, text FROM intent_layer_file ORDER BY layer, path")
+                .map_err(db)?;
+            let rows = read
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(db)?;
+            for row in rows {
+                let (layer, path, text) = row.map_err(db)?;
+                if let Some(layer) = usize::try_from(layer - 1)
+                    .ok()
+                    .and_then(|at| layers.get_mut(at))
+                {
+                    layer.files.push((path, text));
+                }
+            }
         }
         let mut read = self
             .conn
@@ -586,6 +619,13 @@ impl State {
                     ],
                 )
                 .map_err(db)?;
+                for (path, text) in &layer.files {
+                    tx.execute(
+                        "INSERT INTO intent_layer_file (layer, path, text) VALUES (?1, ?2, ?3)",
+                        params![seq as i64 + 1, path, text],
+                    )
+                    .map_err(db)?;
+                }
             }
         }
         tx.commit().map_err(db)
@@ -1048,6 +1088,27 @@ impl State {
             }
         }
         drop((at, beneath));
+        // And with what the templates of what is installed wrote. Most of
+        // it is at a path its package has, which was looked at: but a tree
+        // has templates of its own, and where one of those wrote is in no
+        // package. What was written is a file, so nothing is with it at
+        // its path, above it or beneath it.
+        for was in self.rendered()? {
+            if gone.contains(&was.package) {
+                continue;
+            }
+            let written = was.path.as_str();
+            for (name, has) in &coming {
+                for (path, kind) in has {
+                    let beneath = path.starts_with(&format!("{written}/"));
+                    let above = written.starts_with(&format!("{path}/"))
+                        && matches!(kind, Some(Kind::File | Kind::SymLink | Kind::Template));
+                    if path == written || beneath || above {
+                        clash(path, (name, *kind), (&was.package, Some(Kind::Template)));
+                    }
+                }
+            }
+        }
         Ok(clashes.into_iter().collect())
     }
 }

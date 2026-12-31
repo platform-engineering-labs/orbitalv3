@@ -71,6 +71,11 @@ pub enum Command {
     /// Every template is evaluated before any file is written: if one fails, nothing is
     /// written. A file a template wrote before is overwritten, even if it was edited by
     /// hand.
+    ///
+    /// A property the tree's Treefile marks @Runtime is an option here: run this with
+    /// --help to list them. Giving one changes the tree's settings and templates, and
+    /// nothing else: a property that decides which packages are installed is given to
+    /// `ops apply`. The tree remembers what was given.
     Configure(Configure),
     /// Preview a change without applying it.
     Plan {

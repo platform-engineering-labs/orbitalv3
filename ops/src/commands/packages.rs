@@ -183,7 +183,8 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         }
         Command::Configure(given) => {
             let mut orbital = changing(cli, out)?;
-            let written = orbital.configure(&names(&given.packages)?)?;
+            no_conflict(cli)?;
+            let written = orbital.configure_given(&names(&given.packages)?, &cli.properties)?;
             out.say(
                 json!({"configured": super::written_json(&written)}),
                 |out| super::written_text(out, &written, false),
@@ -230,7 +231,9 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             change: Plan::Configure(given),
         } => {
             let orbital = reading(cli, out)?;
-            let written = orbital.plan_configure(&names(&given.packages)?)?;
+            no_conflict(cli)?;
+            let written =
+                orbital.plan_configure_given(&names(&given.packages)?, &cli.properties)?;
             out.say(
                 json!({"configured": super::written_json(&written)}),
                 |out| super::written_text(out, &written, true),

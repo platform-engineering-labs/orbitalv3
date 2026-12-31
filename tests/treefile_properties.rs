@@ -77,6 +77,7 @@ impl Case {
                         },
                         default: None,
                         sensitive: false,
+                        runtime: false,
                         about: None,
                     })
                     .collect();

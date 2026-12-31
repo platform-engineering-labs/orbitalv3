@@ -682,19 +682,7 @@ pub fn recorded_properties(root: &Path) -> Vec<super::treefile::Property> {
         let Some(intent) = recorded(root)?.0 else {
             return Ok(Vec::new());
         };
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("Treefile");
-        let mut all: Vec<super::treefile::Property> = Vec::new();
-        for layer in intent.layers.iter().filter(|layer| layer.replayable) {
-            std::fs::write(&path, &layer.source).map_err(crate::error::io_at(&path))?;
-            for property in Treefile::properties(&path)? {
-                if !all.iter().any(|held| held.name == property.name) {
-                    all.push(property);
-                }
-            }
-        }
-        all.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(all)
+        super::intent::properties_of(&intent)
     };
     found().unwrap_or_default()
 }

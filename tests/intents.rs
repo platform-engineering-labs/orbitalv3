@@ -501,6 +501,156 @@ fn cases() -> Vec<Case> {
                 ["config", "app.nothing", "Int", "1"],
             ],
         ),
+        // A tree's own templates, in the order of their packages and then
+        // of their names. A layer adds one, and one of the same package and
+        // name is in the place of the one that was said, whole: so what it
+        // does not say is not said.
+        ok(
+            "the-templates-of-a-tree",
+            vec![
+                json!({"templates": [
+                    {"package": "b.example/web", "name": "site", "text": "one\n", "path": "etc/site", "mode": 416, "owner": "www", "group": "www"},
+                    {"package": "a.example/app", "name": "server.conf", "text": "listen <%= cfg.app.port %>;\n"},
+                ]}),
+                json!({"templates": [
+                    {"package": "b.example/web", "name": "site", "text": "a \"new\" one"},
+                    {"package": "a.example/app", "name": "limits", "text": "", "path": "etc/app/limits"},
+                ]}),
+            ],
+            &[],
+            json!({
+                "repositories": [],
+                "packages": [],
+                "templates": [
+                    {"package": "a.example/app", "name": "limits", "text": "", "path": "etc/app/limits"},
+                    {"package": "a.example/app", "name": "server.conf", "text": "listen <%= cfg.app.port %>;\n"},
+                    {"package": "b.example/web", "name": "site", "text": "a \"new\" one"},
+                ],
+            }),
+            "amends \"orbital:/treefile.pkl\"\n\nrepositories {}\n\npackages {}\n\n\
+             templates {\n  new {\n    package = \"a.example/app\"\n    name = \"limits\"\n    \
+             path = \"etc/app/limits\"\n    text = \"\"\n  }\n  \
+             new {\n    package = \"a.example/app\"\n    name = \"server.conf\"\n    \
+             text = \"listen <%= cfg.app.port %>;\\n\"\n  }\n  \
+             new {\n    package = \"b.example/web\"\n    name = \"site\"\n    \
+             text = \"a \\\"new\\\" one\"\n  }\n}\n",
+            &[
+                [
+                    "template",
+                    "a.example/app:limits",
+                    "",
+                    "{\"path\":\"etc/app/limits\",\"text\":\"\"}",
+                ],
+                [
+                    "template",
+                    "a.example/app:server.conf",
+                    "",
+                    "{\"text\":\"listen <%= cfg.app.port %>;\\n\"}",
+                ],
+                [
+                    "template",
+                    "b.example/web:site",
+                    "",
+                    "{\"text\":\"a \\\"new\\\" one\"}",
+                ],
+            ],
+        ),
+        // one that says where it is written, and how, says all of it
+        ok(
+            "a-template-of-a-tree-says-all-it-has",
+            vec![json!({"templates": [
+                {"package": "a.example/app", "name": "x", "text": "t", "path": "etc/x", "mode": 384, "owner": "app", "group": "daemon"},
+            ]})],
+            &[],
+            json!({
+                "repositories": [],
+                "packages": [],
+                "templates": [
+                    {"package": "a.example/app", "name": "x", "text": "t", "path": "etc/x", "mode": 384, "owner": "app", "group": "daemon"},
+                ],
+            }),
+            "amends \"orbital:/treefile.pkl\"\n\nrepositories {}\n\npackages {}\n\n\
+             templates {\n  new {\n    package = \"a.example/app\"\n    name = \"x\"\n    \
+             path = \"etc/x\"\n    mode = 0o600\n    owner = \"app\"\n    group = \"daemon\"\n    \
+             text = \"t\"\n  }\n}\n",
+            &[[
+                "template",
+                "a.example/app:x",
+                "",
+                "{\"group\":\"daemon\",\"mode\":384,\"owner\":\"app\",\"path\":\"etc/x\",\"text\":\"t\"}",
+            ]],
+        ),
+        // what a Treefile may not say of a template: what is given by
+        // where its file is has nowhere to be read from here
+        refused(
+            "a-template-with-neither-its-text-nor-its-file",
+            vec![json!({"templates": [{"package": "a.example/app", "name": "x"}]})],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-template-with-both-its-text-and-its-file",
+            vec![
+                json!({"templates": [{"package": "a.example/app", "name": "x", "text": "t", "source": "x.otpl"}]}),
+            ],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-template-by-a-file-with-nowhere-to-read-it",
+            vec![
+                json!({"templates": [{"package": "a.example/app", "name": "x", "source": "x.otpl"}]}),
+            ],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-template-by-a-file-that-is-not-beside",
+            vec![
+                json!({"templates": [{"package": "a.example/app", "name": "x", "source": "../x.otpl"}]}),
+            ],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-template-of-a-package-without-its-publisher",
+            vec![json!({"templates": [{"package": "app", "name": "x", "text": "t"}]})],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-template-with-a-name-that-is-none",
+            vec![
+                json!({"templates": [{"package": "a.example/app", "name": "a name", "text": "t"}]}),
+            ],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-template-said-twice",
+            vec![json!({"templates": [
+                {"package": "a.example/app", "name": "x", "text": "t"},
+                {"package": "a.example/app", "name": "x", "text": "u"},
+            ]})],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-template-with-a-mode-that-is-none",
+            vec![
+                json!({"templates": [{"package": "a.example/app", "name": "x", "text": "t", "mode": 4096}]}),
+            ],
+            "invalid-treefile",
+        ),
+        // the bits that make what is written run as its owner are not a
+        // Treefile's to set: 0o1000 is the least of them
+        refused(
+            "a-template-that-would-set-more-than-its-permissions",
+            vec![
+                json!({"templates": [{"package": "a.example/app", "name": "x", "text": "t", "mode": 512}]}),
+            ],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-template-with-something-more",
+            vec![
+                json!({"templates": [{"package": "a.example/app", "name": "x", "text": "t", "more": 1}]}),
+            ],
+            "invalid-treefile",
+        ),
         // the tree's own namespaces are not a Treefile's to say
         refused(
             "the-namespace-of-the-tree-is-not-said",
