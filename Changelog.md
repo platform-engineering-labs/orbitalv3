@@ -3,6 +3,25 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.17.0 - 2026-12-31
+
+Changed:
+
+- **Repositories use [ostore](https://github.com/platform-engineering-labs/ostore) `v0.1.0`
+  directly for storage**, replacing the crate's own filesystem, memory, HTTPS, S3, Google
+  Cloud Storage and Azure Blob Storage implementations.
+  - `orbital::ostore` is re-exported under the `repository` feature, and `Repository`,
+    `tree::Backends`, `engine::Online`, `engine::Counted` and `ops bootstrap publish` take
+    `ostore::Source` and `ostore::Store` directly.
+  - `repository::{Source, Store, MemoryStore, FsStore, HttpSource, HttpAuth, S3Store,
+    S3Credentials, GcsStore, GcsCredentials, AzureStore, AzureCredentials, ObjectKey, Prefix,
+    Object, Got, Tag, When, Wrote, Size}` are removed; use `orbital::ostore` instead.
+    `repository::{marker_key, metadata_key, archive_key, is_archive, platform_prefix,
+    CACHE_IMMUTABLE, CACHE_MUTABLE}` remain for orbital's own object keys and `Cache-Control`
+    values.
+  - `Error::Ostore` wraps `ostore::Error` and exposes its error codes directly (for example
+    `invalid-store` when opening a bucket whose feature is not enabled).
+
 ## v0.16.0 - 2026-12-31
 
 Added:
