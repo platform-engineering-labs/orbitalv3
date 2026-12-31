@@ -741,11 +741,11 @@ impl<R: std::io::Read + std::io::Seek> Contents for AsInstalled<R> {
 
 /// Orbital on one tree.
 pub struct Orbital {
-    tree: Tree,
+    pub(super) tree: Tree,
     /// What reaches outside the tree: the one that was given, or the
     /// standard one, made the first time something has to reach outside.
     remote: OnceCell<Box<dyn Remote>>,
-    chooser: RefCell<Option<Box<dyn Chooser>>>,
+    pub(super) chooser: RefCell<Option<Box<dyn Chooser>>>,
     clock: Box<dyn Fn() -> OffsetDateTime>,
     /// Where the registry of trees is, where it is not the user's.
     registry: Option<PathBuf>,
@@ -971,9 +971,43 @@ impl Orbital {
     pub fn repair(&mut self, names: &[Reference]) -> Result<Repaired> {
         self.tree.writable()?;
         let issues = self.verify(names)?;
+        // What a template wrote is put right by configuring its package
+        // again, once the package's own files are as they are to be: the
+        // template is one of them.
+        let (written, issues): (Vec<Issue>, Vec<Issue>) = issues
+            .into_iter()
+            .partition(|issue| issue.kind == Some(crate::tree::Kind::Template));
+        let mut done = self.repair_files(&issues)?;
+        let mut packages: Vec<PackageName> =
+            written.iter().map(|issue| issue.package.clone()).collect();
+        packages.sort();
+        packages.dedup();
+        for package in packages {
+            let name = Reference {
+                publisher: Some(package.publisher.clone()),
+                name: package.name.clone(),
+            };
+            let theirs = written.iter().filter(|issue| issue.package == package);
+            match self.configure(&[name]) {
+                Ok(_) => done.repaired.extend(theirs.cloned()),
+                Err(error) => done
+                    .unrepaired
+                    .extend(theirs.map(|issue| crate::tree::Unrepaired {
+                        issue: issue.clone(),
+                        why: format!("its package could not be configured: {error}"),
+                    })),
+            }
+        }
+        done.repaired.sort();
+        Ok(done)
+    }
+
+    /// Put right what is wrong with the files packages have, from their
+    /// archives: see [`Orbital::repair`].
+    fn repair_files(&mut self, issues: &[Issue]) -> Result<Repaired> {
         let now = (self.clock)();
         let (tree, remote) = (&self.tree, Lazy(&self.remote));
-        tree.repair(&issues, &mut |manifest| {
+        tree.repair(issues, &mut |manifest| {
             let got = (|| -> Result<Box<dyn Contents>> {
                 let id = manifest.header().id()?;
                 let obtained = obtain(tree, &remote, &[id], now)?;
@@ -1510,7 +1544,7 @@ fn forget(registered: Option<(Registry, crate::Name)>) -> Result<()> {
 }
 
 /// The chooser, to ask.
-fn chooser_of(chooser: &mut Option<Box<dyn Chooser>>) -> Option<&mut dyn Chooser> {
+pub(super) fn chooser_of(chooser: &mut Option<Box<dyn Chooser>>) -> Option<&mut dyn Chooser> {
     match chooser {
         Some(chooser) => Some(&mut **chooser),
         None => None,

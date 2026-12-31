@@ -407,9 +407,17 @@ fn a_package_is_built_signed_and_published() {
     // what is beside the Opkgfile, in dist, is what goes in
     std::fs::create_dir_all(home.path().join("pkg/dist/bin")).unwrap();
     std::fs::write(home.path().join("pkg/dist/bin/hello"), "echo hello\n").unwrap();
+    // and a template, which is a file of the package and is written to a
+    // path that nothing is at
+    std::fs::create_dir_all(home.path().join("pkg/dist/share")).unwrap();
+    std::fs::write(
+        home.path().join("pkg/dist/share/hello.conf.otpl"),
+        "greeting = <%= cfg.hello.greeting %>\n",
+    )
+    .unwrap();
     std::fs::write(
         home.path().join("pkg/Opkgfile"),
-        "amends \"orbital:/opkg.pkl\"\n\nimport \"pkl:semver\"\n\nname = \"hello\"\nversion = semver.Version(\"1.0.0\")\npublisher = \"a.example\"\n",
+        "amends \"orbital:/opkg.pkl\"\n\nimport \"pkl:semver\"\nimport \"orbital:/action.pkl\"\n\nname = \"hello\"\nversion = semver.Version(\"1.0.0\")\npublisher = \"a.example\"\nactions {\n  new action.Template { path = \"etc/hello.conf\"; name = \"hello.conf\"; source = \"share/hello.conf.otpl\" }\n}\n",
     )
     .unwrap();
     let built = ops(
@@ -482,11 +490,31 @@ fn a_package_is_built_signed_and_published() {
             .iter()
             .any(|one| one["path"] == "bin/hello")
     );
+    // a template is listed with its name and the file it is made from
+    let template = contents["contents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["kind"] == "template")
+        .unwrap();
+    assert_eq!(template["path"], "etc/hello.conf");
+    assert_eq!(template["name"], "hello.conf");
+    assert_eq!(template["source"], "share/hello.conf.otpl");
+    let listed = ops(home.path(), &["opkg", "contents", archive]).out;
+    assert!(
+        listed
+            .lines()
+            .any(|line| line == "template etc/hello.conf hello.conf <- share/hello.conf.otpl"),
+        "{listed}"
+    );
     assert_eq!(
         ops(home.path(), &["opkg", "extract", archive, "-o", &at("x")]).code,
         0
     );
     assert!(home.path().join("x/bin/hello").is_file());
+    // and is not written by extracting, which configures nothing
+    assert!(home.path().join("x/share/hello.conf.otpl").is_file());
+    assert!(!home.path().join("x/etc").exists());
 
     // a repository in a directory: made, published to, checked and changed
     assert_eq!(
@@ -1339,6 +1367,37 @@ packages {{}}
     assert_eq!(config()["history"], 4);
     assert_eq!(apply(&["--history", "9"]).code, 0);
     assert_eq!(config()["history"], 9);
+
+    // The tree is configured when that is asked for, and after what is
+    // applied with --configure. Here no package has a template, so nothing
+    // is written: what is said of it, to a program and to a person.
+    for args in [
+        &["configure"][..],
+        &["plan", "configure"],
+        &["configure", "nothing"],
+    ] {
+        let mut whole = vec!["--json", "--tree", tree];
+        whole.extend_from_slice(args);
+        let ran = ops(home.path(), &whole);
+        match args.last() {
+            // a package that is not installed is not configured
+            Some(&"nothing") => {
+                assert_eq!(ran.code, 1, "{args:?}");
+                assert_eq!(json(&ran)["error"]["code"], "not-installed");
+            }
+            _ => {
+                assert_eq!(ran.code, 0, "{args:?}: {}", ran.err);
+                assert_eq!(json(&ran), serde_json::json!({"configured": []}));
+            }
+        }
+    }
+    let said = ops(home.path(), &["--tree", tree, "configure"]);
+    assert!(said.out.contains("Nothing to configure"), "{}", said.out);
+    let after = alone(&["--configure"]);
+    assert_eq!(after.code, 0, "{}{}", after.out, after.err);
+    assert_eq!(json(&after)["configured"], serde_json::json!([]));
+    // and only what configured says what it wrote
+    assert!(json(&alone(&[])).get("configured").is_none());
 
     // a tree that has no intent, and no tree at all, have none to apply
     let other = home.path().join("other");

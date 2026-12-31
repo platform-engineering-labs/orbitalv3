@@ -84,6 +84,20 @@ fn build_needing(
     key: &PrivateKey,
     needs: &[&str],
 ) -> PathBuf {
+    build_with(dir, publisher, short, on, key, needs, &|_| {})
+}
+
+/// Build a package that has more: what `more` gives its builder, after the
+/// program every package of the tests has.
+fn build_with(
+    dir: &Path,
+    publisher: &str,
+    short: &str,
+    on: &str,
+    key: &PrivateKey,
+    needs: &[&str],
+    more: &dyn Fn(&mut Builder),
+) -> PathBuf {
     let (name, version) = short.split_once('@').unwrap();
     let id: Id = format!("{publisher}/{name}@{version}_{BUILT}")
         .parse()
@@ -119,6 +133,7 @@ fn build_needing(
             Contents::Bytes(format!("{name} {version}").into_bytes()),
         )
         .unwrap();
+    more(&mut builder);
     let (_, path) = builder.write_into(dir).unwrap();
     let mut signed = Vec::new();
     Archive::open(File::open(&path).unwrap())
@@ -168,6 +183,25 @@ impl Outside {
         let dir = self.dir.get_or_insert_with(|| tempfile::tempdir().unwrap());
         let key = &self.keys[publisher];
         let archive = build_needing(dir.path(), publisher, short, on, key, needs);
+        let store = &self.stores[&format!("{publisher}/main")];
+        Repository::new(store, format!("{publisher}/main").parse().unwrap())
+            .publish(&[archive], &[stable()], 0)
+            .unwrap();
+    }
+}
+
+impl Outside {
+    /// Publish a package that has more: see [`build_with`].
+    fn publish_with(
+        &mut self,
+        publisher: &str,
+        short: &str,
+        on: &str,
+        more: &dyn Fn(&mut Builder),
+    ) {
+        let dir = self.dir.get_or_insert_with(|| tempfile::tempdir().unwrap());
+        let key = &self.keys[publisher];
+        let archive = build_with(dir.path(), publisher, short, on, key, &[], more);
         let store = &self.stores[&format!("{publisher}/main")];
         Repository::new(store, format!("{publisher}/main").parse().unwrap())
             .publish(&[archive], &[stable()], 0)
@@ -2237,6 +2271,489 @@ packages {{
             open().with_intent(&asked).unwrap_err().code(),
             "invalid-treefile"
         );
+    }
+
+    /// A package with templates, which are files of it: one that writes
+    /// what the tree was told, and one that writes what the machine is.
+    fn with_templates(outside: &mut Outside, short: &str, server: &str) {
+        let server = server.to_string();
+        outside.publish_with("a.example", short, "linux-arm64", &move |builder| {
+            let owner = || "root".parse().unwrap();
+            let file = |builder: &mut Builder, path: &str, text: &str| {
+                builder
+                    .file(
+                        path.parse().unwrap(),
+                        owner(),
+                        owner(),
+                        "0644".parse().unwrap(),
+                        Contents::Bytes(text.as_bytes().to_vec()),
+                    )
+                    .unwrap();
+            };
+            let template = |builder: &mut Builder, name: &str, path: &str, source: &str, mode: &str| {
+                builder
+                    .template(
+                        path.parse().unwrap(),
+                        owner(),
+                        owner(),
+                        mode.parse().unwrap(),
+                        name.to_string(),
+                        source.parse().unwrap(),
+                    )
+                    .unwrap();
+            };
+            file(builder, "share/conf/server.conf.otpl", &server);
+            file(
+                builder,
+                "share/conf/machine.otpl",
+                "<%= pkg.publisher %>/<%= pkg.name %> <%= pkg.version %> on <%= tree.os %>-<%= tree.arch %>\n\
+                 cores <%= sys.cores_usable %> of <%= sys.cores %>, in <%= tree.root %>\n",
+            );
+            template(builder, "server.conf", "etc/conf/server.conf", "share/conf/server.conf.otpl", "0640");
+            template(builder, "machine", "etc/conf/machine", "share/conf/machine.otpl", "0644");
+        });
+    }
+
+    /// A tree is configured: the templates of its packages are evaluated
+    /// with what the tree was told, and what they come to is written, is
+    /// the package's, and goes when the package does.
+    #[test]
+    fn a_tree_is_configured_and_what_is_written_is_its_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let mut outside = publisher_only();
+        with_templates(
+            &mut outside,
+            "conf@1.0.0",
+            "listen <%= cfg.app.port %>;\n<% for (host in cfg.app.hostnames) { %>\nserver_name <%= host %>;\n<% } %>\nchannel <%= tree.properties.channel ?? \"none\" %>\n",
+        );
+        let outside = std::rc::Rc::new(outside);
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Orbital::at(root.clone()).remote(remote).clock(now)
+        };
+        let write = |name: &str, text: &str| -> PathBuf {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let treefile = |packages: &str, config: &str| {
+            write(
+                "Treefile",
+                &format!(
+                    "extends \"orbital:/treefile.pkl\"\n\nproperties: Given\nclass Given {{\n  channel: String? = \"stable\"\n}}\n\n\
+                     os = \"linux\"\narch = \"arm64\"\n\
+                     repositories {{\n  new {{\n    address = \"https://r.example/a.example/main\"\n    channels {{ \"stable\" }}\n  }}\n}}\n\
+                     packages {{\n{packages}}}\nconfig {{\n{config}}}\n"
+                ),
+            )
+        };
+        let apply = |path: &Path| {
+            let asked = orbital::engine::Asked {
+                files: vec![orbital::engine::TreefileAt::at(path)],
+                ..Default::default()
+            };
+            let (mut orbital, outcome) = open().with_intent(&asked).unwrap();
+            orbital.refresh().unwrap();
+            let proposal = orbital.propose_outcome(&outcome).unwrap();
+            orbital.apply(&proposal).unwrap();
+            orbital
+        };
+        let said = |written: &[orbital::engine::Written]| -> Vec<String> {
+            written
+                .iter()
+                .map(|one| format!("{} {} {} {}", one.package, one.name, one.path, one.changed))
+                .collect()
+        };
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).ok();
+
+        // Applied, the base is built: the templates are in the tree, as the
+        // files they are, and nothing is written from them.
+        let file = treefile(
+            "  \"a.example/conf\"\n  \"a.example/app\"\n",
+            "  [\"app\"] {\n    port = 8443\n    hostnames { \"a.example\"; \"b.example\" }\n  }\n",
+        );
+        let mut orbital = apply(&file);
+        assert!(read("share/conf/server.conf.otpl").is_some());
+        assert_eq!(read("etc/conf/server.conf"), None);
+        assert_eq!(orbital.tree().state().unwrap().rendered().unwrap(), []);
+
+        // to see what configuring would write writes nothing
+        let would = orbital.plan_configure(&[]).unwrap();
+        assert_eq!(
+            said(&would),
+            [
+                "a.example/conf machine etc/conf/machine true",
+                "a.example/conf server.conf etc/conf/server.conf true"
+            ]
+        );
+        assert_eq!(read("etc/conf/server.conf"), None);
+
+        // Configured, each is written where it says, with what the tree
+        // was told, the package, the tree and the machine.
+        let written = orbital.configure(&[]).unwrap();
+        assert_eq!(said(&written), said(&would));
+        assert_eq!(
+            read("etc/conf/server.conf").unwrap(),
+            "listen 8443;\nserver_name a.example;\nserver_name b.example;\nchannel stable\n"
+        );
+        let machine = read("etc/conf/machine").unwrap();
+        assert!(
+            machine.starts_with("a.example/conf 1.0.0 on linux-arm64\ncores "),
+            "{machine}"
+        );
+        assert!(
+            machine.ends_with(&format!(", in {}\n", root.display())),
+            "{machine}"
+        );
+        // with the mode its template says, without what only root gives
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &str| {
+            std::fs::metadata(root.join(path))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        assert_eq!(mode("etc/conf/server.conf"), 0o640);
+        assert_eq!(mode("etc/conf/machine"), 0o644);
+        // and it is recorded, with what it is
+        let recorded = orbital.tree().state().unwrap().rendered().unwrap();
+        let rows: Vec<String> = recorded
+            .iter()
+            .map(|one| format!("{} {} {}", one.path, one.package, one.name))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "etc/conf/machine a.example/conf machine",
+                "etc/conf/server.conf a.example/conf server.conf"
+            ]
+        );
+        assert_eq!(
+            recorded[1].digest,
+            orbital::opki::Digest::of(read("etc/conf/server.conf").unwrap().as_bytes())
+        );
+        assert_eq!(orbital.tree().rendered_faults().unwrap(), []);
+
+        // again, and nothing is not as it is to be: by a name, the one
+        let again = orbital.configure(&[named("conf")]).unwrap();
+        assert!(again.iter().all(|one| !one.changed), "{again:?}");
+        // a package with no template has nothing to configure
+        assert_eq!(orbital.configure(&[named("app")]).unwrap(), []);
+        assert_eq!(
+            orbital.configure(&[named("nothing")]).unwrap_err().code(),
+            "not-installed"
+        );
+
+        // What was changed by hand, and what is gone, is found: and is
+        // written over when the tree is configured.
+        std::fs::write(root.join("etc/conf/server.conf"), "by hand\n").unwrap();
+        std::fs::remove_file(root.join("etc/conf/machine")).unwrap();
+        let faults: Vec<String> = orbital
+            .tree()
+            .rendered_faults()
+            .unwrap()
+            .iter()
+            .map(|(was, fault)| format!("{} {fault:?}", was.path))
+            .collect();
+        assert_eq!(
+            faults,
+            ["etc/conf/machine Missing", "etc/conf/server.conf Contents"]
+        );
+        // verifying the tree says so, for the package and by its name
+        let found = |orbital: &Orbital, names: &[orbital::Reference]| -> Vec<String> {
+            orbital
+                .verify(names)
+                .unwrap()
+                .iter()
+                .map(|issue| {
+                    format!(
+                        "{} {} {} {}",
+                        issue.package,
+                        issue.path,
+                        issue.kind.map_or("-", |kind| kind.as_str()),
+                        issue.fault.code()
+                    )
+                })
+                .collect()
+        };
+        let wrong = [
+            "a.example/conf etc/conf/machine template missing",
+            "a.example/conf etc/conf/server.conf template contents",
+        ];
+        assert_eq!(found(&orbital, &[]), wrong);
+        assert_eq!(found(&orbital, &[named("conf")]), wrong);
+        assert_eq!(found(&orbital, &[named("app")]), [] as [&str; 0]);
+        // and repairing it writes them again, from their templates
+        let repaired = orbital.repair(&[]).unwrap();
+        assert_eq!(repaired.unrepaired, []);
+        assert_eq!(repaired.repaired.len(), 2);
+        assert_eq!(found(&orbital, &[]), [] as [&str; 0]);
+        // a template that is gone is put back from its package first, and
+        // what it writes is then written
+        std::fs::remove_file(root.join("share/conf/machine.otpl")).unwrap();
+        std::fs::remove_file(root.join("etc/conf/machine")).unwrap();
+        assert_eq!(orbital.configure(&[]).unwrap_err().code(), "invalid-tree");
+        let repaired = orbital.repair(&[]).unwrap();
+        assert_eq!(repaired.unrepaired, []);
+        assert!(read("etc/conf/machine").is_some());
+        assert!(read("share/conf/machine.otpl").is_some());
+        assert!(
+            read("etc/conf/server.conf")
+                .unwrap()
+                .starts_with("listen 8443;")
+        );
+        assert_eq!(orbital.tree().rendered_faults().unwrap(), []);
+
+        // What the tree is told changes what is written, when it is
+        // configured again and not before.
+        orbital
+            .set(
+                "app",
+                &orbital::tree::Setting {
+                    name: "port".to_string(),
+                    kind: "Int".to_string(),
+                    value: "9000".to_string(),
+                },
+            )
+            .unwrap();
+        assert!(
+            read("etc/conf/server.conf")
+                .unwrap()
+                .starts_with("listen 8443;")
+        );
+        let written = orbital.configure(&[]).unwrap();
+        assert_eq!(
+            said(&written),
+            [
+                "a.example/conf machine etc/conf/machine false",
+                "a.example/conf server.conf etc/conf/server.conf true"
+            ]
+        );
+        assert!(
+            read("etc/conf/server.conf")
+                .unwrap()
+                .starts_with("listen 9000;")
+        );
+
+        // One template that cannot be evaluated writes nothing: the tree
+        // is as it was, and which template it is and where is said.
+        orbital.unset("app", "hostnames").unwrap();
+        orbital
+            .set(
+                "app",
+                &orbital::tree::Setting {
+                    name: "port".to_string(),
+                    kind: "Int".to_string(),
+                    value: "1".to_string(),
+                },
+            )
+            .unwrap();
+        let before = read("etc/conf/server.conf");
+        let error = orbital.configure(&[]).unwrap_err();
+        assert_eq!(error.code(), "pkl");
+        let why = error.to_string();
+        assert!(
+            why.contains("share/conf/server.conf.otpl of a.example/conf"),
+            "{why}"
+        );
+        assert!(why.contains("(line 2)"), "{why}");
+        assert_eq!(read("etc/conf/server.conf"), before);
+        assert_eq!(orbital.plan_configure(&[]).unwrap_err().code(), "pkl");
+        // What would stop a file being written is found before any is
+        // written: so the tree is as it was, and what is recorded of it is
+        // what is there.
+        orbital
+            .set(
+                "app",
+                &orbital::tree::Setting {
+                    name: "hostnames".to_string(),
+                    kind: "other".to_string(),
+                    value: "[]".to_string(),
+                },
+            )
+            .unwrap();
+        let recorded = orbital.tree().state().unwrap().rendered().unwrap();
+        let was = read("etc/conf/machine");
+        std::fs::remove_file(root.join("etc/conf/server.conf")).unwrap();
+        std::fs::create_dir(root.join("etc/conf/server.conf")).unwrap();
+        let error = orbital.configure(&[]).unwrap_err();
+        assert_eq!(error.code(), "invalid-tree");
+        assert!(
+            error.to_string().contains("a directory is there"),
+            "{error}"
+        );
+        assert_eq!(read("etc/conf/machine"), was);
+        assert_eq!(
+            orbital.tree().state().unwrap().rendered().unwrap(),
+            recorded
+        );
+        std::fs::remove_dir(root.join("etc/conf/server.conf")).unwrap();
+        // and with it out of the way, it is written
+        orbital.configure(&[]).unwrap();
+        assert!(
+            read("etc/conf/server.conf")
+                .unwrap()
+                .starts_with("listen 1;")
+        );
+        // a tree that was opened to read is not configured
+        drop(orbital);
+        let reader = open().open().unwrap();
+        assert_eq!(reader.plan_configure(&[named("app")]).unwrap(), []);
+        drop(reader);
+
+        // What a template wrote goes when its package does, and so does
+        // what is recorded of it.
+        let file = treefile("  \"a.example/app\"\n", "");
+        let orbital = apply(&file);
+        assert_eq!(read("etc/conf/server.conf"), None);
+        assert_eq!(read("etc/conf/machine"), None);
+        assert_eq!(read("share/conf/server.conf.otpl"), None);
+        assert_eq!(orbital.tree().state().unwrap().rendered().unwrap(), []);
+    }
+
+    /// The path a template writes is its package's from when the package
+    /// is installed: no other package has it, a version that has a file
+    /// there keeps its file, and what was written is known for the
+    /// package's through a version that replaces it.
+    #[test]
+    fn the_path_a_template_writes_is_its_packages_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let mut outside = publisher_only();
+        with_templates(&mut outside, "conf@1.0.0", "listen <%= pkg.version %>;\n");
+        // a version that has a file where the one before wrote, and writes
+        // the other still
+        outside.publish_with("a.example", "conf@2.0.0", "linux-arm64", &|builder| {
+            let owner = || "root".parse().unwrap();
+            for (path, text) in [
+                ("etc/conf/server.conf", "a file of the package\n"),
+                (
+                    "share/conf/machine.otpl",
+                    "<%= pkg.name %> <%= pkg.version %>\n",
+                ),
+            ] {
+                builder
+                    .file(
+                        path.parse().unwrap(),
+                        owner(),
+                        owner(),
+                        "0644".parse().unwrap(),
+                        Contents::Bytes(text.as_bytes().to_vec()),
+                    )
+                    .unwrap();
+            }
+            builder
+                .template(
+                    "etc/conf/machine".parse().unwrap(),
+                    owner(),
+                    owner(),
+                    "0644".parse().unwrap(),
+                    "machine".to_string(),
+                    "share/conf/machine.otpl".parse().unwrap(),
+                )
+                .unwrap();
+        });
+        // and a package of another's that has a file where a template writes
+        outside.publish_with("a.example", "grab@1.0.0", "linux-arm64", &|builder| {
+            let owner = || "root".parse().unwrap();
+            builder
+                .file(
+                    "etc/conf/machine".parse().unwrap(),
+                    owner(),
+                    owner(),
+                    "0644".parse().unwrap(),
+                    Contents::Bytes(b"another's\n".to_vec()),
+                )
+                .unwrap();
+        });
+        let outside = std::rc::Rc::new(outside);
+        let open = || {
+            let remote = Box::new(Shared(outside.clone()));
+            Orbital::at(root.clone()).remote(remote).clock(now)
+        };
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).ok();
+        let package =
+            |short: &str| InstallTarget::Package(format!("a.example/{short}").parse().unwrap());
+
+        let file = treefile(dir.path(), &[], "");
+        let mut orbital = open().with_treefile(&file).unwrap();
+        orbital.refresh().unwrap();
+        orbital.install(&[package("conf@1.0.0")]).unwrap();
+        // whose the path is is known before anything is written there
+        let whose: Vec<String> = orbital
+            .tree()
+            .state()
+            .unwrap()
+            .owners(&"etc/conf/machine".parse().unwrap())
+            .unwrap()
+            .iter()
+            .map(|(name, kind)| format!("{name} {kind}"))
+            .collect();
+        assert_eq!(whose, ["a.example/conf template"]);
+        // and another package that has a file there is not installed,
+        // written or not
+        assert_eq!(
+            orbital.install(&[package("grab")]).unwrap_err().code(),
+            "clash"
+        );
+        orbital.configure(&[]).unwrap();
+        assert_eq!(
+            orbital.install(&[package("grab")]).unwrap_err().code(),
+            "clash"
+        );
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("listen 1.0.0;\n")
+        );
+        assert_eq!(
+            read("etc/conf/machine").unwrap().lines().next(),
+            Some("a.example/conf 1.0.0 on linux-arm64")
+        );
+
+        // A version that has a file where the one before wrote keeps its
+        // file. What the one before wrote where this one writes still is
+        // there, as it was written, and is recorded of this one.
+        orbital.update(&[named("conf")]).unwrap();
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("a file of the package\n")
+        );
+        assert_eq!(
+            read("etc/conf/machine").unwrap().lines().next(),
+            Some("a.example/conf 1.0.0 on linux-arm64")
+        );
+        let recorded: Vec<String> = orbital
+            .tree()
+            .state()
+            .unwrap()
+            .rendered()
+            .unwrap()
+            .iter()
+            .map(|one| format!("{} {} {}", one.path, one.package, one.name))
+            .collect();
+        assert_eq!(recorded, ["etc/conf/machine a.example/conf machine"]);
+        assert_eq!(orbital.verify(&[]).unwrap(), []);
+        // configured, it is this version's
+        orbital.configure(&[]).unwrap();
+        assert_eq!(read("etc/conf/machine").as_deref(), Some("conf 2.0.0\n"));
+        assert_eq!(
+            read("etc/conf/server.conf").as_deref(),
+            Some("a file of the package\n")
+        );
+
+        // And what was written goes with the package, though the package
+        // was replaced since it was written and has not been configured.
+        orbital.install(&[package("conf@1.0.0")]).unwrap();
+        assert!(read("etc/conf/machine").is_some());
+        orbital.remove(&[named("conf")], Dependents::Keep).unwrap();
+        assert_eq!(read("etc/conf/machine"), None);
+        assert_eq!(read("etc/conf/server.conf"), None);
+        assert_eq!(orbital.tree().state().unwrap().rendered().unwrap(), []);
+        // and the path is another's to have
+        orbital.install(&[package("grab")]).unwrap();
+        assert_eq!(read("etc/conf/machine").as_deref(), Some("another's\n"));
     }
 
     #[test]

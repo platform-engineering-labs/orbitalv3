@@ -304,6 +304,10 @@ impl<R: Read + Seek> Archive<R> {
         // written to would keep its own contents out.
         let mut directories = Vec::new();
         for action in manifest.contents() {
+            // written when a tree is configured, and not from an archive
+            if matches!(action, Action::Template(_)) {
+                continue;
+            }
             let Some(path) = action.path() else { continue };
             let place = dest.join(path.as_str());
             if let Some(parent) = place.parent() {
@@ -325,7 +329,7 @@ impl<R: Read + Seek> Archive<R> {
                 Action::SymLink(link) => {
                     symlink(link.target.as_str(), &place).map_err(io_at(&place))?
                 }
-                Action::Signature(_) => {}
+                Action::Template(_) | Action::Signature(_) => {}
             }
         }
         for (place, mode) in directories.into_iter().rev() {

@@ -43,6 +43,13 @@ fn link(path: &str) -> String {
     )
 }
 
+/// A template called `name`, written to `path` from the file at `source`.
+fn template(path: &str, name: &str, source: &str) -> String {
+    format!(
+        r#"{{"type":"Template","path":"{path}","owner":"root","group":"admin","mode":"0644","name":"{name}","source":"{source}"}}"#
+    )
+}
+
 /// A file action that says its contents are `contents`, at `offset` in the
 /// payload and taking `csize` bytes there.
 fn file(path: &str, contents: &[u8], offset: u64, csize: u64) -> String {
@@ -260,6 +267,32 @@ mod format {
 
         let (manifest, bytes) = package(&[], &[dir("var"), link("current")]);
         case("no-files", bytes, Outcome::ok(&manifest, &[]));
+
+        // a template has nothing in the payload: the file it is made from has
+        let files: &[(&str, &[u8])] = &[
+            ("bin/ops", ops),
+            ("share/ops.conf.otpl", b"port = <%= cfg.ops.port %>\n"),
+        ];
+        let (manifest, bytes) = package(
+            files,
+            &[
+                dir("etc"),
+                template("etc/ops.conf", "ops.conf", "share/ops.conf.otpl"),
+            ],
+        );
+        case("a-template", bytes, Outcome::ok(&manifest, files));
+
+        // an archive is not opened with a manifest that breaks a template's rules
+        let (manifest, bytes) = package(
+            &[("bin/ops", ops)],
+            &[template("etc/ops.conf", "ops.conf", "share/ops.conf.otpl")],
+        );
+        assert!(manifest.contains(r#""type":"Template""#));
+        case(
+            "a-template-of-no-file",
+            bytes,
+            Outcome::err("invalid-manifest"),
+        );
 
         let (manifest, bytes) = package(&[], &[]);
         case("no-actions", bytes, Outcome::ok(&manifest, &[]));
@@ -761,6 +794,15 @@ mod building {
                     "SymLink {} {}:{} -> {}",
                     link.path, link.owner, link.group, link.target
                 ),
+                Action::Template(template) => format!(
+                    "Template {} {}:{} {} {} <- {}",
+                    template.path,
+                    template.owner,
+                    template.group,
+                    template.mode,
+                    template.name,
+                    template.source
+                ),
                 Action::Signature(_) => unreachable!(),
             })
             .collect()
@@ -1205,6 +1247,115 @@ mod building {
         let missing =
             Builder::new(header()).add_tree(&root.path().join("nowhere"), &Defaults::default());
         assert!(matches!(missing, Err(Error::InvalidSource(_))));
+    }
+
+    #[test]
+    fn a_template_is_added_with_the_file_it_is_made_from() {
+        let root: orbital::Owner = "root".parse().unwrap();
+        let mode = "0640".parse().unwrap();
+        let template = |builder: &mut Builder, path: &str, name: &str, source: &str| {
+            builder.template(
+                path.parse().unwrap(),
+                root.clone(),
+                root.clone(),
+                mode,
+                name.to_string(),
+                source.parse().unwrap(),
+            )
+        };
+        let file = |builder: &mut Builder, path: &str| {
+            builder
+                .file(
+                    path.parse().unwrap(),
+                    root.clone(),
+                    root.clone(),
+                    mode,
+                    Contents::Bytes(b"port = <%= cfg.ops.port %>\n".to_vec()),
+                )
+                .unwrap()
+        };
+
+        // the file may be added after the template that names it
+        let mut builder = Builder::new(header());
+        template(
+            &mut builder,
+            "etc/ops.conf",
+            "ops.conf",
+            "share/ops.conf.otpl",
+        )
+        .unwrap();
+        file(&mut builder, "share/ops.conf.otpl");
+        let (manifest, bytes) = built(builder);
+        assert_eq!(
+            listing(&manifest),
+            [
+                "Template etc/ops.conf root:root 0640 ops.conf <- share/ops.conf.otpl",
+                "File share/ops.conf.otpl root:root 0640 27",
+            ]
+        );
+        let mut archive = Archive::open(Cursor::new(&bytes)).unwrap();
+        assert_eq!(archive.manifest(), &manifest);
+        archive.check_contents().unwrap();
+        // it has no contents to read
+        let read = archive.read_file(&"etc/ops.conf".parse().unwrap(), &mut Vec::new());
+        assert!(matches!(read, Err(Error::NoSuchFile(_))), "{read:?}");
+
+        // a name that is not one
+        for name in ["", "etc/ops.conf", "ops conf", &"a".repeat(65)] {
+            let mut builder = Builder::new(header());
+            let added = template(&mut builder, "etc/ops.conf", name, "share/ops.conf.otpl");
+            assert!(matches!(added, Err(Error::InvalidAction(_))), "{name:?}");
+        }
+        // a path that something is at
+        let mut builder = Builder::new(header());
+        file(&mut builder, "etc/ops.conf");
+        let added = template(&mut builder, "etc/ops.conf", "ops.conf", "etc/ops.conf");
+        assert!(matches!(added, Err(Error::InvalidManifest(_))), "{added:?}");
+        // a source that is no file of the package, said before anything is written
+        let mut builder = Builder::new(header());
+        template(
+            &mut builder,
+            "etc/ops.conf",
+            "ops.conf",
+            "share/ops.conf.otpl",
+        )
+        .unwrap();
+        let mut bytes = Vec::new();
+        let written = builder.write(&mut bytes);
+        assert!(
+            matches!(written, Err(Error::InvalidManifest(_))),
+            "{written:?}"
+        );
+        assert!(bytes.is_empty());
+        // two of one name
+        let mut builder = Builder::new(header());
+        file(&mut builder, "share/ops.conf.otpl");
+        template(
+            &mut builder,
+            "etc/a.conf",
+            "ops.conf",
+            "share/ops.conf.otpl",
+        )
+        .unwrap();
+        template(
+            &mut builder,
+            "etc/b.conf",
+            "ops.conf",
+            "share/ops.conf.otpl",
+        )
+        .unwrap();
+        let written = builder.write(&mut Vec::new());
+        assert!(
+            matches!(written, Err(Error::InvalidManifest(_))),
+            "{written:?}"
+        );
+
+        // a directory that has something where a template is written to
+        let found = tree();
+        let mut builder = Builder::new(header());
+        template(&mut builder, "share/empty", "empty", "bin/ops").unwrap();
+        let added = builder.add_tree(found.path(), &Defaults::default());
+        assert!(matches!(added, Err(Error::InvalidSource(_))), "{added:?}");
     }
 
     fn spec(actions: Vec<Declared>) -> Spec {

@@ -129,6 +129,8 @@ with a build time, that build (`EXQ`).
   and sticky bits.
 - **A symlink target** is 1 to 4096 bytes with no control character. It is not checked further: it
   may be absolute, and may lead out of the tree.
+- **A template's name** is 1 to 64 characters, each an ASCII letter, a digit, `-`, `_` or `.`.
+  Another is `invalid-action`.
 
 ### Actions
 
@@ -139,6 +141,7 @@ An action is one thing a package contains.
 | `Dir` | `path`, `owner`, `group`, `mode` |
 | `File` | `path`, `owner`, `group`, `mode`, `digest`, `offset`, `csize`, `size` |
 | `SymLink` | `path`, `owner`, `group`, `target` |
+| `Template` | `path`, `owner`, `group`, `mode`, `name`, `source` |
 | `Signature` | `v`, `alg`, `key_id`, `signed_at`, `header`, `manifest` |
 
 - **`digest`** is the digest of the file's contents, in opki's form: `sha512:` and 128 lowercase hex
@@ -146,7 +149,16 @@ An action is one thing a package contains.
 - **`offset`, `csize` and `size`** are where the file's contents sit in the package's payload, how
   many bytes they take there, and how many bytes the file has. Each is a whole number that fits in
   64 bits unsigned.
+- **A `Template`** is a file that is written when a tree is configured, and not when the package
+  is installed. Its `path` is where what is written goes, with that `owner`, `group` and `mode`.
+  Its `name` is what the template is called, and its `source` is the path of the file of the
+  same package that is the template. It has nothing in the payload. A template is named
+  `.otpl`, as `share/app/server.conf.otpl` is, which writes `etc/app/server.conf`: that is how
+  they are named, and no rule holds a source to it.
 - **The fields of a `Signature`** are described under Signatures.
+- **A type that is none of these is `invalid-action`.** So an implementation that does not know
+  a `Template` refuses a package that has one, and does not pass it over. The format version is
+  1 with and without one.
 
 ### Headers
 
@@ -179,12 +191,18 @@ A header describes a package without its contents.
 
 A manifest is a header and a list of actions.
 
-- **Paths are unique.** No two of the `Dir`, `File` and `SymLink` actions have the same path.
+- **Paths are unique.** No two of the `Dir`, `File`, `SymLink` and `Template` actions have the
+  same path. A template's path is the one it is written to.
 - **Paths nest only under directories.** When one action's path is a prefix of another's, ending at
-  a `/`, the first is a `Dir`. A package cannot put a file beneath one of its own files or symlinks.
+  a `/`, the first is a `Dir`. A package cannot put a file beneath one of its own files or symlinks,
+  nor beneath what a template writes.
+- **A template is a file of the package.** The `source` of a `Template` is the path of a `File`
+  of the same manifest. So it is not the template's own path, nor a directory, a symlink or what
+  another template writes. One file may be the source of more than one template.
+- **A template's name is its own.** No two `Template` actions have the same name.
 - **One signature per key.** No two `Signature` actions have the same key id.
-- **Actions have one order:** the `Dir`, `File` and `SymLink` actions by path, compared as bytes,
-  followed by the `Signature` actions by key id.
+- **Actions have one order:** the `Dir`, `File`, `SymLink` and `Template` actions by path,
+  compared as bytes, followed by the `Signature` actions by key id.
 
 ### JSON
 
@@ -469,6 +487,8 @@ them. Installing a package into a tree is another thing, described with trees.
   mode the system gives a new directory.
 - **A directory's mode is set after its contents are written,** so that one without write
   permission still receives them.
+- **Nothing is written for a template,** and no directory is made for one: extracting configures
+  nothing. The file it is made from is written, as every file is.
 - No signature is verified by extracting. That is the caller's step.
 
 ## Building
@@ -491,6 +511,11 @@ author states about it.
     `0755` unless stated.
   - A declared symlink need not be there either. Its target is stated.
   - A declared file must be there, as a regular file: that is where its contents come from.
+  - A declared template has nothing there: its path is written when a tree is configured, and
+    anything at it in the directory is `invalid-source`. Its mode is `0644` unless stated.
+  - A template's source is a file the package has, declared or found. One that is not, in a
+    build restricted to what is declared too, is `invalid-manifest`, and so are two templates of
+    one name. Both are said before anything is compressed.
   - A path is declared once.
 - **Restricted to what is declared,** a build leaves out everything else under the directory.
 - **The version's build time** is given to the build. Nothing in a package is read from a clock
@@ -540,13 +565,15 @@ actions {
 | `summary`, `description` | as in a header | empty |
 | `requirements` | a listing of requirements | none |
 | `metadata` | a mapping of mappings of strings | none |
-| `actions` | a listing of `Dir`, `File` and `SymLink` actions | none |
+| `actions` | a listing of `Dir`, `File`, `SymLink` and `Template` actions | none |
 
 - **The version is a semver value,** not text, and has no build time: the build adds it. A version
   with build metadata (`1.2.3+5`) is `invalid-version`, as everywhere.
 - **A requirement's `name`** is `publisher/name`, or a name alone for a package of the Opkgfile's
   own publisher. Its `operator` is `ANY` when left out.
 - **An action's `mode`** is a number from 0 to `0o7777`, which is how Pkl writes octal.
+- **A `Template`** states its `path`, its `name` and its `source`, and may state its `owner`,
+  `group` and `mode`. Its text is not said in the Opkgfile: it is the file at `source`.
 - **What it is evaluated with** is given by the caller: the platform the package is built for,
   read as `prop:os` and `prop:arch`, and an environment, read as `env:NAME`. A build is given the
   environment it runs in, which is where its version and metadata are usually found: `Options::new`
@@ -1330,20 +1357,24 @@ the tree's database, in the namespace `tree` of `config`: there is no file of it
 ### What is installed
 
 A tree's database, `.ops/state.db`, is a SQLite database with application id 1330795348 and
-version 3, made with the statements of `sql/state.sql`. It is made the first time the tree is
+version 4, made with the statements of `sql/state.sql`. It is made the first time the tree is
 opened to be changed, for everybody to read, and what reads it opens it read-only. It keeps a
 journal beside it while it is being changed, and no log that a reader would write to.
 
-- **A database of version 1 or 2 is a tree's too.** The first has every table but `config`,
-  which version 2 added, and neither has the two tables of a tree's intent, which version 3
-  added.
+- **A database of version 1, 2 or 3 is a tree's too.** The first has every table but
+  `config`, which version 2 added. Neither of those has the two tables of a tree's intent,
+  which version 3 added. None of the three has `rendered`, which version 4 added.
   - Opened to be read, it is read as it is, and has nothing in the tables it lacks: whoever
     reads a tree need not be who may change it.
-  - Opened to be changed, it is made version 3 first, with the statements of
-    `sql/state-1-to-2.sql` and then of `sql/state-2-to-3.sql`, and is then the same as one
-    that was made so.
+  - Opened to be changed, it is made version 4 first, with the statements of
+    `sql/state-1-to-2.sql`, `sql/state-2-to-3.sql` and `sql/state-3-to-4.sql`, each where
+    it is of the version before, and is then the same as one that was made so.
   - Any other version is `unsupported-version`. So an Orbital from before a version does
     not open a tree that a newer one has changed.
+- **What was written when the tree was configured is in `rendered`:** each file a template
+  wrote, by where it is in the tree, with the package whose template it is, the template's
+  name, and the digest of what was written. It goes with its package's row. A package that
+  has a template and no row here for it has not been configured. See "Configuring a tree".
 - **A tree's intent is in `intent` and `intent_layer`.** `intent` has what is said, each a
   kind, a name and a value: `setting` for `os`, `arch`, `security` and `history` where they
   are said, `repository` with the repository as JSON, `package` with what is asked of it,
@@ -1418,7 +1449,8 @@ journal beside it while it is being changed, and no log that a reader would writ
 - **Freezing** is of a package that is installed, and so is saying whether it was asked for:
   either on a package that is not is `not-installed`.
 - **Each path of each package has a row,** with what the package has there: `dir`, `file` or
-  `symlink`. Only the paths a manifest lists are rows.
+  `symlink`. Only the paths a manifest lists are rows. The path of a `Template` is not one:
+  nothing is written there until a tree is configured, which is not built.
 - **Two packages cannot both have a path, unless both have a directory there.** A package also
   has, as directories, the paths above everything it lists, whether or not it lists them. So a
   file or a symlink of one package, where another has something beneath, is a clash too.
@@ -1646,6 +1678,10 @@ fetched again.
 
 ### Putting a package's files in a tree
 
+- **A template is passed over.** What a `Template` writes is written when a tree is configured,
+  which is not built. Until it is, a tree is as though the package had none: nothing is looked
+  for, written, recorded, verified, repaired or taken out at its path, and no directory is made
+  for it. The file it is made from is a file as any other.
 - **Before anything is written, what would stop it is found,** and then nothing is written:
   - where a file or a symlink is to go and there is a directory with something in it:
     `in-the-way`;
@@ -1758,6 +1794,92 @@ it is put right. Nothing of what is installed changes by it, so no transaction r
   - It is not done while a transaction is unfinished, `unfinished-transaction`: what the
     transaction has yet to do would be taken for what is wrong. A tree opened to read is
     `read-only`.
+
+### Configuring a tree
+
+Applying builds the base: packages are fetched, verified and unpacked. Configuring makes
+what was built ready to run. The two are the **phases** of what is done to a tree, and an
+action is of one: a `Dir`, a `File` and a `SymLink` are of applying, and a `Template` is of
+configuring.
+
+- **Configuring is asked for.** Nothing is configured for a package being installed.
+- **It needs the tree and the machine, and nothing else.** No repository is read and
+  nothing is fetched: a template is a file the package installed. So a tree is built on one
+  machine and configured on another.
+- **A template** is text with Pkl in it, in a file named `.otpl`, which nothing holds it
+  to.
+
+  | Written | Is |
+  | --- | --- |
+  | `<%= expression %>` | a Pkl expression, whose value is written |
+  | `<% code %>` | a piece of a Pkl object body: `for (x in xs) {`, `when (c) {`, `} else {`, `}`, `local x = …` |
+  | `<%# words %>` | a comment, which writes nothing |
+  | `<%%` and `%%>` | a `<%` and a `%>` that are text |
+
+  - Everything else is text, and is written as it is.
+  - **A line that holds only tags that write nothing leaves no line:** the blanks before
+    them and between them are not written, nor is the end of the line. A tag that writes
+    nothing is one of code or a comment, and a blank is a space or a tab. The first line
+    and the last are lines as any is.
+  - **`<%-` takes the blanks before it, and `-%>` the blanks after it and the end of the
+    line.**
+  - The end of a line is a line feed, or a carriage return and a line feed.
+  - A tag ends at the first `%>` that has no `%` before it, and a `%%>` in one is a `%>`
+    there. A tag that is not closed is `invalid-template`, with its line.
+- **A template is made a Pkl module,** text for text, and the module is evaluated. Its text
+  is the elements of a listing: text is a string, an expression is a string that is
+  interpolated, on one line, and code is put in as it is. Each line of the module is known
+  for the line of the template it is from.
+- **A template reads four things,** each by its name, and nothing else: not the environment,
+  no file, and nothing over the network. What would is refused, and nothing is asked of the
+  network to refuse it.
+
+  | Name | Is |
+  | --- | --- |
+  | `cfg` | what the tree was told, by namespace: `cfg.app.port`. Every namespace but `tree`, `properties` and `sys` |
+  | `pkg` | the package the template is of: its `name`, its `publisher`, and its `version`, which is the release, `1.4.0`, without when it was built |
+  | `tree` | the tree: its `root`, `os` and `arch`, and as `tree.properties` what the properties of its Treefiles came to |
+  | `sys` | what the machine is, found when the tree is configured |
+
+  - Each is an object that has what it has: a name that is not there is an error when it is
+    read. A name that is no name of Pkl's is read between backticks, `` cfg.app.`log-level` ``.
+  - A setting that is a mapping is an object too, read by its names, and one that is a list
+    is a listing.
+  - `sys.memory`, `sys.memory_limit` and `sys.memory_usable` are sizes, `16.gib` say.
+    `sys.cores_limit`, `sys.memory_limit` and `sys.domain` are null where the machine has
+    none.
+- **Everything is evaluated before anything is written.** Where one template cannot be,
+  nothing is written, and the tree is as it was. That is `pkl`, and it says which template
+  of which package, and the line of it where the evaluator knows.
+- **What is written is the package's.**
+  - It is put in place whole, with the mode its template says: and in a tree that root owns
+    the user and group too. In any other it is whoever configures, and its mode is without
+    its set-user-id, set-group-id and sticky bits, as a package's file is.
+  - It is recorded with the digest of what was written.
+  - **One that was changed by hand is written over.** What is to be different is said in
+    what the tree is told.
+  - A path another package has, or another package's template wrote, or that is in the
+    tree's own directory, is not written: that is `invalid-tree`, before anything is.
+  - What a package's templates wrote and write no more is removed.
+- **The path a template writes is its package's from when the package is installed,**
+  written or not: it is recorded with the paths the package has, as of kind `template`. So
+  another package that has anything there, or beneath it, is a `clash`, and whose the path
+  is is known.
+- **What a template wrote goes when its package does.** Where a package is replaced by
+  another version:
+  - what it wrote stays where the new one has a template that writes there, and is
+    recorded of the new one as it was written, until it is written again: so it is the
+    package's throughout, and goes with it;
+  - what it wrote goes where the new one has nothing there;
+  - and where the new one has a file there, the file is the new one's, and is not touched.
+- **Looking at a tree looks at what was written:** a file that is gone is `missing`, one
+  that is no file is `wrong-kind`, and one that is not what was written is `contents`, each
+  of kind `template`. They are held to what was recorded, since they are in no archive.
+- **Putting a tree right writes them again,** by configuring the package, after its own
+  files are put right: a template is one of them. Where it cannot be configured, that is why
+  they are not put right.
+- **Packages are configured in the order of their names.** Nothing a template does depends
+  on another's.
 
 ### Transaction ids
 

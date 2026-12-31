@@ -2,7 +2,7 @@
 
 use crate::TreePath;
 use crate::{
-    Action, Error, Header, Result, Signature,
+    Action, Error, Header, Result, Signature, Template,
     json::{self, Fields, ObjectWriter, write_array},
 };
 use opki::{Digest, DomainTrust, SigningKey, Verified, VerifyPolicy};
@@ -12,13 +12,15 @@ use time::OffsetDateTime;
 /// A header and the actions that make up the package.
 ///
 /// A manifest always keeps its rules: the paths are unique and nest only under
-/// directories, there is one signature per key, and the actions are in their
-/// one order. So it can always be written, and what is written is what is
+/// directories, a template is a file of the package and has a name no other
+/// has, there is one signature per key, and the actions are in their one
+/// order. So it can always be written, and what is written is what is
 /// signed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     header: Header,
-    /// The directories, files and symlinks by path, then the signatures by key id.
+    /// The directories, files, symlinks and templates by path, then the
+    /// signatures by key id.
     actions: Vec<Action>,
 }
 
@@ -81,6 +83,31 @@ impl Manifest {
             }
         }
 
+        // a template is a file of the package, and is known by its name
+        let mut names = HashSet::new();
+        for action in &contents {
+            let Action::Template(template) = action else {
+                continue;
+            };
+            Template::check_name(&template.name)?;
+            let source = contents
+                .binary_search_by(|action| action.path().cmp(&Some(&template.source)))
+                .ok()
+                .map(|index| &contents[index]);
+            if !matches!(source, Some(Action::File(_))) {
+                return Err(Error::InvalidManifest(format!(
+                    "the template {} has the source {}, which is not a file of the package",
+                    template.name, template.source,
+                )));
+            }
+            if !names.insert(template.name.as_str()) {
+                return Err(Error::InvalidManifest(format!(
+                    "more than one template with the name {}",
+                    template.name
+                )));
+            }
+        }
+
         let key_id = |action: &Action| match action {
             Action::Signature(signature) => signature.key_id(),
             _ => unreachable!("only signatures have no path"),
@@ -112,12 +139,13 @@ impl Manifest {
         &self.actions
     }
 
-    /// The directories, files and symlinks, by path.
+    /// The directories, files, symlinks and templates, by path.
     pub fn contents(&self) -> impl Iterator<Item = &Action> {
         self.actions.iter().filter(|action| action.path().is_some())
     }
 
-    /// The directory, file or symlink at `path`, if the package has one.
+    /// The directory, file, symlink or template at `path`, if the package has
+    /// one.
     ///
     /// Found without going through the others: the contents are kept by path.
     pub fn at(&self, path: &TreePath) -> Option<&Action> {

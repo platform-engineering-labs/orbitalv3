@@ -437,8 +437,22 @@ mod tests {
         assert!(!root.join(STAGING).exists());
         drop(held);
 
-        // and while it is being upgraded, it is held against the old orbital
-        let staged = stage(root, &[], |_| {}).unwrap();
+        // And while it is being upgraded, it is held against the old
+        // orbital. What held it is let go when it is dropped: but a test
+        // beside this one that runs a program has, until the program is
+        // run, a copy of everything that is open, which holds it a moment
+        // longer. So it is tried until it is let go.
+        let mut tries = 0;
+        let staged = loop {
+            match stage(root, &[], |_| {}) {
+                Ok(staged) => break staged,
+                Err(why) if why.contains("in use by another ops") && tries < 200 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(why) => panic!("{why}"),
+            }
+        };
         let other = std::fs::File::open(root.join(DATA).join(".lock")).unwrap();
         assert!(other.try_lock().is_err());
         staged.adopt().unwrap();

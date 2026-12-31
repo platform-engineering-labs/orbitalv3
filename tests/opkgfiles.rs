@@ -33,7 +33,7 @@ struct Outcome {
     header: Option<String>,
     /// For `ok`: the actions declared, in the order they are declared. Each
     /// has its `type` and `path`, and what it states of `owner`, `group`,
-    /// `mode` (four octal digits) and `target`.
+    /// `mode` (four octal digits), `target`, `name` and `source`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     actions: Option<Vec<Value>>,
 }
@@ -60,6 +60,7 @@ impl Outcome {
             .actions
             .iter()
             .map(|action| {
+                let mut template = None;
                 let (kind, path, owner, group, mode, target) = match action {
                     Declared::Dir {
                         path,
@@ -79,6 +80,17 @@ impl Outcome {
                         group,
                         target,
                     } => ("SymLink", path, owner, group, &None, Some(target)),
+                    Declared::Template {
+                        path,
+                        owner,
+                        group,
+                        mode,
+                        name,
+                        source,
+                    } => {
+                        template = Some((name, source));
+                        ("Template", path, owner, group, mode, None)
+                    }
                 };
                 let mut stated = serde_json::Map::new();
                 stated.insert("type".to_string(), json!(kind));
@@ -94,6 +106,10 @@ impl Outcome {
                 }
                 if let Some(target) = target {
                     stated.insert("target".to_string(), json!(target.as_str()));
+                }
+                if let Some((name, source)) = template {
+                    stated.insert("name".to_string(), json!(name));
+                    stated.insert("source".to_string(), json!(source.as_str()));
                 }
                 Value::Object(stated)
             })
@@ -316,6 +332,28 @@ metadata {
             ],
         ),
     );
+    // a template says what it is called and the file it is made from, and
+    // the rest is left to the build: whether that file is there is not an
+    // Opkgfile's to know
+    case!(
+        "templates",
+        opkgfile(
+            r#"actions {
+  new action.Template { path = "etc/app.conf"; name = "app.conf"; source = "share/app.conf.otpl" }
+  new action.Template { path = "bin/run"; name = "run_2-a.sh"; source = "share/run.otpl"; owner = "app"; group = "adm"; mode = 0o4750 }
+  new action.File { path = "share/app.conf.otpl" }
+}
+"#,
+        ),
+        Outcome::ok(
+            HEADER.to_string(),
+            vec![
+                json!({"type": "Template", "path": "etc/app.conf", "name": "app.conf", "source": "share/app.conf.otpl"}),
+                json!({"type": "Template", "path": "bin/run", "owner": "app", "group": "adm", "mode": "4750", "name": "run_2-a.sh", "source": "share/run.otpl"}),
+                json!({"type": "File", "path": "share/app.conf.otpl"}),
+            ],
+        ),
+    );
     add(
         "built-for-another-platform",
         opkgfile(""),
@@ -451,6 +489,48 @@ metadata {
         (
             "a-symlink-without-a-target",
             opkgfile("actions { new action.SymLink { path = \"current\" } }\n"),
+        ),
+        (
+            "a-template-without-a-name",
+            opkgfile(
+                "actions { new action.Template { path = \"etc/app.conf\"; source = \"share/app.conf.otpl\" } }\n",
+            ),
+        ),
+        (
+            "a-template-without-a-source",
+            opkgfile(
+                "actions { new action.Template { path = \"etc/app.conf\"; name = \"app.conf\" } }\n",
+            ),
+        ),
+        (
+            "a-template-without-a-path",
+            opkgfile(
+                "actions { new action.Template { name = \"app.conf\"; source = \"share/app.conf.otpl\" } }\n",
+            ),
+        ),
+        (
+            "a-target-on-a-template",
+            opkgfile(
+                "actions { new action.Template { path = \"etc/app.conf\"; name = \"app.conf\"; source = \"share/app.conf.otpl\"; target = \"x\" } }\n",
+            ),
+        ),
+        (
+            "a-template-with-its-text",
+            opkgfile(
+                "actions { new action.Template { path = \"etc/app.conf\"; name = \"app.conf\"; source = \"share/app.conf.otpl\"; text = \"port = 1\" } }\n",
+            ),
+        ),
+        (
+            "a-template-mode-out-of-range",
+            opkgfile(
+                "actions { new action.Template { path = \"etc/app.conf\"; name = \"app.conf\"; source = \"share/app.conf.otpl\"; mode = 0o10000 } }\n",
+            ),
+        ),
+        (
+            "a-template-name-that-is-a-number",
+            opkgfile(
+                "actions { new action.Template { path = \"etc/app.conf\"; name = 5; source = \"share/app.conf.otpl\" } }\n",
+            ),
         ),
         (
             "an-action-of-no-kind",
@@ -620,6 +700,49 @@ metadata {
             "invalid-owner",
         ),
         (
+            "a-template-name-that-is-empty",
+            opkgfile(
+                "actions { new action.Template { path = \"etc/app.conf\"; name = \"\"; source = \"share/app.conf.otpl\" } }\n",
+            ),
+            "invalid-action",
+        ),
+        (
+            "a-template-name-with-a-slash",
+            opkgfile(
+                "actions { new action.Template { path = \"etc/app.conf\"; name = \"etc/app.conf\"; source = \"share/app.conf.otpl\" } }\n",
+            ),
+            "invalid-action",
+        ),
+        (
+            "a-template-name-of-65-characters",
+            opkgfile(&format!(
+                "actions {{ new action.Template {{ path = \"etc/app.conf\"; name = \"{}\"; source = \"share/app.conf.otpl\" }} }}\n",
+                "a".repeat(65)
+            )),
+            "invalid-action",
+        ),
+        (
+            "a-template-source-that-leaves-the-tree",
+            opkgfile(
+                "actions { new action.Template { path = \"etc/app.conf\"; name = \"app.conf\"; source = \"../app.conf.otpl\" } }\n",
+            ),
+            "invalid-path",
+        ),
+        (
+            "a-template-source-that-is-absolute",
+            opkgfile(
+                "actions { new action.Template { path = \"etc/app.conf\"; name = \"app.conf\"; source = \"/share/app.conf.otpl\" } }\n",
+            ),
+            "invalid-path",
+        ),
+        (
+            "a-template-path-that-leaves-the-tree",
+            opkgfile(
+                "actions { new action.Template { path = \"../etc/app.conf\"; name = \"app.conf\"; source = \"share/app.conf.otpl\" } }\n",
+            ),
+            "invalid-path",
+        ),
+        (
             "a-target-that-is-empty",
             opkgfile("actions { new action.SymLink { path = \"current\"; target = \"\" } }\n"),
             "invalid-path",
@@ -636,7 +759,7 @@ vector_tests!("testdata/vectors/opkgfiles.json", Layout::Pretty);
 mod building {
     use super::*;
     use orbital::{
-        Action,
+        Action, Error,
         archive::Archive,
         build::{Builder, Defaults, Undeclared},
     };
@@ -704,6 +827,219 @@ actions {
                 "var/log/ 0750".to_string(),
             ]
         );
+    }
+
+    /// A directory to build from under `target`, with an Opkgfile that has
+    /// `actions` and, in `dist`, each of `files`.
+    fn project(actions: &str, files: &[&str]) -> tempfile::TempDir {
+        let project = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        for file in files {
+            let place = project.path().join("dist").join(file);
+            fs::create_dir_all(place.parent().unwrap()).unwrap();
+            fs::write(place, b"port = <%= cfg.app.port %>\n").unwrap();
+        }
+        fs::create_dir_all(project.path().join("dist")).unwrap();
+        fs::write(
+            project.path().join("Opkgfile"),
+            opkgfile(&format!("actions {{\n{actions}\n}}\n")),
+        )
+        .unwrap();
+        project
+    }
+
+    /// Building what `project` has, with the files that are found and are
+    /// not declared, or without them.
+    fn build(project: &tempfile::TempDir, undeclared: Undeclared) -> orbital::Result<Builder> {
+        let options = Options {
+            platform: Platform::new("linux".parse().unwrap(), "x8664".parse().unwrap()).unwrap(),
+            environment: BTreeMap::new(),
+            build_time: BuildTime::from_unix_seconds(BUILT).unwrap(),
+        };
+        let spec = opkgfile::load(&project.path().join("Opkgfile"), &options)?;
+        let defaults = Defaults {
+            owner: "app".parse().unwrap(),
+            group: "staff".parse().unwrap(),
+        };
+        Builder::from_spec(spec, &project.path().join("dist"), &defaults, undeclared)
+    }
+
+    #[test]
+    fn a_template_is_in_the_manifest_and_nowhere_else() {
+        let project = project(
+            r#"  new action.Template { path = "etc/app.conf"; name = "app.conf"; source = "share/app.conf.otpl" }
+  new action.Template { path = "bin/run"; name = "run"; source = "share/app.conf.otpl"; owner = "root"; group = "wheel"; mode = 0o750 }"#,
+            &["share/app.conf.otpl"],
+        );
+        let mut bytes = Vec::new();
+        let manifest = build(&project, Undeclared::Include)
+            .unwrap()
+            .write(&mut bytes)
+            .unwrap();
+
+        // what is left out is the build's owner and group, and 0644
+        let template = |path: &str| {
+            let Some(Action::Template(template)) = manifest.at(&path.parse().unwrap()) else {
+                panic!("{path} is not a template");
+            };
+            format!(
+                "{} {}:{} {} {} <- {}",
+                template.path,
+                template.owner,
+                template.group,
+                template.mode,
+                template.name,
+                template.source
+            )
+        };
+        assert_eq!(
+            template("etc/app.conf"),
+            "etc/app.conf app:staff 0644 app.conf <- share/app.conf.otpl"
+        );
+        assert_eq!(
+            template("bin/run"),
+            "bin/run root:wheel 0750 run <- share/app.conf.otpl"
+        );
+        let listed: Vec<String> = manifest
+            .contents()
+            .map(|action| format!("{} {}", action.type_name(), action.path().unwrap()))
+            .collect();
+        // no directory is made for what a template writes
+        assert_eq!(
+            listed,
+            [
+                "Template bin/run",
+                "Template etc/app.conf",
+                "Dir share",
+                "File share/app.conf.otpl",
+            ]
+        );
+
+        // the payload is the one file's, and nothing follows it
+        let Some(Action::File(file)) = manifest.at(&"share/app.conf.otpl".parse().unwrap()) else {
+            panic!("the template's source is not a file");
+        };
+        assert_eq!(file.offset, 0);
+        let payload = usize::try_from(file.csize).unwrap();
+        assert_eq!(
+            bytes.len() - manifest_frame(&bytes),
+            payload,
+            "the payload has more than the one file"
+        );
+
+        let mut archive = Archive::open(Cursor::new(&bytes)).unwrap();
+        assert_eq!(archive.manifest(), &manifest);
+        archive.check_contents().unwrap();
+        let dest = project.path().join("out");
+        archive.extract(&dest).unwrap();
+        assert!(dest.join("share/app.conf.otpl").is_file());
+        // nothing is written for a template, nor a directory made for it
+        assert!(!dest.join("etc").exists());
+        assert!(!dest.join("bin").exists());
+    }
+
+    /// Where the payload starts in an archive: after the preamble and the
+    /// manifest's frame, whose size the preamble states.
+    fn manifest_frame(archive: &[u8]) -> usize {
+        let stored = u32::from_le_bytes(archive[8..12].try_into().unwrap());
+        16 + usize::try_from(stored).unwrap()
+    }
+
+    #[test]
+    fn a_template_is_made_from_a_file_of_the_package() {
+        let template = |source: &str| {
+            format!(
+                r#"  new action.Template {{ path = "etc/app.conf"; name = "app.conf"; source = "{source}" }}"#
+            )
+        };
+        let written = |project: &tempfile::TempDir, undeclared| {
+            build(project, undeclared).and_then(|builder| builder.write(&mut Vec::new()))
+        };
+
+        // found in the directory and not declared
+        let found = project(&template("share/app.conf.otpl"), &["share/app.conf.otpl"]);
+        written(&found, Undeclared::Include).unwrap();
+        // and so not a file of a package of only what is declared
+        let left = written(&found, Undeclared::Leave);
+        assert!(matches!(left, Err(Error::InvalidManifest(_))), "{left:?}");
+        // declared
+        let declared = project(
+            &format!(
+                "{}\n  new action.File {{ path = \"share/app.conf.otpl\" }}",
+                template("share/app.conf.otpl")
+            ),
+            &["share/app.conf.otpl"],
+        );
+        written(&declared, Undeclared::Leave).unwrap();
+
+        // not there, a directory, and the path it is written to
+        for source in ["share/missing.otpl", "share", "etc/app.conf"] {
+            let project = project(&template(source), &["share/app.conf.otpl"]);
+            let refused = written(&project, Undeclared::Include);
+            assert!(
+                matches!(refused, Err(Error::InvalidManifest(_))),
+                "{source}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_is_where_a_template_is_written_to() {
+        let actions = r#"  new action.Template { path = "etc/app.conf"; name = "app.conf"; source = "share/app.conf.otpl" }"#;
+        // a file, and a directory
+        for there in ["etc/app.conf", "etc/app.conf/x"] {
+            let project = project(actions, &["share/app.conf.otpl", there]);
+            for undeclared in [Undeclared::Include, Undeclared::Leave] {
+                let refused = build(&project, undeclared);
+                assert!(
+                    matches!(refused, Err(Error::InvalidSource(_))),
+                    "{there}: {refused:?}"
+                );
+            }
+        }
+        // the directory it is in may be there
+        let project = project(actions, &["share/app.conf.otpl", "etc/other.conf"]);
+        build(&project, Undeclared::Include).unwrap();
+    }
+
+    #[test]
+    fn a_template_keeps_the_rules_of_a_manifest() {
+        let written = |actions: &str| {
+            let project = project(actions, &["share/a.otpl", "share/b.otpl"]);
+            build(&project, Undeclared::Include).and_then(|builder| builder.write(&mut Vec::new()))
+        };
+        for (what, actions) in [
+            (
+                "two of one name",
+                r#"  new action.Template { path = "etc/a.conf"; name = "app.conf"; source = "share/a.otpl" }
+  new action.Template { path = "etc/b.conf"; name = "app.conf"; source = "share/b.otpl" }"#,
+            ),
+            (
+                "two written to one path",
+                r#"  new action.Template { path = "etc/app.conf"; name = "a"; source = "share/a.otpl" }
+  new action.Template { path = "etc/app.conf"; name = "b"; source = "share/b.otpl" }"#,
+            ),
+            (
+                "written to the path of a directory",
+                r#"  new action.Template { path = "etc"; name = "a"; source = "share/a.otpl" }
+  new action.Dir { path = "etc" }"#,
+            ),
+            (
+                "something inside what is written",
+                r#"  new action.Template { path = "etc"; name = "a"; source = "share/a.otpl" }
+  new action.Dir { path = "etc/conf.d" }"#,
+            ),
+            (
+                "made from another template",
+                r#"  new action.Template { path = "etc/a.conf"; name = "a"; source = "etc/b.conf" }
+  new action.Template { path = "etc/b.conf"; name = "b"; source = "share/b.otpl" }"#,
+            ),
+        ] {
+            let refused = written(actions);
+            assert!(
+                matches!(refused, Err(Error::InvalidManifest(_))),
+                "{what}: {refused:?}"
+            );
+        }
     }
 
     #[test]

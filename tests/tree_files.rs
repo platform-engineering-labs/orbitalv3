@@ -664,3 +664,36 @@ fn what_is_put_in_is_the_fake_machines_where_owners_are_applied() {
     // and nothing is left beside what was put in place
     assert!(lines.iter().all(|(path, _)| !path.contains(".ops-")));
 }
+
+#[test]
+fn a_template_is_passed_over_until_a_tree_is_configured() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = dir.path();
+    let (with, texts) = package("app@1.0.0", &["f:share/app.conf.otpl"]);
+    // the same package with a template, written where no directory is listed
+    let with = with.replacen(
+        r#"{"type":"File""#,
+        r#"{"type":"Template","path":"etc/app.conf","owner":"nobody-there","group":"nobody-there","mode":"0644","name":"app.conf","source":"share/app.conf.otpl"},{"type":"File""#,
+        1,
+    );
+    let manifest = Manifest::from_json(with.as_bytes()).unwrap();
+    assert_eq!(manifest.contents().count(), 2);
+
+    // its owner is not looked for, and nothing is made for it
+    let mine = me();
+    check_files(root, &manifest, Some(&mine)).unwrap();
+    install_files(root, &manifest, &mut Texts(&texts), None).unwrap();
+    assert!(root.join("share/app.conf.otpl").is_file());
+    assert!(!root.join("etc").exists());
+    let listed = orbital::tree::directories([&manifest]);
+    let issues = orbital::tree::verify_files(root, &manifest, None, &listed).unwrap();
+    assert!(issues.is_empty(), "{}", issues.len());
+
+    // and what is at its path is not the package's to take out
+    std::fs::create_dir(root.join("etc")).unwrap();
+    std::fs::write(root.join("etc/app.conf"), "port = 1\n").unwrap();
+    check_files(root, &manifest, None).unwrap();
+    remove_files(root, &manifest, &mut |_| Ok(false)).unwrap();
+    assert!(!root.join("share").exists());
+    assert!(root.join("etc/app.conf").is_file());
+}

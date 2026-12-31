@@ -22,6 +22,7 @@
 
 #[cfg(unix)]
 mod change;
+mod configure;
 mod fetch;
 mod files;
 pub mod intent;
@@ -38,11 +39,13 @@ mod reach;
 mod read;
 mod releases;
 mod repos;
+pub mod template;
 pub mod treefile;
 
 pub use crate::solve::Dependents;
 #[cfg(unix)]
 pub use change::{Applied, Fetch, Marked, Proposal};
+pub use configure::Written;
 pub use files::InstallTarget;
 pub use intent::{Asked, Change, Intent, Outcome, TreefileAt, work_out};
 #[cfg(unix)]

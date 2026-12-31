@@ -36,6 +36,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
         | Command::Update(_)
         | Command::Plan { .. }
         | Command::Apply { .. }
+        | Command::Configure(_)
         | Command::Fetch(_)
         | Command::Freeze(_)
         | Command::Thaw(_)
@@ -115,6 +116,62 @@ thread_local! {
     /// Which Treefile a proposal is of, where it is of one: said with the
     /// proposal, and with what applying it did.
     static TREEFILE: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+    /// Whether the tree is configured after what is applied to it, and what
+    /// configuring wrote, where it was: said with what applying did.
+    static CONFIGURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CONFIGURED: std::cell::RefCell<Option<Vec<orbital::engine::Written>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Have the tree configured after what is applied to it next.
+fn then_configure() {
+    CONFIGURE.with(|wanted| wanted.set(true));
+}
+
+/// Configure the tree, where that was asked for after what is applied.
+fn configure_after(orbital: &mut Orbital) -> Result<()> {
+    if CONFIGURE.with(std::cell::Cell::get) {
+        let written = orbital.configure(&[])?;
+        CONFIGURED.with(|kept| *kept.borrow_mut() = Some(written));
+    }
+    Ok(())
+}
+
+/// What configuring wrote, as a program reads it.
+fn written_json(written: &[orbital::engine::Written]) -> Value {
+    written
+        .iter()
+        .map(|one| {
+            json!({
+                "package": one.package.to_string(),
+                "template": one.name,
+                "path": one.path,
+                "changed": one.changed,
+            })
+        })
+        .collect()
+}
+
+/// What configuring wrote, as a person reads it: each file, and whether it
+/// was written anew. `would` is for what was not written, and only seen.
+fn written_text(out: &Out, written: &[orbital::engine::Written], would: bool) -> String {
+    if written.is_empty() {
+        return "Nothing to configure: no installed package has a template".to_string();
+    }
+    let rows = written
+        .iter()
+        .map(|one| {
+            vec![
+                match (one.changed, would) {
+                    (true, true) => "write".to_string(),
+                    (true, false) => out.good("wrote"),
+                    (false, _) => "same".to_string(),
+                },
+                one.path.clone(),
+                one.package.to_string(),
+            ]
+        })
+        .collect();
+    out.table(&["", "file", "package"], rows)
 }
 
 /// Say what was asked of the tree's intent, for what follows: the
@@ -136,6 +193,12 @@ fn proposal_json(proposal: &Proposal) -> Value {
     if let Some(intent) = TREEFILE.with(|kept| kept.borrow().clone()) {
         value["intent"] = intent;
     }
+    // and only what configured afterwards says what it wrote
+    CONFIGURED.with(|kept| {
+        if let Some(written) = kept.borrow().as_ref() {
+            value["configured"] = written_json(written);
+        }
+    });
     value
 }
 
@@ -421,11 +484,13 @@ fn show(out: &Out, proposal: &Proposal) {
 /// Show a proposal, ask, and apply it.
 fn carry_out(cli: &Cli, out: &Out, orbital: &mut Orbital, proposal: &Proposal) -> Result<()> {
     if proposal.is_noop() {
+        configure_after(orbital)?;
         // as a change that was applied is said, with nothing in it
         let mut value = proposal_json(proposal);
         value["transaction"] = Value::Null;
         value["marked"] = json!([]);
         out.did(value, |_| "Nothing to do".to_string());
+        say_configured(out);
         return Ok(());
     }
     if !out.is_json() {
@@ -438,8 +503,23 @@ fn carry_out(cli: &Cli, out: &Out, orbital: &mut Orbital, proposal: &Proposal) -
     }
     confirm(out, cli.yes, "Proceed?")?;
     let applied = orbital.apply(proposal)?;
+    // What was applied stays applied where configuring fails: that is said
+    // after what was done is, and is the error.
+    let configured = configure_after(orbital);
     done(out, proposal, &applied);
+    configured?;
+    say_configured(out);
     Ok(())
+}
+
+/// Say to a person what configuring wrote, where the tree was configured
+/// after what was applied: a program has it with what was applied.
+fn say_configured(out: &Out) {
+    CONFIGURED.with(|kept| {
+        if let (Some(written), false) = (kept.borrow().as_ref(), out.is_json()) {
+            println!("{}", written_text(out, written, false));
+        }
+    });
 }
 
 /// Say what was applied.
@@ -585,8 +665,9 @@ fn header_tables(out: &Out, header: &orbital::Header, more: Vec<(&str, String)>)
     out.stack(tables)
 }
 
-/// What a package has, for JSON: each directory, file and link, a file with
-/// its size and a link with what it points to.
+/// What a package has, for JSON: each directory, file, link and template, a
+/// file with its size, a link with what it points to, and a template with its
+/// name and the file it is made from.
 fn contents_json(manifest: &orbital::Manifest) -> Value {
     let contents: Vec<Value> = manifest
         .contents()
@@ -602,6 +683,9 @@ fn contents_json(manifest: &orbital::Manifest) -> Value {
                 orbital::Action::SymLink(link) => {
                     json!({"kind": "symlink", "path": path, "size": null, "target": link.target.to_string()})
                 }
+                orbital::Action::Template(template) => {
+                    json!({"kind": "template", "path": path, "size": null, "target": null, "name": template.name, "source": template.source.to_string()})
+                }
                 orbital::Action::Signature(_) => return None,
             })
         })
@@ -609,14 +693,14 @@ fn contents_json(manifest: &orbital::Manifest) -> Value {
     json!({"package": manifest.id().to_string(), "contents": contents})
 }
 
-/// What a package has, a line each: a file with its size, and a link with
-/// what it points to.
+/// What a package has, a line each: a file with its size, a link with what
+/// it points to, and a template with its name and the file it is made from.
 fn contents_text(out: &Out, manifest: &orbital::Manifest) -> String {
     manifest
         .contents()
         .filter_map(|action| {
             let path = action.path()?;
-            let kind = |kind: &str| out.faint(&format!("{kind:<7}"));
+            let kind = |kind: &str| out.faint(&format!("{kind:<8}"));
             Some(match action {
                 orbital::Action::Dir(_) => format!("{} {path}", kind("dir")),
                 orbital::Action::File(file) => {
@@ -624,6 +708,14 @@ fn contents_text(out: &Out, manifest: &orbital::Manifest) -> String {
                 }
                 orbital::Action::SymLink(link) => {
                     format!("{} {path} -> {}", kind("symlink"), link.target)
+                }
+                orbital::Action::Template(template) => {
+                    format!(
+                        "{} {path} {} <- {}",
+                        kind("template"),
+                        template.name,
+                        template.source
+                    )
                 }
                 orbital::Action::Signature(_) => return None,
             })

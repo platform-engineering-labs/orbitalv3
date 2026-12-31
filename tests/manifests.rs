@@ -51,6 +51,13 @@ fn link(path: &str) -> String {
     )
 }
 
+/// A template called `name`, written to `path` from the file at `source`.
+fn template(path: &str, name: &str, source: &str) -> String {
+    format!(
+        r#"{{"type":"Template","path":"{path}","owner":"root","group":"admin","mode":"0644","name":"{name}","source":"{source}"}}"#
+    )
+}
+
 /// An opki envelope that is well formed and signs nothing.
 fn envelope(key: char) -> String {
     format!(
@@ -967,6 +974,418 @@ mod json {
             manifest_with(&file("a/b/c")),
             ok(&manifest_with(&file("a/b/c"))),
         );
+
+        // ---- templates: written when a tree is configured, from a file of the package ----
+
+        let source = "share/app.conf.otpl";
+        // by path, with the others: `etc/app.conf` is after `etc` and before `share/…`
+        case(
+            "manifest",
+            "template",
+            manifest_with(
+                &[
+                    file(source),
+                    template("etc/app.conf", "app.conf", source),
+                    dir("etc"),
+                ]
+                .join(","),
+            ),
+            ok(&manifest_with(
+                &[
+                    dir("etc"),
+                    template("etc/app.conf", "app.conf", source),
+                    file(source),
+                ]
+                .join(","),
+            )),
+        );
+        case(
+            "manifest",
+            "template-fields-any-order",
+            manifest_with(
+                &[
+                    r#"{ "source":"share/app.conf.otpl", "name":"app.conf", "mode":"0644", "group":"admin", "owner":"root", "path":"etc/app.conf", "type":"Template" }"#
+                        .to_string(),
+                    file(source),
+                ]
+                .join(","),
+            ),
+            ok(&manifest_with(
+                &[template("etc/app.conf", "app.conf", source), file(source)].join(","),
+            )),
+        );
+        case(
+            "manifest",
+            "template-mode-with-every-bit",
+            manifest_with(
+                &[
+                    template("etc/app.conf", "app.conf", source).replace("0644", "7777"),
+                    file(source),
+                ]
+                .join(","),
+            ),
+            ok(&manifest_with(
+                &[
+                    template("etc/app.conf", "app.conf", source).replace("0644", "7777"),
+                    file(source),
+                ]
+                .join(","),
+            )),
+        );
+        for (name, called) in [
+            ("template-name-of-one-character", "a".to_string()),
+            ("template-name-of-64-characters", "a".repeat(64)),
+            (
+                "template-name-of-every-kind-of-character",
+                "App_2.conf-Z".to_string(),
+            ),
+            ("template-name-of-dots", "..".to_string()),
+        ] {
+            let actions = [template("etc/app.conf", &called, source), file(source)].join(",");
+            case(
+                "manifest",
+                name,
+                manifest_with(&actions),
+                ok(&manifest_with(&actions)),
+            );
+        }
+        // one file may be the source of more than one template
+        let actions = [
+            template("etc/a.conf", "a", source),
+            template("etc/b.conf", "b", source),
+            file(source),
+        ]
+        .join(",");
+        case(
+            "manifest",
+            "two-templates-of-one-source",
+            manifest_with(&actions),
+            ok(&manifest_with(&actions)),
+        );
+        // a name is a template's, and a path's last part may be the same as another's
+        let actions = [
+            file("share/a.otpl"),
+            file("share/b.otpl"),
+            template("x/app.conf", "one", "share/a.otpl"),
+            template("y/app.conf", "two", "share/b.otpl"),
+        ]
+        .join(",");
+        case(
+            "manifest",
+            "two-templates",
+            manifest_with(&actions),
+            ok(&manifest_with(&actions)),
+        );
+        let one = |template: String| manifest_with(&[template, file(source)].join(","));
+        let good = || template("etc/app.conf", "app.conf", source);
+        for (name, json, code) in [
+            (
+                "template-without-a-name",
+                one(good().replace(r#""name":"app.conf","#, "")),
+                "invalid-json",
+            ),
+            (
+                "template-without-a-source",
+                one(good().replace(r#","source":"share/app.conf.otpl""#, "")),
+                "invalid-json",
+            ),
+            (
+                "template-without-a-mode",
+                one(good().replace(r#""mode":"0644","#, "")),
+                "invalid-json",
+            ),
+            (
+                "template-without-an-owner",
+                one(good().replace(r#""owner":"root","#, "")),
+                "invalid-json",
+            ),
+            (
+                "template-without-a-path",
+                one(good().replace(r#""path":"etc/app.conf","#, "")),
+                "invalid-json",
+            ),
+            (
+                "template-with-a-target",
+                one(good().replace(r#""name""#, r#""target":"x","name""#)),
+                "invalid-json",
+            ),
+            (
+                "template-with-a-digest",
+                one(good().replace(r#""name""#, &format!(r#""digest":"{DIGEST_A}","name""#))),
+                "invalid-json",
+            ),
+            (
+                "template-name-is-a-number",
+                one(good().replace(r#""name":"app.conf""#, r#""name":5"#)),
+                "invalid-json",
+            ),
+            (
+                "template-mode-is-a-number",
+                one(good().replace(r#""mode":"0644""#, r#""mode":420"#)),
+                "invalid-json",
+            ),
+            (
+                "template-type-in-lower-case",
+                one(good().replace(r#""type":"Template""#, r#""type":"template""#)),
+                "invalid-action",
+            ),
+            (
+                "template-name-is-empty",
+                one(template("etc/app.conf", "", source)),
+                "invalid-action",
+            ),
+            (
+                "template-name-of-65-characters",
+                one(template("etc/app.conf", &"a".repeat(65), source)),
+                "invalid-action",
+            ),
+            (
+                "template-name-with-a-slash",
+                one(template("etc/app.conf", "etc/app.conf", source)),
+                "invalid-action",
+            ),
+            (
+                "template-name-with-a-space",
+                one(template("etc/app.conf", "app conf", source)),
+                "invalid-action",
+            ),
+            (
+                "template-name-with-a-plus",
+                one(template("etc/app.conf", "app+conf", source)),
+                "invalid-action",
+            ),
+            (
+                "template-name-with-a-letter-that-is-not-ascii",
+                one(template("etc/app.conf", "café", source)),
+                "invalid-action",
+            ),
+            (
+                "template-name-with-a-nul",
+                one(template("etc/app.conf", r"app\u0000", source)),
+                "invalid-action",
+            ),
+            (
+                "template-path-is-absolute",
+                one(template("/etc/app.conf", "app.conf", source)),
+                "invalid-path",
+            ),
+            (
+                "template-source-is-empty",
+                manifest_with(&[template("etc/app.conf", "app.conf", ""), file(source)].join(",")),
+                "invalid-path",
+            ),
+            (
+                "template-source-is-absolute",
+                manifest_with(
+                    &[
+                        template("etc/app.conf", "app.conf", "/share/app.conf.otpl"),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-path",
+            ),
+            (
+                "template-source-leaves-the-tree",
+                manifest_with(
+                    &[
+                        template("etc/app.conf", "app.conf", "../share/app.conf.otpl"),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-path",
+            ),
+            (
+                "template-mode-of-three-digits",
+                one(good().replace("0644", "644")),
+                "invalid-mode",
+            ),
+            (
+                "template-owner-with-a-colon",
+                one(good().replace(r#""owner":"root""#, r#""owner":"root:wheel""#)),
+                "invalid-owner",
+            ),
+            (
+                "template-source-not-in-the-package",
+                manifest_with(&template("etc/app.conf", "app.conf", source)),
+                "invalid-manifest",
+            ),
+            (
+                "template-source-is-another-path",
+                manifest_with(
+                    &[
+                        template("etc/app.conf", "app.conf", "share/app.conf"),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "template-source-is-a-dir",
+                manifest_with(
+                    &[template("etc/app.conf", "app.conf", "share"), dir("share")].join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "template-source-is-a-symlink",
+                manifest_with(
+                    &[
+                        template("etc/app.conf", "app.conf", "share/x"),
+                        link("share/x"),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "template-source-is-a-template",
+                manifest_with(
+                    &[
+                        template("etc/a.conf", "a", "etc/b.conf"),
+                        template("etc/b.conf", "b", source),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "template-source-is-its-own-path",
+                manifest_with(&template("etc/app.conf", "app.conf", "etc/app.conf")),
+                "invalid-manifest",
+            ),
+            // the file at its path is its source, and the path is used twice
+            (
+                "template-written-over-its-source",
+                manifest_with(&[template(source, "app.conf", source), file(source)].join(",")),
+                "invalid-manifest",
+            ),
+            (
+                "two-templates-with-one-name",
+                manifest_with(
+                    &[
+                        template("etc/a.conf", "app.conf", source),
+                        template("etc/b.conf", "app.conf", source),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "path-used-by-two-templates",
+                manifest_with(
+                    &[
+                        template("etc/app.conf", "a", source),
+                        template("etc/app.conf", "b", source),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "path-used-by-a-file-and-a-template",
+                manifest_with(
+                    &[
+                        file("etc/app.conf"),
+                        template("etc/app.conf", "app.conf", source),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "path-used-by-a-dir-and-a-template",
+                manifest_with(
+                    &[
+                        dir("etc/app.conf"),
+                        template("etc/app.conf", "app.conf", source),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "path-used-by-a-symlink-and-a-template",
+                manifest_with(
+                    &[
+                        link("etc/app.conf"),
+                        template("etc/app.conf", "app.conf", source),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "file-beneath-a-template",
+                manifest_with(
+                    &[
+                        template("etc/app.conf", "app.conf", source),
+                        file("etc/app.conf/x"),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "dir-beneath-a-template",
+                manifest_with(
+                    &[
+                        template("etc/app.conf", "app.conf", source),
+                        dir("etc/app.conf/a/b"),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "template-beneath-a-file",
+                manifest_with(
+                    &[
+                        file("etc"),
+                        template("etc/app.conf", "app.conf", source),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            (
+                "template-beneath-a-template",
+                manifest_with(
+                    &[
+                        template("etc", "a", source),
+                        template("etc/app.conf", "b", source),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+            // its source is a file, and so nothing is inside it
+            (
+                "template-beneath-its-source",
+                manifest_with(
+                    &[
+                        template("share/app.conf.otpl/out", "app.conf", source),
+                        file(source),
+                    ]
+                    .join(","),
+                ),
+                "invalid-manifest",
+            ),
+        ] {
+            case("manifest", name, json, bad(code));
+        }
 
         let no_actions = HEADER.to_string();
         for (name, json, code) in [

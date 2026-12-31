@@ -69,6 +69,9 @@ pub enum Error {
     /// A Treefile evaluated, and what it says breaks a rule.
     #[error("invalid Treefile: {0}")]
     InvalidTreefile(String),
+    /// A template is not written as one is: a tag that is not closed.
+    #[error("invalid template: {0}")]
+    InvalidTemplate(String),
     /// A file that is written in Pkl could not be evaluated: an Opkgfile, a
     /// Treefile or a tree's configuration. It says which.
     #[error("{0}")]
@@ -412,6 +415,7 @@ impl Code for Error {
             Error::TreeExists(_) => "tree-exists",
             Error::InvalidTree(_) => "invalid-tree",
             Error::InvalidTreefile(_) => "invalid-treefile",
+            Error::InvalidTemplate(_) => "invalid-template",
             Error::Database(_) => "database",
             Error::Opki(err) => err.code(),
         }

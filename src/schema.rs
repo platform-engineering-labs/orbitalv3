@@ -42,6 +42,14 @@ pub(crate) struct Options {
     /// where in it an error is is then not said, since it is no file of
     /// anyone's. A place in what it imports is said still.
     pub written_here: bool,
+    /// For a file that was written here from another, a template say: for
+    /// each of its lines, the line of what it was written from, or 0. An
+    /// error in it is then said with that line.
+    pub lines: Option<Vec<usize>>,
+    /// Whether the file may import no file but itself: Pkl's own modules,
+    /// and nothing of the machine's. Otherwise it may import files, and the
+    /// modules here.
+    pub alone: bool,
 }
 
 /// Evaluate the Pkl file at `path`, and give what it evaluates to as JSON.
@@ -68,7 +76,10 @@ pub(crate) fn evaluate(path: &Path, options: Options) -> Result<Value> {
     };
     pklr::EvaluatorBuilder::new()
         .module_reader(SCHEME, reader)
-        .allowed_modules(["orbital:", "pkl:", "file:"].map(String::from))
+        .allowed_modules(match options.alone {
+            false => ["orbital:", "pkl:", "file:"].map(String::from).to_vec(),
+            true => beside(path),
+        })
         .allowed_resources(resources)
         .environment_variables(options.environment)
         .external_properties(options.properties)
@@ -77,31 +88,67 @@ pub(crate) fn evaluate(path: &Path, options: Options) -> Result<Value> {
             Error::Pkl(format!(
                 "{} cannot be evaluated: {}",
                 options.what,
-                said(&err, options.written_here.then_some(path))
+                said(
+                    &err,
+                    options.written_here.then_some(path),
+                    options.lines.as_deref()
+                )
             ))
         })
 }
 
+/// The modules a file may import that may import no file but itself: what
+/// is in the directory it is in, which is one that was made for it and has
+/// nothing else. Pkl's own modules are allowed whatever is said.
+fn beside(path: &Path) -> Vec<String> {
+    let Some(dir) = path.parent() else {
+        return Vec::new();
+    };
+    // the directory as it is named, and as it is found: on a Mac the two
+    // are not the same for a temporary one
+    let mut dirs = vec![dir.to_path_buf()];
+    if let Ok(found) = std::fs::canonicalize(dir) {
+        dirs.push(found);
+    }
+    dirs.iter()
+        .map(|dir| {
+            // a pattern is a regular expression: whatever is not a letter,
+            // a digit or a `/` is any one character
+            let plain: String = dir
+                .to_string_lossy()
+                .chars()
+                .map(|c| match c.is_ascii_alphanumeric() || c == '/' {
+                    true => c,
+                    false => '.',
+                })
+                .collect();
+            format!("file://{plain}/")
+        })
+        .collect()
+}
+
 /// What an evaluator's error says, and where in which file it is, when the
 /// evaluator knows: `message (Treefile, line 12, column 3)`.
-fn said(err: &pklr::Error, unplaced: Option<&Path>) -> String {
-    let unplaced = |name: &str| {
+///
+/// - Where the file is one that was written here, `unplaced`, a place in it
+///   is not said: it is no file of anyone's.
+/// - Unless `lines` says, for each of its lines, the line of what it was
+///   written from: then that line is said, `message (line 12)`.
+fn said(err: &pklr::Error, unplaced: Option<&Path>, lines: Option<&[usize]>) -> String {
+    let written_here = |name: &str| {
         let path = name.strip_prefix("file://").unwrap_or(name);
         unplaced.is_some_and(|file| file == Path::new(path))
     };
     // the file's own name is enough: the whole of a path to it says no more
     let named = |name: &str| name.rsplit('/').next().unwrap_or(name).to_string();
-    match err {
-        pklr::Error::Eval(failed) => match (failed.source_name(), failed.line_column()) {
-            (Some(name), Some((line, column))) if !unplaced(name) => {
-                format!(
-                    "{} ({}, line {line}, column {column})",
-                    failed.message(),
-                    named(name)
-                )
-            }
-            _ => failed.message().to_string(),
-        },
+    let (message, place): (String, Option<(&str, usize, usize)>) = match err {
+        pklr::Error::Eval(failed) => (
+            failed.message().to_string(),
+            failed
+                .source_name()
+                .zip(failed.line_column())
+                .map(|(name, (line, column))| (name, line, column)),
+        ),
         pklr::Error::Lex {
             source_name,
             offset,
@@ -124,15 +171,25 @@ fn said(err: &pklr::Error, unplaced: Option<&Path>) -> String {
                 ))
             });
             match place {
-                Some((line, column)) => {
-                    format!(
-                        "{message} ({}, line {line}, column {column})",
-                        named(source_name)
-                    )
-                }
-                None => format!("{message} ({})", named(source_name)),
+                Some((line, column)) => (message.clone(), Some((source_name, line, column))),
+                None => return format!("{message} ({})", named(source_name)),
             }
         }
-        other => other.to_string(),
+        other => return other.to_string(),
+    };
+    match place {
+        Some((name, line, _)) if written_here(name) => {
+            let from = lines
+                .and_then(|lines| lines.get(line.checked_sub(1)?))
+                .filter(|from| **from > 0);
+            match from {
+                Some(from) => format!("{message} (line {from})"),
+                None => message,
+            }
+        }
+        Some((name, line, column)) => {
+            format!("{message} ({}, line {line}, column {column})", named(name))
+        }
+        None => message,
     }
 }

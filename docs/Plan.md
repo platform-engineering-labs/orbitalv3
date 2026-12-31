@@ -1990,6 +1990,9 @@ this says what is to be.
 - **A template is a file the package installs,** as in zps, and the package says of it in
   its Opkgfile: a `name`, the `source` it is at in the tree, the `path` it is written to,
   and the mode and owner of what is written. So configuring needs no archive.
+  - **A template is named `.otpl`** (the user's decision, 2026-12-30), as in
+    `share/app/server.conf.otpl`. It is how they are named, in what is written of them and
+    in what is shipped, and nothing holds a template to it.
   - **A package's template is always a file** (the user's decision, 2026-12-30): its text
     is not said in the Opkgfile, as it was not in zps. Text in the file that names it is a
     Treefile's alone, which has to be one piece of text to go where it goes.
@@ -2087,7 +2090,14 @@ this says what is to be.
 - **Built in three steps,** each of which is released alone:
   1. `sys`, and a Treefile's `config` block. **Built 2026-12-30.**
   2. What makes a template a Pkl module, and `ops configure`, with what is written
-     recorded, verified and repaired.
+     recorded, verified and repaired. **Built in Rust 2026-12-30.**
+     - **The format's version is as it was.** A package with a template is refused by an
+       older `ops` as one with an action it does not know, when it is installed: what a
+       repository says of its packages is their headers, so an older one reads the
+       repository still.
+     - **`pkg.version` is the release,** without when it was built.
+     - **Packages are configured in the order of their names,** and not of what they
+       depend on, which is put off until an action needs it: a template's does not.
   3. A tree's own templates, and a package typing a namespace.
 - **Not in this:** secrets, which wait on credentials (layer 8), and actions of configure
   other than templates, a service among them.
@@ -2138,6 +2148,64 @@ through it, and each says only what its file may read.
     to fetch with and one to publish with, a Treefile's repository does too, a URI with a
     user in it is refused, and layer 5 takes a credential it is given for HTTPS and S3.
 
+- **A review of how this meshes with containers, once templates are done** (asked for by
+  the user, 2026-12-30): a look for rough edges, and a design of how properties are handed
+  to a container that was built from a Treefile when it is started. The image is to be
+  built from the Treefile, and how it is built is not the question yet: what `docker run`
+  is to look like is, and it is to be as seamless as can be.
+  - **A container that is started is configured, and nothing is applied to it** (the
+    user's decision, 2026-12-30). What was first thought of, giving the Treefile's
+    properties again and evaluating it again, would make the tree what the intent then
+    says, packages and all, which a container is not to do when it starts.
+  - **Properties are how a container is told** (the user's decision, 2026-12-30, in the
+    place of what was thought of the same day: that properties be of when an image is
+    built, and that a container be told what templates read directly). A property that may
+    be given when a container is started is marked, `@Runtime` say, and the others are of
+    when the image is built and are refused when it is started. So what an image takes is
+    one list, with each one's type and what is said of it.
+  - **To be given one is not to apply.** The Treefiles the image was built from are
+    evaluated again with what is given, and of what they then say only what the tree is
+    told, and what the properties came to, is taken: and the tree is configured.
+    - **Where anything else would change,** the packages or the repositories, it is
+      refused, and what would change is said. So that a property that is marked changes
+      only what templates read is held to, and is not only meant.
+    - The same is looked for when the image is built, so that a Treefile that marks a
+      property the packages follow from is found then.
+  - **A container is given them as what follows the image's name, and no other way** (the
+    user's decision, 2026-12-30): `docker run image --port 8443`, and `args` in Kubernetes.
+    A property is an option already, so its name is the one it has, and `--help` there
+    says what the image takes.
+    - **What was looked at and is not taken:** a file that is mounted, a directory of
+      them, and the environment, each of which was thought of the same day; standard input,
+      which nothing that runs containers gives when one is started; and what is asked of
+      the network, which configuring is not to do. What a container is held to, and what it
+      is named, are `sys` already.
+    - **What follows from it:** a property that is given so is a string, a number or a
+      Boolean, since those are what an option is. And it is seen by whoever lists what is
+      running, so a secret is not given so: one that is marked both to be given when a
+      container starts and as sensitive is to be refused, until there is a way for a
+      secret.
+  - **One command configures and then runs a program in its place,** so that the program
+    is what the container runs.
+  - **What fits already:** `sys` is the container's when it is started, its limits among
+    it, and configuring reads no repository.
+  - **To be refined:**
+    - a Treefile that imports files beside it, which is not evaluated again from the tree:
+      whether what it imports is kept with it, or it takes nothing when it is started;
+    - a secret, which waits on credentials;
+    - a tree that is read-only, and a user that is not root: where what is written, and
+      the record of it, go;
+    - what evaluating costs each time a container is started.
+- **Saying that what a template wrote is stale** (put off by the user, 2026-12-30). Looking
+  at a tree holds what a template wrote to what was recorded when it was written: so a file
+  whose template, or what the tree was told, has changed since is not found, since it is as
+  it was written. `ops plan configure` says it would change. To have it found without
+  evaluating anything, a digest of each template's text and of what it read would be
+  recorded beside the digest of what it wrote, and the three compared.
+  - With it goes this: putting a tree right configures a package again, with what it is
+    told now. So where one file a template wrote is damaged and what the tree was told has
+    changed, the package's other files are written anew too, and none is put back as it
+    was.
 - **The `configure` phase and templates** (decided 2026-12-22). A package would carry
   templates, and configuring would write files from them and what the tree is told. The Go
   orbital has the phase and the place for them, and neither does anything. **Designed on

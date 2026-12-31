@@ -58,6 +58,20 @@ pub enum Command {
     Remove(Remove),
     /// Update the named packages, or all installed packages.
     Update(Update),
+    /// Write the files that packages' templates produce.
+    ///
+    /// Applying a Treefile and installing packages put a package's own files in the tree.
+    /// Configuring makes them ready to run: each template a package has is evaluated and
+    /// what it produces is written where the package says.
+    ///
+    /// A template reads the tree's settings as `cfg` (see `ops cfg`), its package as `pkg`,
+    /// the tree as `tree` and the machine as `sys`. It reads nothing else, so configuring
+    /// needs no network and no repository.
+    ///
+    /// Every template is evaluated before any file is written: if one fails, nothing is
+    /// written. A file a template wrote before is overwritten, even if it was edited by
+    /// hand.
+    Configure(Configure),
     /// Preview a change without applying it.
     Plan {
         #[command(subcommand)]
@@ -89,6 +103,9 @@ pub enum Command {
         /// Lay the Treefiles over the tree's intent: add and replace, and remove nothing.
         #[arg(long)]
         layer: bool,
+        /// Configure every package afterwards, as `ops configure` does.
+        #[arg(long)]
+        configure: bool,
         /// Name to register the tree under if it is created [default: default].
         #[arg(long)]
         name: Option<String>,
@@ -310,6 +327,12 @@ pub struct Names {
 }
 
 #[derive(Debug, Args)]
+pub struct Configure {
+    /// Packages to configure, as name or publisher/name [default: all installed packages].
+    pub packages: Vec<String>,
+}
+
+#[derive(Debug, Args)]
 pub struct Named {
     /// Packages to act on, as name or publisher/name.
     #[arg(required = true)]
@@ -334,6 +357,8 @@ pub enum Plan {
     Remove(Remove),
     /// Preview an update.
     Update(Names),
+    /// Preview configuring: evaluate every template and list the files, writing nothing.
+    Configure(Configure),
     /// Preview applying a Treefile.
     ///
     /// The Treefile's properties are options here, as for `ops apply`. Nothing is
@@ -868,6 +893,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "thaw",
             "plan",
             "apply",
+            "configure",
             "transaction",
             "refresh",
             "cache",

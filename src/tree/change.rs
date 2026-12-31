@@ -2,7 +2,7 @@
 //! operation at a time, each written to the tree and then recorded.
 
 use super::{
-    files::{Contents, MachineOwners, Owners, check_files, install_files, remove_files},
+    files::{Contents, MachineOwners, Owners, check_files, install_files, placed, remove_files},
     id::TransactionId,
     open::Tree,
     progress::Event,
@@ -49,7 +49,7 @@ fn check(manifest: &Manifest, transaction: &TransactionId, id: &Id) -> Result<()
 /// The paths a package has, and the directories it has them in.
 fn paths(manifest: &Manifest) -> BTreeSet<String> {
     let mut paths = BTreeSet::new();
-    for path in manifest.contents().filter_map(Action::path) {
+    for path in placed(manifest).filter_map(Action::path) {
         paths.extend(path.ancestors().map(str::to_string));
         paths.insert(path.as_str().to_string());
     }
@@ -111,7 +111,7 @@ impl Tree {
         let owners = self.owners()?;
         let owners = owners.as_ref().map(|owners| owners as &dyn Owners);
         for manifest in &incoming {
-            for path in manifest.contents().filter_map(Action::path) {
+            for path in placed(manifest).filter_map(Action::path) {
                 let top = path.as_str().split('/').next().unwrap_or_default();
                 if top == DATA_DIR {
                     return Err(Error::InTheWay(format!(
@@ -182,6 +182,21 @@ impl Tree {
                     check(&manifest, id, &operation.package)?;
                     install_files(self.root(), &manifest, contents.as_mut(), owners)?;
                     drop(contents);
+                    // What the templates of the one that is replaced wrote
+                    // goes with it, where the one that is installed has
+                    // nothing there. Where it has a template that writes
+                    // there, what was written stays until it is written
+                    // again: and where it has a file there, that file is
+                    // the one that was just put there, and is not touched.
+                    let has: BTreeSet<&str> = manifest
+                        .contents()
+                        .filter_map(|action| action.path().map(|path| path.as_str()))
+                        .collect();
+                    for was in state.rendered()? {
+                        if was.package == *name && !has.contains(was.path.as_str()) {
+                            super::rendered::remove(&self.root().join(was.path.as_str()))?;
+                        }
+                    }
                     if let Some(old) = installed.filter(|old| old.manifest != manifest) {
                         let stays = paths(&manifest);
                         remove_files(self.root(), &old.manifest, &mut |path| {
@@ -194,6 +209,12 @@ impl Tree {
                     let held = installed
                         .filter(|held| held.manifest.header().version == operation.package.version);
                     if let Some(held) = held {
+                        // what its templates wrote goes with it
+                        for was in state.rendered()? {
+                            if was.package == *name {
+                                super::rendered::remove(&self.root().join(was.path.as_str()))?;
+                            }
+                        }
                         remove_files(self.root(), &held.manifest, &mut |path| {
                             state.needs(path, &apart)
                         })?;

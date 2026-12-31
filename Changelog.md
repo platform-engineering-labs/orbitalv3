@@ -20,12 +20,46 @@ Added:
   `config { ["app"] { port = 8443 } }`. A namespace a Treefile says is exactly what it says
   when it is applied, and `ops apply --layer` adds to it. A namespace that no Treefile says,
   set with `ops cfg set`, is left as it is. `tree`, `properties` and `sys` are not said.
+- **A tree's database is version 4**, with the table `rendered`. One of an earlier version
+  is read as it is and made version 4 when it is first changed: an older `ops` does not
+  open it after that.
 - **A setting may be a listing or a mapping**, where a Treefile says one: its type is
   `other`, and its value is JSON.
 - In the library: `tree::Facts`, `Limits`, `limits` and `SYS`; `Treefile::config` and
   `engine::treefile::RESERVED`.
+- **A package says its templates**, each a `Template` action of its Opkgfile: the `path` that is
+  written when a tree is configured, a `name`, and the `source`, a file of the package that is
+  the template, named `.otpl`. `owner` and `group`, left out, are the build's, and `mode` is `0o644`.
+  - **A manifest holds one to its rules**: its source is a file of the same package, no two
+    have one name, and its path is no other action's, with nothing beneath it.
+  - **A build is refused** where something is at a template's path in the directory it is built
+    from, and where its source is not a file the package has.
+  - **`ops opkg contents` and `ops contents` list it** with its name and its source, and as
+    JSON with `kind` `template`, `name` and `source`.
+  - **Nothing is written for one yet.** Extracting an archive writes none, and a tree passes it
+    over until configuring is built.
+  - **An `ops` from before this refuses a package that has one**, as an action it does not
+    know. The format version is still 1.
+  - In the library: `Action::Template`, `Template`, `Template::check_name`,
+    `build::Declared::Template` and `Builder::template`.
 
-These are the first of what templates are to read: see the plan.
+- **A package has templates, and a tree is configured.** A template is a file of the
+  package, named `.otpl`, with Pkl in it: `<%= cfg.app.port %>`, `<% for (x in xs) { %>`.
+  The package says in its Opkgfile where what it writes goes.
+  - **`ops configure [PACKAGE…]`** evaluates the templates of every installed package, or
+    of those named, and writes what they come to. **`ops apply --configure`** does it after
+    what is applied, and **`ops plan configure`** says what would be written.
+  - **A template reads** what the tree was told, as `cfg`; its package, as `pkg`; the tree,
+    as `tree`; and the machine, as `sys`. It reads nothing else, so configuring needs no
+    network.
+  - **Every template is evaluated before anything is written**, and one that cannot be says
+    which it is and its line.
+  - **What is written is its package's**: it is recorded with its digest, removed with the
+    package, found by `ops tree verify` where it was changed, and written again by
+    `ops tree repair`. One that was changed by hand is written over.
+- In the library: `engine::template` (`compile`, `render`, `roots`), `Orbital::configure`
+  and `plan_configure`, `engine::Written`, `Tree::write_rendered` and `rendered_faults`,
+  `tree::Rendered`, `State::rendered` and `set_rendered`, and `Kind::Template`.
 
 Fixed:
 

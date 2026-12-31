@@ -181,13 +181,26 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             let proposal = orbital.propose_update(&names(&update.packages)?)?;
             carry_out(cli, out, &mut orbital, &proposal)
         }
+        Command::Configure(given) => {
+            let mut orbital = changing(cli, out)?;
+            let written = orbital.configure(&names(&given.packages)?)?;
+            out.say(
+                json!({"configured": super::written_json(&written)}),
+                |out| super::written_text(out, &written, false),
+            );
+            Ok(())
+        }
         Command::Apply {
             files,
             layer,
+            configure,
             name,
             reset_properties,
         } => {
             no_conflict(cli)?;
+            if *configure {
+                super::then_configure();
+            }
             let (asked, _read) = asked_of(files, *layer, cli, *reset_properties)?;
             let open = super::tree(cli, out);
             let created = !open.ready();
@@ -213,6 +226,17 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             let proposal = orbital.propose_outcome(&outcome)?;
             carry_out(cli, out, &mut orbital, &proposal)
         }
+        Command::Plan {
+            change: Plan::Configure(given),
+        } => {
+            let orbital = reading(cli, out)?;
+            let written = orbital.plan_configure(&names(&given.packages)?)?;
+            out.say(
+                json!({"configured": super::written_json(&written)}),
+                |out| super::written_text(out, &written, true),
+            );
+            Ok(())
+        }
         Command::Plan { change } => {
             let orbital = reading(cli, out)?;
             let proposal: Proposal = match change {
@@ -233,6 +257,8 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     orbital.propose_outcome(&outcome)?
                 }
                 Plan::Reverse { id } => orbital.propose_reversal(&parse(id)?)?,
+                // seen above: it is no change to what is installed
+                Plan::Configure(_) => unreachable!("configuring is planned on its own"),
             };
             show(out, &proposal);
             Ok(())

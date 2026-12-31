@@ -152,18 +152,30 @@ pub(super) fn owner_of(action: &Action) -> Option<(&str, &str)> {
         Action::Dir(dir) => Some((dir.owner.as_str(), dir.group.as_str())),
         Action::File(file) => Some((file.owner.as_str(), file.group.as_str())),
         Action::SymLink(link) => Some((link.owner.as_str(), link.group.as_str())),
+        // configure: what a template writes is given its owner when a tree is configured
+        Action::Template(_) => None,
         Action::Signature(_) => None,
     }
+}
+
+/// What a package puts in a tree when it is installed: its directories, files
+/// and symlinks.
+// configure: a template is written when a tree is configured, and is none of
+// these. Until that is built it is as though the package had none.
+pub(super) fn placed(manifest: &Manifest) -> impl Iterator<Item = &Action> {
+    manifest
+        .contents()
+        .filter(|action| !matches!(action, Action::Template(_)))
 }
 
 /// The directories a manifest has something in and does not list, outermost
 /// first.
 pub(super) fn unlisted(manifest: &Manifest) -> BTreeSet<String> {
     let mut above = BTreeSet::new();
-    for path in manifest.contents().filter_map(Action::path) {
+    for path in placed(manifest).filter_map(Action::path) {
         above.extend(path.ancestors().map(str::to_string));
     }
-    for path in manifest.contents().filter_map(Action::path) {
+    for path in placed(manifest).filter_map(Action::path) {
         above.remove(path.as_str());
     }
     above
@@ -183,8 +195,7 @@ pub(super) fn unlisted(manifest: &Manifest) -> BTreeSet<String> {
 pub fn check_files(root: &Path, manifest: &Manifest, owners: Option<&dyn Owners>) -> Result<()> {
     // A directory the package lists takes the place of a file or a symlink
     // that is there: nothing beneath it is there to be in the way.
-    let replaced: Vec<&str> = manifest
-        .contents()
+    let replaced: Vec<&str> = placed(manifest)
         .filter(|action| matches!(action, Action::Dir(_)))
         .filter_map(Action::path)
         .map(|path| path.as_str())
@@ -220,7 +231,7 @@ pub fn check_files(root: &Path, manifest: &Manifest, owners: Option<&dyn Owners>
             Err(error) => return Err(io_at(&place)(error)),
         }
     }
-    for action in manifest.contents() {
+    for action in placed(manifest) {
         let Some(path) = action.path() else { continue };
         let place = root.join(path.as_str());
         if !matches!(action, Action::Dir(_))
@@ -314,7 +325,7 @@ pub fn install_files(
     // A directory's mode is set last, innermost first: one that cannot be
     // written to would keep its own contents out.
     let mut directories = Vec::new();
-    for action in manifest.contents() {
+    for action in placed(manifest) {
         let Some(path) = action.path() else { continue };
         // The directories it is in that the package does not list are made
         // as it is come to, outermost first: what is listed above them is
@@ -371,6 +382,8 @@ pub fn install_files(
                 }
                 put(&staged, &place)?;
             }
+            // configure: a template is written when a tree is configured
+            Action::Template(_) => {}
             Action::Signature(_) => {}
         }
     }
@@ -400,7 +413,7 @@ pub fn remove_files(
                 | io::ErrorKind::NotADirectory
         ) || error.raw_os_error() == Some(libc::EEXIST)
     };
-    let contents: Vec<&Action> = manifest.contents().collect();
+    let contents: Vec<&Action> = placed(manifest).collect();
     // innermost first
     let mut directories: Vec<String> = unlisted(manifest).into_iter().collect();
     for action in contents.iter().rev() {

@@ -136,7 +136,7 @@ pub struct Property {
 }
 
 /// A string as Pkl writes one.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
@@ -437,7 +437,7 @@ fn name_may_be_said(namespace: &str, name: &str) -> Result<()> {
 }
 
 /// A setting's value as a Treefile evaluates to it.
-fn setting_value(setting: &Setting) -> Value {
+pub(crate) fn setting_value(setting: &Setting) -> Value {
     let parsed = || serde_json::from_str::<Value>(&setting.value).ok();
     match setting.kind.as_str() {
         "String" => Some(Value::from(setting.value.clone())),
@@ -503,7 +503,7 @@ pub const KEYWORDS: [&str; 43] = [
 /// A name as a member of an object is written: as it is where it is a
 /// name Pkl takes, and between backticks where it is not, or is a word Pkl
 /// keeps for itself.
-fn member(name: &str) -> String {
+pub(crate) fn member(name: &str) -> String {
     let mut chars = name.chars();
     let plain = chars
         .next()
@@ -517,7 +517,7 @@ fn member(name: &str) -> String {
 
 /// A value as Pkl writes one: a listing and a mapping are new ones, with
 /// what they hold written the same way.
-fn written(value: &Value) -> String {
+pub(crate) fn written(value: &Value) -> String {
     match value {
         Value::Null => "null".to_string(),
         Value::Bool(said) => said.to_string(),

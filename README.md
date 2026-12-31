@@ -169,6 +169,32 @@ What follows a `--` is given to `ops apply` as it is, for the Treefile's propert
 curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --treefile Mine --yes -- --channel beta
 ```
 
+### Configuring
+
+A package can carry templates: files named `.otpl`, with Pkl between `<%` and `%>`.
+
+```
+listen <%= cfg.app.port %>;
+workers <%= sys.cores_usable %>;
+<% for (host in cfg.app.hostnames) { %>
+server_name <%= host %>;
+<% } %>
+```
+
+`ops apply` puts a package's files in the tree. `ops configure` then writes what its templates
+produce, from what the tree was told (`cfg`), the package (`pkg`), the tree (`tree`) and the
+machine (`sys`):
+
+```sh
+ops cfg set app.port 8443          # or say it in the Treefile's config block
+ops plan configure                 # what would be written
+ops configure                      # write it
+ops apply Treefile --configure     # both, in one step
+```
+
+Configuring reads no repository and needs no network, so a tree can be built on one machine and
+configured on another. `ops cfg show sys` shows what a template sees of the machine.
+
 ## GitHub Actions
 
 [setup-orbital](https://github.com/platform-engineering-labs/setup-orbital) creates a tree from a

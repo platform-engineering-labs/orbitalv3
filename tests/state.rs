@@ -1575,9 +1575,9 @@ fn a_database_is_read_by_everybody_and_made_only_to_be_changed() {
 }
 
 /// A database of a version before has every table but those that were
-/// added since: `config` in the second, and those of a tree's intent in the
-/// third. It is read as it is, and made this version when it is opened to
-/// be changed.
+/// added since: `config` in the second, those of a tree's intent in the
+/// third, and what was written when it was configured in the fourth. It is
+/// read as it is, and made this version when it is opened to be changed.
 #[test]
 fn a_database_of_the_version_before_is_read_and_then_upgraded() {
     use orbital::tree::{
@@ -1608,7 +1608,8 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
     {
         let conn = rusqlite::Connection::open(&old).unwrap();
         conn.execute_batch(
-            "DROP TABLE config; DROP TABLE intent; DROP TABLE intent_layer; PRAGMA user_version = 1;",
+            "DROP TABLE config; DROP TABLE intent; DROP TABLE intent_layer; DROP TABLE rendered; \
+             PRAGMA user_version = 1;",
         )
         .unwrap();
     }
@@ -1619,7 +1620,8 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
         let conn = rusqlite::Connection::open(&second).unwrap();
         conn.execute_batch(
             "INSERT INTO config VALUES ('properties', 'channel', 'String', 'beta'); \
-             DROP TABLE intent; DROP TABLE intent_layer; PRAGMA user_version = 2;",
+             DROP TABLE intent; DROP TABLE intent_layer; DROP TABLE rendered; \
+             PRAGMA user_version = 2;",
         )
         .unwrap();
     }
@@ -1677,6 +1679,29 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
     state.set_intent(Some(&intent)).unwrap();
     state.set_intent(None).unwrap();
     assert_eq!(state.intent().unwrap(), None);
+    drop(state);
+
+    // and one as it was made after that: with an intent, and nothing of
+    // what was written when it was configured
+    let third = dir.path().join("third.db");
+    let mut state = State::open(&third, Access::Writable).unwrap();
+    state.set_intent(Some(&intent)).unwrap();
+    drop(state);
+    {
+        let conn = rusqlite::Connection::open(&third).unwrap();
+        conn.execute_batch("DROP TABLE rendered; PRAGMA user_version = 3;")
+            .unwrap();
+    }
+    let reader = State::open(&third, Access::ReadOnly).unwrap();
+    assert_eq!(reader.intent().unwrap().as_ref(), Some(&intent));
+    assert_eq!(reader.rendered().unwrap(), []);
+    drop(reader);
+    assert_eq!(version(&third), 3);
+    let state = State::open(&third, Access::Writable).unwrap();
+    assert_eq!(version(&third), STATE_VERSION);
+    assert_eq!(schema(&third), schema(&new));
+    assert_eq!(state.intent().unwrap().as_ref(), Some(&intent));
+    assert_eq!(state.rendered().unwrap(), []);
     drop(state);
     // read as it is: it keeps nothing, and is not changed by being read
     let reader = State::open(&old, Access::ReadOnly).unwrap();
@@ -1743,7 +1768,7 @@ fn a_database_of_the_version_before_is_read_and_then_upgraded() {
     // a version that is neither is refused, to read and to change
     {
         let conn = rusqlite::Connection::open(&old).unwrap();
-        conn.execute_batch("PRAGMA user_version = 4;").unwrap();
+        conn.execute_batch("PRAGMA user_version = 5;").unwrap();
     }
     for access in [Access::ReadOnly, Access::Writable] {
         let error = State::open(&old, access).unwrap_err();

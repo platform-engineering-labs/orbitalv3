@@ -8,7 +8,7 @@
 
 use crate::{
     BuildTime, Error, Header, Metadata, Mode, PackageName, Platform, Reference, Requirement,
-    Result, Version,
+    Result, Template, Version,
     build::{Declared, Spec},
     schema,
 };
@@ -72,6 +72,8 @@ pub fn load(path: &Path, options: &Options) -> Result<Spec> {
                 ("arch".to_string(), options.platform.arch().to_string()),
             ],
             written_here: false,
+            lines: None,
+            alone: false,
         },
     )?;
     spec(evaluated, options.build_time)
@@ -163,9 +165,21 @@ fn spec(evaluated: Value, build_time: BuildTime) -> Result<Spec> {
                 group,
                 target: fields.string("target")?.parse()?,
             },
+            "Template" => {
+                let name = fields.string("name")?;
+                Template::check_name(&name)?;
+                Declared::Template {
+                    path,
+                    owner,
+                    group,
+                    mode: fields.optional_mode("mode")?,
+                    name,
+                    source: fields.string("source")?.parse()?,
+                }
+            }
             other => {
                 return Err(Error::InvalidOpkgfile(format!(
-                    "unknown action type {other:?}: expected Dir, File or SymLink"
+                    "unknown action type {other:?}: expected Dir, File, SymLink or Template"
                 )));
             }
         };

@@ -11,8 +11,9 @@
 
 use super::Tree;
 use super::files::{
-    Contents, MachineOwners, Owners, UNLISTED_DIR, beside, ids, owner_of, put, unlisted,
+    Contents, MachineOwners, Owners, UNLISTED_DIR, beside, ids, owner_of, placed, put, unlisted,
 };
+use super::rendered::RenderedFault;
 use super::state::Kind;
 use crate::{
     Action, Dir, Error, File, Manifest, PackageName, Result, SymLink, error::io_at, opki::Digest,
@@ -172,7 +173,7 @@ pub type Directories = BTreeMap<String, Vec<Dir>>;
 pub fn directories<'a>(manifests: impl IntoIterator<Item = &'a Manifest>) -> Directories {
     let mut listed = Directories::new();
     for manifest in manifests {
-        for action in manifest.contents() {
+        for action in placed(manifest) {
             if let Action::Dir(dir) = action {
                 listed
                     .entry(dir.path.as_str().to_string())
@@ -184,7 +185,7 @@ pub fn directories<'a>(manifests: impl IntoIterator<Item = &'a Manifest>) -> Dir
     listed
 }
 
-fn what(found: &fs::Metadata) -> &'static str {
+pub(super) fn what(found: &fs::Metadata) -> &'static str {
     let kind = found.file_type();
     if kind.is_dir() {
         "directory"
@@ -267,7 +268,7 @@ pub fn verify_files(
             Err(error) => issue(&above, None, Fault::Unreadable(error.to_string())),
         }
     }
-    for action in manifest.contents() {
+    for action in placed(manifest) {
         let Some(path) = action.path() else { continue };
         let path = path.as_str();
         let place = root.join(path);
@@ -415,6 +416,8 @@ pub fn verify_files(
                     issue(path, Some(kind), fault);
                 }
             }
+            // configure: what a template wrote is verified when configuring is built
+            Action::Template(_) => {}
             Action::Signature(_) => {}
         }
     }
@@ -560,13 +563,29 @@ pub fn repair_files(
     for issue in issues {
         by_path.entry(issue.path.as_str()).or_default().push(issue);
     }
-    let actions: BTreeMap<&str, &Action> = manifest
-        .contents()
+    let actions: BTreeMap<&str, &Action> = placed(manifest)
         .filter_map(|action| Some((action.path()?.as_str(), action)))
         .collect();
     // asked for once, and what it gave kept
     let mut got: Option<Got> = None;
     for (path, issues) in by_path {
+        // What a template wrote is in no archive, and is not put right
+        // from one: it is written again by configuring the package. Said
+        // here, so that what is at its path is not taken for a directory
+        // the package does not list.
+        if issues
+            .iter()
+            .any(|issue| issue.kind == Some(Kind::Template))
+        {
+            for issue in issues {
+                done.unrepaired.push(Unrepaired {
+                    issue: issue.clone(),
+                    why: "it is written by a template: configure the tree to write it again"
+                        .to_string(),
+                });
+            }
+            continue;
+        }
         let outcome: std::result::Result<(), String> = match actions.get(path) {
             // a directory the package has something in and does not list
             None => {
@@ -599,6 +618,8 @@ pub fn repair_files(
                     repair_about(root, file, owners).map_err(|error| error.to_string())
                 }
             }
+            // configure: what a template wrote is written again by configuring
+            Some(Action::Template(_)) => Ok(()),
             Some(Action::Signature(_)) => Ok(()),
         };
         for issue in issues {
@@ -646,6 +667,23 @@ impl Tree {
                 issues.extend(verify_files(self.root(), manifest, owners, &listed)?);
             }
         }
+        // and what their templates wrote when the tree was configured,
+        // which is held to what was written and not to an archive
+        for (was, fault) in self.rendered_faults()? {
+            if names.is_empty() || names.contains(&was.package) {
+                issues.push(Issue {
+                    package: was.package,
+                    path: was.path.to_string(),
+                    kind: Some(Kind::Template),
+                    fault: match fault {
+                        RenderedFault::Missing => Fault::Missing,
+                        RenderedFault::NotAFile { found } => Fault::WrongKind { found },
+                        RenderedFault::Contents => Fault::Contents,
+                    },
+                });
+            }
+        }
+        issues.sort();
         Ok(issues)
     }
 
@@ -680,7 +718,24 @@ impl Tree {
                 .push(issue.clone());
         }
         let mut done = Repaired::default();
-        for (name, issues) in by_package {
+        for (name, mut issues) in by_package {
+            // What a template wrote is written again by evaluating the
+            // template, which is not done here: see `Orbital::repair`.
+            let (written, placed): (Vec<Issue>, Vec<Issue>) = issues
+                .drain(..)
+                .partition(|issue| issue.kind == Some(Kind::Template));
+            done.unrepaired
+                .extend(written.into_iter().map(|issue| {
+                    Unrepaired {
+                        issue,
+                        why: "it is written by a template: configure the tree to write it again"
+                            .to_string(),
+                    }
+                }));
+            let issues = placed;
+            if issues.is_empty() {
+                continue;
+            }
             let Some(record) = state.get(name)? else {
                 return Err(Error::NotInstalled(name.to_string()));
             };

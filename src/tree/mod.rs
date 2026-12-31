@@ -17,6 +17,8 @@ mod open;
 mod progress;
 mod refresh;
 mod registry;
+#[cfg(unix)]
+mod rendered;
 mod reverse;
 mod state;
 #[cfg(unix)]
@@ -49,11 +51,13 @@ pub use registry::{
     CURRENT, DATA_DIR, Listed, REGISTRY_APPLICATION_ID, REGISTRY_FILE, REGISTRY_SCHEMA,
     REGISTRY_VERSION, Registered, Registry, is_tree, tree_of, user_dir,
 };
+#[cfg(unix)]
+pub use rendered::RenderedFault;
 pub use reverse::Reversal;
 pub use state::{
     Change, Clash, IntentLayer, IntentRow, Kind, Operation, PROPERTIES, Record, RecordedIntent,
-    STATE_APPLICATION_ID, STATE_SCHEMA, STATE_UPGRADE_1, STATE_UPGRADE_2, STATE_VERSION, Setting,
-    State, Status, TREE, Transaction,
+    Rendered, STATE_APPLICATION_ID, STATE_SCHEMA, STATE_UPGRADE_1, STATE_UPGRADE_2,
+    STATE_UPGRADE_3, STATE_VERSION, Setting, State, Status, TREE, Transaction,
 };
 #[cfg(unix)]
 pub use sys::{Facts, Limits, SYS, fqdn, limits, listed, meminfo_total};

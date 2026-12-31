@@ -10,6 +10,7 @@ use crate::{
     error::io_at,
     solve::{Installed, Job, Policy},
 };
+use opki::Digest;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction as Tx, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,16 +22,19 @@ use std::{
 pub const STATE_APPLICATION_ID: i64 = 1_330_795_348;
 /// The version of the database's tables that this implementation reads and
 /// writes.
-pub const STATE_VERSION: i64 = 3;
+pub const STATE_VERSION: i64 = 4;
 /// The versions before, which are read as they are, and made this one when
 /// they are opened to be changed: the first has no `config` table, and
 /// neither has the tables of a tree's intent.
 const STATE_VERSION_1: i64 = 1;
 const STATE_VERSION_2: i64 = 2;
+const STATE_VERSION_3: i64 = 3;
 /// The statements that make a database of version 1 one of version 2.
 pub const STATE_UPGRADE_1: &str = include_str!("../../sql/state-1-to-2.sql");
 /// The statements that make a database of version 2 one of version 3.
 pub const STATE_UPGRADE_2: &str = include_str!("../../sql/state-2-to-3.sql");
+/// The statements that make a database of version 3 one of version 4.
+pub const STATE_UPGRADE_3: &str = include_str!("../../sql/state-3-to-4.sql");
 /// The namespace of `config` that holds the values a Treefile was applied
 /// with.
 pub const PROPERTIES: &str = "properties";
@@ -47,6 +51,20 @@ pub struct Setting {
     pub kind: String,
     pub value: String,
 }
+/// A file that was written when a tree was configured, as its `rendered`
+/// table has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    /// Where it is in the tree.
+    pub path: TreePath,
+    /// The package whose template wrote it.
+    pub package: PackageName,
+    /// The name of the template.
+    pub name: String,
+    /// The digest of what was written.
+    pub digest: Digest,
+}
+
 /// One thing a tree's intent says, as its `intent` table has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntentRow {
@@ -91,6 +109,8 @@ pub enum Kind {
     Dir,
     File,
     SymLink,
+    /// A file that a template wrote when the tree was configured.
+    Template,
 }
 
 impl Kind {
@@ -99,6 +119,7 @@ impl Kind {
             Kind::Dir => "dir",
             Kind::File => "file",
             Kind::SymLink => "symlink",
+            Kind::Template => "template",
         }
     }
 
@@ -107,6 +128,10 @@ impl Kind {
             Action::Dir(dir) => Some((&dir.path, Kind::Dir)),
             Action::File(file) => Some((&file.path, Kind::File)),
             Action::SymLink(link) => Some((&link.path, Kind::SymLink)),
+            // The path a template writes is the package's from when it is
+            // installed, written or not: so that no other package has it,
+            // and whose it is is known.
+            Action::Template(template) => Some((&template.path, Kind::Template)),
             Action::Signature(_) => None,
         }
     }
@@ -244,7 +269,7 @@ impl State {
             conn.pragma_query_value(None, name, |row| row.get(0))
                 .map_err(db)
         };
-        let before = [STATE_VERSION_1, STATE_VERSION_2];
+        let before = [STATE_VERSION_1, STATE_VERSION_2, STATE_VERSION_3];
         if pragma(conn, "application_id")? != STATE_APPLICATION_ID
             || !before.contains(&pragma(conn, "user_version")?)
         {
@@ -260,6 +285,11 @@ impl State {
         }
         if pragma(&tx, "user_version")? == STATE_VERSION_2 {
             tx.execute_batch(STATE_UPGRADE_2).map_err(db)?;
+            tx.pragma_update(None, "user_version", STATE_VERSION_3)
+                .map_err(db)?;
+        }
+        if pragma(&tx, "user_version")? == STATE_VERSION_3 {
+            tx.execute_batch(STATE_UPGRADE_3).map_err(db)?;
             tx.pragma_update(None, "user_version", STATE_VERSION)
                 .map_err(db)?;
         }
@@ -324,7 +354,7 @@ impl State {
             return Err(invalid("the file is not a tree database"));
         }
         let version = pragma("user_version")?;
-        if ![STATE_VERSION, STATE_VERSION_2, STATE_VERSION_1].contains(&version) {
+        if !(STATE_VERSION_1..=STATE_VERSION).contains(&version) {
             return Err(Error::UnsupportedVersion(
                 u64::try_from(version).unwrap_or(u64::MAX),
             ));
@@ -348,7 +378,7 @@ impl State {
                 .then_some("SELECT namespace, name, type, value FROM config LIMIT 0"),
         )
         .chain(
-            (version >= STATE_VERSION)
+            (version >= STATE_VERSION_3)
                 .then_some(
                     [
                         "SELECT kind, seq, name, type, value FROM intent LIMIT 0",
@@ -357,6 +387,10 @@ impl State {
                 )
                 .into_iter()
                 .flatten(),
+        )
+        .chain(
+            (version >= STATE_VERSION)
+                .then_some("SELECT path, package, name, digest FROM rendered LIMIT 0"),
         ) {
             conn.prepare(probe).map_err(|error| {
                 invalid(format!(
@@ -389,10 +423,96 @@ impl State {
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
     }
 
+    /// What was written when the tree was configured, in the order of the
+    /// paths. A database of a version before has none.
+    pub fn rendered(&self) -> Result<Vec<Rendered>> {
+        if self.version < STATE_VERSION {
+            return Ok(Vec::new());
+        }
+        let mut read = self
+            .conn
+            .prepare(
+                "SELECT r.path, p.publisher, p.name, r.name, r.digest FROM rendered r \
+                 JOIN package p ON p.id = r.package ORDER BY r.path",
+            )
+            .map_err(db)?;
+        let rows = read
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db)?;
+        let mut all = Vec::new();
+        for (path, publisher, package, name, digest) in rows {
+            let bad = |why: String| invalid(format!("what was written at {path}: {why}"));
+            all.push(Rendered {
+                package: format!("{publisher}/{package}")
+                    .parse()
+                    .map_err(|e: Error| bad(e.to_string()))?,
+                name,
+                digest: digest
+                    .parse()
+                    .map_err(|e: opki::Error| bad(e.to_string()))?,
+                path: path.parse().map_err(|e: Error| bad(e.to_string()))?,
+            });
+        }
+        Ok(all)
+    }
+
+    /// Make what is recorded as written for a package be `written`, each a
+    /// path, the name of its template and the digest of what was written:
+    /// what was recorded for it and is not among them is gone.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotInstalled`] where the package is not installed, and
+    /// [`Error::InvalidTree`] where a path is one another package wrote.
+    pub fn set_rendered(
+        &mut self,
+        package: &PackageName,
+        written: &[(TreePath, String, Digest)],
+    ) -> Result<()> {
+        self.changeable()?;
+        let tx = self.conn.transaction().map_err(db)?;
+        let Some(id) = State::row_of(&tx, package)? else {
+            return Err(Error::NotInstalled(package.to_string()));
+        };
+        tx.execute("DELETE FROM rendered WHERE package = ?1", [id])
+            .map_err(db)?;
+        for (path, name, digest) in written {
+            let taken: Option<i64> = tx
+                .query_row(
+                    "SELECT package FROM rendered WHERE path = ?1",
+                    [path.as_str()],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(db)?;
+            if taken.is_some() {
+                return Err(invalid(format!(
+                    "{path} was written by another package's template"
+                )));
+            }
+            tx.execute(
+                "INSERT INTO rendered (path, package, name, digest) VALUES (?1, ?2, ?3, ?4)",
+                params![path.as_str(), id, name, digest.to_string()],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
+    }
+
     /// The tree's intent, if it has one: it has none where no Treefile it
     /// is from is recorded. A database of a version before has none.
     pub fn intent(&self) -> Result<Option<RecordedIntent>> {
-        if self.version < STATE_VERSION {
+        if self.version < STATE_VERSION_3 {
             return Ok(None);
         }
         let mut read = self
@@ -653,6 +773,7 @@ impl State {
     ) -> Result<()> {
         let header = manifest.header();
         let name = header.package_name();
+        let mut written: Vec<(String, String)> = Vec::new();
         let was = match State::row_of(tx, &name)? {
             Some(row) => {
                 let frozen: bool = tx
@@ -662,6 +783,24 @@ impl State {
                         |row| row.get(0),
                     )
                     .map_err(db)?;
+                // What its templates wrote is recorded of the package, and
+                // the record goes with the row: so it is read first, and what
+                // the one that is recorded has a template for still is
+                // recorded of it again. What was written is there until it is
+                // written again, and is known to be the package's meanwhile.
+                {
+                    let mut read = tx
+                        .prepare("SELECT path, digest FROM rendered WHERE package = ?1")
+                        .map_err(db)?;
+                    let rows = read
+                        .query_map(params![row], |row| {
+                            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                        })
+                        .map_err(db)?;
+                    for row in rows {
+                        written.push(row.map_err(db)?);
+                    }
+                }
                 tx.execute("DELETE FROM package WHERE id = ?1", params![row])
                     .map_err(db)?;
                 frozen
@@ -693,6 +832,19 @@ impl State {
                 insert
                     .execute(params![path.as_str(), row, kind.as_str()])
                     .map_err(db)?;
+            }
+        }
+        for (path, digest) in written {
+            let template = manifest.contents().find_map(|action| match action {
+                Action::Template(template) if template.path.as_str() == path => Some(template),
+                _ => None,
+            });
+            if let Some(template) = template {
+                tx.execute(
+                    "INSERT INTO rendered (path, package, name, digest) VALUES (?1, ?2, ?3, ?4)",
+                    params![path, row, template.name, digest],
+                )
+                .map_err(db)?;
             }
         }
         Ok(())
@@ -878,7 +1030,7 @@ impl State {
                         clash(path, (name, *kind), (&other, held));
                     }
                 }
-                if matches!(kind, Some(Kind::File | Kind::SymLink)) {
+                if matches!(kind, Some(Kind::File | Kind::SymLink | Kind::Template)) {
                     // every path that starts with this one and a `/`
                     let rows = beneath
                         .query_map(params![format!("{path}/"), format!("{path}0")], |row| {
@@ -1410,6 +1562,7 @@ fn kind_of(text: &str) -> Result<Kind> {
         "dir" => Ok(Kind::Dir),
         "file" => Ok(Kind::File),
         "symlink" => Ok(Kind::SymLink),
+        "template" => Ok(Kind::Template),
         other => Err(invalid(format!("unknown path kind {other:?}"))),
     }
 }

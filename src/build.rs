@@ -2,12 +2,12 @@
 //! from what an Opkgfile declares.
 
 use crate::{
-    Action, Dir, Error, File, Header, Manifest, Mode, Owner, Result, SymLink, Target, TreePath,
-    archive, error::io_at,
+    Action, Dir, Error, File, Header, Manifest, Mode, Owner, Result, SymLink, Target, Template,
+    TreePath, archive, error::io_at,
 };
 use opki::Digest;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -24,7 +24,8 @@ pub struct Spec {
 
 /// An action as an author states it. What is left out is filled in when the
 /// package is built: an owner or a group from the [`Defaults`], a mode from
-/// the directory the package is built from.
+/// the directory the package is built from. A template's mode, left out, is
+/// `0644`: it has nothing in that directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declared {
     Dir {
@@ -45,6 +46,14 @@ pub enum Declared {
         group: Option<Owner>,
         target: Target,
     },
+    Template {
+        path: TreePath,
+        owner: Option<Owner>,
+        group: Option<Owner>,
+        mode: Option<Mode>,
+        name: String,
+        source: TreePath,
+    },
 }
 
 impl Declared {
@@ -52,7 +61,8 @@ impl Declared {
         match self {
             Declared::Dir { path, .. }
             | Declared::File { path, .. }
-            | Declared::SymLink { path, .. } => path,
+            | Declared::SymLink { path, .. }
+            | Declared::Template { path, .. } => path,
         }
     }
 }
@@ -104,6 +114,13 @@ enum Entry {
         group: Owner,
         target: Target,
     },
+    Template {
+        owner: Owner,
+        group: Owner,
+        mode: Mode,
+        name: String,
+        source: TreePath,
+    },
 }
 
 /// Collects what a package contains and writes its archive.
@@ -144,7 +161,9 @@ impl Builder {
     /// Everything under `root` goes into the package. What `spec` declares
     /// overrides what is found at the same path, and may name a directory or a
     /// symlink that is not under `root` at all. A declared file must be there:
-    /// that is where its contents come from.
+    /// that is where its contents come from. Nothing may be where a declared
+    /// template is written to: that is for configuring a tree to write. Its
+    /// source is a file of the package, declared or found.
     ///
     /// With [`Undeclared::Leave`], only what `spec` declares goes in.
     pub fn from_spec(
@@ -209,6 +228,26 @@ impl Builder {
                     group.unwrap_or_else(|| defaults.group.clone()),
                     target,
                 )?,
+                Declared::Template {
+                    path,
+                    owner,
+                    group,
+                    mode,
+                    name,
+                    source,
+                } => {
+                    if found.is_some() {
+                        return Err(written_to(&name, &path, &place));
+                    }
+                    builder.template(
+                        path,
+                        owner.unwrap_or_else(|| defaults.owner.clone()),
+                        group.unwrap_or_else(|| defaults.group.clone()),
+                        mode.unwrap_or(Mode::new(0o644).expect("a valid mode")),
+                        name,
+                        source,
+                    )?;
+                }
             }
         }
         if undeclared == Undeclared::Include {
@@ -256,7 +295,8 @@ impl Builder {
     /// # Errors
     ///
     /// [`Error::InvalidManifest`] if something is already to go at `path`. So
-    /// too for [`Builder::file`] and [`Builder::symlink`].
+    /// too for [`Builder::file`], [`Builder::symlink`] and
+    /// [`Builder::template`].
     pub fn dir(&mut self, path: TreePath, owner: Owner, group: Owner, mode: Mode) -> Result<()> {
         self.add(path, Entry::Dir { owner, group, mode })
     }
@@ -299,6 +339,37 @@ impl Builder {
         )
     }
 
+    /// Add a template: a file written at `path` when a tree is configured,
+    /// from the file of this package at `source`. It is called `name`.
+    ///
+    /// That `source` is a file of the package is checked when the archive is
+    /// written: the file may be added after.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAction`] if `name` may not be a template's.
+    pub fn template(
+        &mut self,
+        path: TreePath,
+        owner: Owner,
+        group: Owner,
+        mode: Mode,
+        name: String,
+        source: TreePath,
+    ) -> Result<()> {
+        Template::check_name(&name)?;
+        self.add(
+            path,
+            Entry::Template {
+                owner,
+                group,
+                mode,
+                name,
+                source,
+            },
+        )
+    }
+
     fn add(&mut self, path: TreePath, entry: Entry) -> Result<()> {
         if self.entries.contains_key(&path) {
             return Err(Error::InvalidManifest(format!(
@@ -320,7 +391,8 @@ impl Builder {
     /// # Errors
     ///
     /// [`Error::InvalidSource`] if `root` is not a directory, or holds
-    /// something that is none of the three, such as a socket or a device.
+    /// something that is none of the three, such as a socket or a device, or
+    /// has something where a template that was added is written to.
     pub fn add_tree(&mut self, root: &Path, defaults: &Defaults) -> Result<()> {
         if !fs::metadata(root).is_ok_and(|meta| meta.is_dir()) {
             return Err(Error::InvalidSource(format!(
@@ -351,6 +423,9 @@ impl Builder {
             let kind = found.file_type();
             let (owner, group) = (defaults.owner.clone(), defaults.group.clone());
             let declared = self.contains(&path);
+            if let Some(Entry::Template { name, .. }) = self.entries.get(&path) {
+                return Err(written_to(name, &path, &place));
+            }
             if kind.is_dir() {
                 if !declared {
                     self.dir(path.clone(), owner, group, mode_of(&found))?;
@@ -380,8 +455,9 @@ impl Builder {
     }
 
     /// Whether an archive can be made of this, by what is known before any
-    /// file is read: the header keeps its rules, and nothing is beneath what
-    /// is not a directory. The manifest checks the rest when it is made.
+    /// file is read: the header keeps its rules, nothing is beneath what is
+    /// not a directory, and a template is a file of the package and has a
+    /// name no other has. The manifest checks the rest when it is made.
     fn check(&self) -> Result<()> {
         self.header.validate()?;
         for path in self.entries.keys() {
@@ -395,6 +471,22 @@ impl Builder {
             if let Some(parent) = above {
                 return Err(Error::InvalidManifest(format!(
                     "{path} is inside {parent}, which is not a directory"
+                )));
+            }
+        }
+        let mut names = HashSet::new();
+        for entry in self.entries.values() {
+            let Entry::Template { name, source, .. } = entry else {
+                continue;
+            };
+            if !matches!(self.entries.get(source), Some(Entry::File { .. })) {
+                return Err(Error::InvalidManifest(format!(
+                    "the template {name} has the source {source}, which is not a file of the package"
+                )));
+            }
+            if !names.insert(name.as_str()) {
+                return Err(Error::InvalidManifest(format!(
+                    "more than one template with the name {name}"
                 )));
             }
         }
@@ -437,6 +529,20 @@ impl Builder {
                     owner,
                     group,
                     target,
+                }),
+                Entry::Template {
+                    owner,
+                    group,
+                    mode,
+                    name,
+                    source,
+                } => Action::Template(Template {
+                    path,
+                    owner,
+                    group,
+                    mode,
+                    name,
+                    source,
                 }),
                 Entry::File {
                     owner, group, mode, ..
@@ -495,6 +601,15 @@ impl Builder {
             .map_err(io_at(dir))?;
         Ok((manifest, path))
     }
+}
+
+/// What is said where something is found at the path a template is written
+/// to.
+fn written_to(name: &str, path: &TreePath, place: &Path) -> Error {
+    Error::InvalidSource(format!(
+        "the template {name} is written to {path} when a tree is configured, but {} exists",
+        place.display()
+    ))
 }
 
 /// The permission bits of something found on disk, without the set-user-id,

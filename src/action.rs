@@ -1,4 +1,5 @@
-//! What a package contains: directories, files, symlinks, and signatures.
+//! What a package contains: directories, files, symlinks, templates, and
+//! signatures.
 
 use crate::{
     Error, Result, has_control,
@@ -11,6 +12,8 @@ use std::{fmt, str::FromStr};
 const MAX_PATH: usize = 4096;
 /// The longest an owner or group name may be, in bytes.
 const MAX_OWNER: usize = 255;
+/// The longest a template's name may be, in characters.
+const MAX_TEMPLATE_NAME: usize = 64;
 
 /// A place inside a tree: `bin/ops`.
 ///
@@ -207,6 +210,39 @@ pub struct SymLink {
     pub target: Target,
 }
 
+/// A file that is written when a tree is configured, from a template.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Template {
+    /// Where what is written goes in a tree.
+    pub path: TreePath,
+    pub owner: Owner,
+    pub group: Owner,
+    pub mode: Mode,
+    /// What the template is called: a tree may put its own in the place of one by its name.
+    pub name: String,
+    /// The template: a file of this package, by where it is in a tree:
+    /// `share/app/server.conf.otpl`.
+    pub source: TreePath,
+}
+
+impl Template {
+    /// Whether `name` may be what a template is called: 1 to 64 characters,
+    /// each a letter, a digit, `-`, `_` or `.`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAction`] if it is not.
+    pub fn check_name(name: &str) -> Result<()> {
+        let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        if name.is_empty() || name.len() > MAX_TEMPLATE_NAME || !name.chars().all(allowed) {
+            return Err(Error::InvalidAction(format!(
+                "the template name {name:?} must be 1 to 64 characters, each a letter, a digit, '-', '_' or '.'"
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// A publisher's signature over a package: one opki envelope over the header
 /// and one over the whole manifest, made with the same key at the same time.
 ///
@@ -276,26 +312,31 @@ pub enum Action {
     Dir(Dir),
     File(File),
     SymLink(SymLink),
+    Template(Template),
     Signature(Signature),
 }
 
 impl Action {
-    /// The type as it is written: `Dir`, `File`, `SymLink` or `Signature`.
+    /// The type as it is written: `Dir`, `File`, `SymLink`, `Template` or
+    /// `Signature`.
     pub fn type_name(&self) -> &'static str {
         match self {
             Action::Dir(_) => "Dir",
             Action::File(_) => "File",
             Action::SymLink(_) => "SymLink",
+            Action::Template(_) => "Template",
             Action::Signature(_) => "Signature",
         }
     }
 
-    /// The path of a directory, file or symlink. A signature has none.
+    /// The path of a directory, file or symlink, and the path a template is
+    /// written to. A signature has none.
     pub fn path(&self) -> Option<&TreePath> {
         match self {
             Action::Dir(dir) => Some(&dir.path),
             Action::File(file) => Some(&file.path),
             Action::SymLink(link) => Some(&link.path),
+            Action::Template(template) => Some(&template.path),
             Action::Signature(_) => None,
         }
     }
@@ -326,6 +367,18 @@ impl Action {
                 group: fields.string("group")?.parse()?,
                 target: fields.string("target")?.parse()?,
             }),
+            "Template" => {
+                let template = Template {
+                    path: fields.string("path")?.parse()?,
+                    owner: fields.string("owner")?.parse()?,
+                    group: fields.string("group")?.parse()?,
+                    mode: fields.string("mode")?.parse()?,
+                    name: fields.string("name")?,
+                    source: fields.string("source")?.parse()?,
+                };
+                Template::check_name(&template.name)?;
+                Action::Template(template)
+            }
             "Signature" => {
                 let version = fields.u64("v")?;
                 let mut shared = [const { String::new() }; 3];
@@ -346,7 +399,7 @@ impl Action {
             }
             other => {
                 return Err(Error::InvalidAction(format!(
-                    "unknown action type {other:?}: expected Dir, File, SymLink or Signature"
+                    "unknown action type {other:?}: expected Dir, File, SymLink, Template or Signature"
                 )));
             }
         };
@@ -379,6 +432,14 @@ impl Action {
                 object.string("owner", link.owner.as_str());
                 object.string("group", link.group.as_str());
                 object.string("target", link.target.as_str());
+            }
+            Action::Template(template) => {
+                object.string("path", template.path.as_str());
+                object.string("owner", template.owner.as_str());
+                object.string("group", template.group.as_str());
+                object.string("mode", &template.mode.to_string());
+                object.string("name", &template.name);
+                object.string("source", template.source.as_str());
             }
             Action::Signature(signature) => {
                 // both envelopes have the same key and time, so either gives the shared fields
