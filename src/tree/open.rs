@@ -147,6 +147,9 @@ pub struct Tree {
     security: Option<crate::tree::Security>,
     /// What listens to what is done to the tree.
     listener: Listener,
+    /// Where the repositories that were added by their short names were
+    /// found, for as long as the tree is open.
+    pub(crate) located: super::locate::Located,
     /// The lock, which is held for as long as this is.
     _lock: Option<File>,
 }
@@ -268,6 +271,7 @@ impl Tree {
             channels: None,
             security: None,
             listener: Listener::default(),
+            located: Default::default(),
             _lock: lock,
         })
     }

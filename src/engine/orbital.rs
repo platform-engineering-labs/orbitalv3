@@ -1386,6 +1386,29 @@ impl Orbital {
         self.tree.state()?.repositories()
     }
 
+    /// Where the repository `repository` is, by the records its publisher
+    /// has in DNS, looked up now: see [`Tree::resolve`]. It is how a
+    /// repository is added by its short name: what is found is the address
+    /// of a [`TrustEntry::named`].
+    ///
+    /// # Errors
+    ///
+    /// What [`Tree::resolve`] gives, and [`Error::InvalidRequest`] where
+    /// the tree's security is `offline`, which looks nothing up.
+    pub fn resolve_repository(
+        &self,
+        repository: &RepositoryName,
+    ) -> Result<crate::repository::Address> {
+        if self.tree.security() == crate::tree::Security::Offline {
+            return Err(Error::InvalidRequest(
+                repository.to_string(),
+                "a repository is added by its short name by looking up where it is, which is not \
+                 done with the security `offline`: give its address instead",
+            ));
+        }
+        self.tree.resolve(&Lazy(&self.remote), repository)
+    }
+
     /// Add a repository to the trust list.
     pub fn add_repository(&mut self, entry: &TrustEntry) -> Result<()> {
         self.tree.writable()?;

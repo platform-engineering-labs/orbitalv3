@@ -132,6 +132,14 @@ impl<L: Lookup> TrustLookup for Online<L> {
             .runtime
             .block_on(dns::resolve_chain(&self.lookup, publisher, signer, now))?)
     }
+
+    fn repositories(&self, publisher: &Domain) -> Result<Vec<dns::Repo>> {
+        let now = OffsetDateTime::now_utc();
+        let found = self
+            .runtime
+            .block_on(dns::resolve_repos(&self.lookup, publisher, now))?;
+        Ok(found.records)
+    }
 }
 
 impl<L> Online<L> {

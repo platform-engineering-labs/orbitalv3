@@ -143,11 +143,17 @@ A tree installs from the repositories it has been given, and from the channels o
 subscribes to.
 
 ```sh
-ops repo add https://hub.platform.engineering/ops/platform.engineering/pel --channel stable
+ops repo add platform.engineering/pel --channel stable
 ops repo list
 ops repo contents                # the packages a repository has
 ops refresh                      # fetch the latest package metadata
 ```
+
+`platform.engineering/pel` is the repository's short name, `publisher/name`. Where the repository
+is comes from the publisher's DNS records, validated with DNSSEC, and is looked up again each
+time the tree uses it, so that a tree follows a repository its publisher moves. A repository can
+still be added by its address, which is then used as given and never looked up:
+`ops repo add https://hub.platform.engineering/ops/platform.engineering/pel --channel stable`.
 
 ### Treefiles
 

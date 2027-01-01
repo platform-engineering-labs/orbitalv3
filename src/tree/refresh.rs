@@ -6,7 +6,7 @@ use crate::{
     Error, Platform, Result,
     repository::{self, Operations, Repository, RepositoryName},
 };
-use opki::{Domain, DomainTrust, KeyId, VerifyPolicy};
+use opki::{Domain, DomainTrust, KeyId, VerifyPolicy, dns::Repo};
 use ostore::{Source, Store};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -29,6 +29,23 @@ pub trait TrustLookup {
     /// opki's `certificate-not-found` where the publisher has no
     /// certificate for the key: that is not a failure to look it up.
     fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust>;
+
+    /// The records a publisher has of where its repositories are, looked
+    /// up now: one for each repository, with its name and its URI. A
+    /// publisher that has none gives none. This is how a repository that
+    /// was added by its short name, `publisher/reponame`, is found.
+    ///
+    /// What does not say how gives [`Error::InvalidRequest`]: it looks up
+    /// trust and nothing else, and a repository is not found by its short
+    /// name through it.
+    fn repositories(&self, publisher: &Domain) -> Result<Vec<Repo>> {
+        Err(Error::InvalidRequest(
+            format!("the repositories of {publisher}"),
+            "what looks up trust for this tree does not look up where a publisher's \
+             repositories are: a repository is found by its short name through one that does, \
+             or is given by its address",
+        ))
+    }
 }
 
 /// What opens the stores that repositories are in.
@@ -79,6 +96,10 @@ impl<T: TrustLookup + ?Sized> TrustLookup for &T {
     fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
         (**self).chain(publisher, signer)
     }
+
+    fn repositories(&self, publisher: &Domain) -> Result<Vec<Repo>> {
+        (**self).repositories(publisher)
+    }
 }
 
 impl<T: Backends + ?Sized> Backends for &T {
@@ -108,6 +129,10 @@ impl<T: TrustLookup + ?Sized> TrustLookup for Box<T> {
 
     fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
         (**self).chain(publisher, signer)
+    }
+
+    fn repositories(&self, publisher: &Domain) -> Result<Vec<Repo>> {
+        (**self).repositories(publisher)
     }
 }
 
@@ -139,6 +164,10 @@ impl<T: TrustLookup + ?Sized> TrustLookup for std::rc::Rc<T> {
     fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
         (**self).chain(publisher, signer)
     }
+
+    fn repositories(&self, publisher: &Domain) -> Result<Vec<Repo>> {
+        (**self).repositories(publisher)
+    }
 }
 
 impl<T: Backends + ?Sized> Backends for std::rc::Rc<T> {
@@ -168,6 +197,10 @@ impl<T: TrustLookup + ?Sized> TrustLookup for std::sync::Arc<T> {
 
     fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
         (**self).chain(publisher, signer)
+    }
+
+    fn repositories(&self, publisher: &Domain) -> Result<Vec<Repo>> {
+        (**self).repositories(publisher)
     }
 }
 
@@ -209,6 +242,10 @@ impl<T: TrustLookup, B, F> TrustLookup for Provided<T, B, F> {
 
     fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
         self.trust.chain(publisher, signer)
+    }
+
+    fn repositories(&self, publisher: &Domain) -> Result<Vec<Repo>> {
+        self.trust.repositories(publisher)
     }
 }
 
@@ -474,6 +511,9 @@ impl Tree {
     ///   run out at `now`, or that the tree does not have, is looked up
     ///   again and kept. Where it is `offline`, nothing is looked up, and
     ///   the snapshot the tree has is used however old it is.
+    /// - **Where it is.** A repository that was added by its short name is
+    ///   found again by its publisher's records, as [`Tree::located`] does
+    ///   it, and one that has moved is read whole from where it is now.
     /// - **The signers.** Before what a repository lists is verified, the
     ///   certificates of the keys that signed it, which the snapshot does
     ///   not have, are looked up and kept with it.
@@ -494,7 +534,11 @@ impl Tree {
     ///
     /// - [`Error::NoTrust`] where the security is `offline` and the tree has
     ///   no snapshot of the publisher.
-    /// - [`Error::TrustLookup`] where the trust could not be looked up.
+    /// - [`Error::TrustLookup`] where the trust could not be looked up, or
+    ///   the records of where a repository is.
+    /// - [`Error::NoSuchRepository`] and [`Error::InvalidRepository`] where
+    ///   the publisher's records no longer say where a repository that was
+    ///   added by its short name is.
     /// - What [`Backends::source`](crate::tree::Backends::source) and [`Repository::refresh`] give.
     pub fn refresh(&mut self, remote: &dyn Remote, now: OffsetDateTime) -> Result<RefreshReport> {
         self.writable()?;
@@ -516,7 +560,10 @@ impl Tree {
                 None => self.trust_of(&mut state, remote, publisher, now),
             };
             let platforms = trust.and_then(|mut trust| {
-                let refreshed = self.refresh_one(&mut state, remote, &entry, &mut trust, &policy);
+                // where it is now, before anything is read from there
+                let refreshed = self.located(remote, &entry).and_then(|entry| {
+                    self.refresh_one(&mut state, remote, &entry, &mut trust, &policy)
+                });
                 trusts.insert(publisher.clone(), trust);
                 refreshed
             });

@@ -3,6 +3,38 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## Unreleased
+
+Added:
+
+- **A repository is added to a tree by its short name:**
+  `ops repo add platform.engineering/pel --channel stable`. Where it is is found by the records
+  its publisher has in DNS, which opki looks up and DNSSEC validates. Adding one by its address
+  is as it was.
+  - **The short name is what the tree keeps, and where the repository is is found again each
+    time** its store is opened: to refresh it, to fetch an archive, to list everything it has,
+    to fetch a package without installing it, and to change it. A publisher's records are
+    looked up once while a tree is open. One that was added by its address is never looked up.
+  - **A repository that its publisher moves is followed.** The tree says so once, as a warning
+    and to what listens (`a.example/main is now at …, it was at …`), keeps the new address,
+    and reads the repository's metadata whole from the new place. Nothing about verifying
+    changes: what is read is verified against the publisher's keys wherever it came from.
+  - **With `--security offline` nothing is looked up,** and the repository is where it was
+    last found. One is not added by its short name with it: that is `invalid-request`.
+  - **Records that cannot be looked up are `trust-lookup`,** as a publisher's trust that
+    cannot be is. A record that is gone is `no-such-repository`, and one that has come to say
+    another repository is `invalid-repository`. At a refresh that repository is not refreshed
+    and the others are, and its entry and what the tree has of it stay.
+  - **`ops repo list` says how each repository was added:** a column `added by`, `name` or
+    `address`, and in `--json` the field `by_name`. Of one that was added by its short name
+    the address is where it was last found.
+- In the library: `TrustLookup::repositories`, which what looks up trust gives to say where
+  a publisher's repositories are, and which `Online` has; `Tree::resolve` and `Tree::located`;
+  `TrustEntry::named`; `Orbital::resolve_repository`; and the event `Event::Moved`.
+  - What implements `TrustLookup` itself and does not say `repositories` finds no repository
+    by its short name: that is `invalid-request`. What wraps another `TrustLookup` is to hand
+    `repositories` on to it.
+
 ## v0.17.1 - 2027-01-01
 
 Changed:

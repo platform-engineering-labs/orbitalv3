@@ -829,6 +829,10 @@ it is kept in is a store, and stores are
   says. No record of that name is `no-such-repository`. A record whose URI is not an address, or
   is the address of another publisher's repository or of one with another name, is
   `invalid-repository`: a publisher's records say where its own repositories are, and no others.
+- **A shorthand is resolved each time, and not once.** A tree that a repository was added to
+  by its shorthand keeps the shorthand, and finds where the repository is again whenever it
+  reaches it, so that a publisher moves a repository and every tree follows: see A repository
+  that was added by its shorthand, under Trees.
 
 ### Channels
 
@@ -1480,6 +1484,9 @@ looked up, and how the store of a repository is reached.
     verify, and is left out as below. A lookup that fails is `trust-lookup`.
   - Where the security is `offline` no key is looked up, and what the snapshot does not cover
     does not verify.
+- **Where a repository is,** of one that was added by its shorthand, is found again before it
+  is read: see A repository that was added by its shorthand. One whose records cannot be looked
+  up, or no longer say where it is, is not refreshed, and the others are.
 - **The metadata** is refreshed for each platform the tree takes packages of, its own first,
   into the tree's cache, as a repository is read.
 - **A refresh says whether it was whole.** What it gives is what each repository gave, in the
@@ -1530,7 +1537,8 @@ The trust list is the repositories a tree takes packages from. It is in the tree
 and so are the trust snapshots of the publishers.
 
 - **An entry has** the repository's address, which says its publisher and its name; whether it
-  was added by its shorthand, so that where it is can be looked up again; where to publish to,
+  was added by its shorthand, in which case where it is is looked up again each time the tree
+  reaches it, and the address is only where it was last found; where to publish to,
   if that is somewhere else; its channels; its priority; how many versions of a package a
   publish keeps, where 0 keeps them all; whether the tree uses it; and the name of a credential
   to fetch with and of one to publish with. An entry names a credential and does not hold one.
@@ -1551,6 +1559,68 @@ and so are the trust snapshots of the publishers.
 - **A trust snapshot is kept for each publisher,** as opki writes it, and a later one takes its
   place. It is kept while a transaction is open too. It goes when the publisher's last
   repository is taken out of the list.
+
+### A repository that was added by its shorthand
+
+A repository is added to a tree by its address or by its shorthand. Where the shorthand was
+used, the shorthand is what the tree keeps, and where the repository is is found again each
+time: a publisher moves a repository by changing its record, and every tree follows with
+nothing done on the machine.
+
+- **Adding one** looks up the publisher's records and finds the record of the repository's
+  name, as a shorthand is resolved. What is kept is the entry, which says it was added by its
+  shorthand, with the address that was found as where it was last found. No record of the name
+  is `no-such-repository`, a record that is no address or is another repository's is
+  `invalid-repository`, and records that cannot be looked up are `trust-lookup`: nothing is
+  added. Where the security is `offline` nothing is looked up, so one is not added by its
+  shorthand: that is `invalid-request`, and it is added by its address.
+- **One that was added by its address** is where its entry says, always. Nothing is looked up
+  for it, whatever records its publisher has.
+- **Where it is is found whenever its store is opened:** to refresh it, to fetch an archive
+  from it, to list everything it has, to fetch a package without installing it, and to change
+  it. What reads only the tree's copies of its metadata, or has the archive in the cache
+  already, opens no store and looks nothing up.
+- **A publisher's records are looked up once while a tree is open,** for all of its
+  repositories, and each time a tree is opened and reaches one. They are not kept between:
+  what the tree keeps is the last address, and no time that the records are good until.
+  - This is where it is not as a publisher's trust is. A trust snapshot is kept with when it
+    runs out, and is not looked up again until then. Where a repository is is looked up each
+    time, since a tree is to follow a move when it is made, and the tree's database has
+    nowhere that says how long records were good for.
+- **How it is looked up is as a publisher's trust is,** by the tree's security:
+  - `default`: it is looked up. Records that cannot be looked up are `trust-lookup`, which
+    names `offline`, and nothing is read from where the repository was last found.
+  - `offline`: nothing is looked up. The repository is where it was last found, which is what
+    its entry has.
+- **One that has moved** is one that is found somewhere other than its entry says.
+  - It is said, once, to what listens and as a warning in what is logged: which repository,
+    where it is now, and where it was.
+  - A tree that was opened to be changed keeps the new address in the entry. Nothing else of
+    the entry changes, and it is kept while a transaction is open too, as a refresh is done.
+  - It forgets which version of the repository's metadata its copies are, for every platform
+    it takes: a version is a store's to say, and means nothing at another place. So the
+    metadata is read whole from where the repository is now, whatever version it says it is.
+  - A tree that was opened to read follows the move for as long as it is open and keeps
+    nothing. The next that is opened to be changed keeps it, and says it again.
+- **A move cannot make a tree take what its publisher did not sign.** Nothing about verifying
+  changes with where a repository is: metadata is read as untrusted wherever it comes from,
+  every header is verified against the publisher's keys before anything acts on it, and an
+  archive that is fetched must be the package the metadata lists. Where a repository is says
+  only where to read from. So whoever can change a publisher's records, and has none of its
+  signing keys, can point a tree at a place that has nothing, or old packages the publisher
+  did sign, and no more than that.
+- **A record that is gone,** or that has come to say another publisher's repository or
+  another name, is `no-such-repository` or `invalid-repository` for that repository, each time
+  it is reached. At a refresh it is not refreshed, as any repository that cannot be reached is
+  not, and the others are.
+  - Its entry stays, with where it was last found, and so do the tree's copies of its
+    metadata and the archives in the cache: it is taken out of the tree as any repository is,
+    and with `offline` it is used as it was last found.
+- **Publishing** is to where the entry says it is published, where it says, and nothing is
+  looked up for that. Otherwise it is to where the repository is, which is where it is found
+  now.
+- **What is listed of the trust list** says of each repository whether it was added by its
+  shorthand, and its address, which of such a one is where it was last found.
 
 ### The cache
 
@@ -2059,6 +2129,10 @@ address says.
 - **A publisher's trust** is read with opki, which answers only with what DNSSEC validates: its
   roots by its name, everything a snapshot holds again, and the certificates of a key by the
   key. What it is read through can be given, which is how it is tested without a network.
+- **Where a publisher's repositories are** is read with opki too, from the records the
+  publisher has of them, validated as its trust is. It is part of what looks up trust. What
+  looks up trust and does not say how to look these up, as one that a program gives may not,
+  finds no repository by its shorthand: that is `invalid-request`, which says so.
 - **A repository** is reached by the kind its address is: a directory, HTTPS, or a bucket. It
   is reached with what the machine has for credentials, and no more, until credentials are
   built.
@@ -2131,7 +2205,8 @@ found, and what it cannot be installed beside is said.
   list does not have is `no-such-repository`. The tree is read and never changed by this, so it
   is done on a tree that was opened to read.
 - **It is read where its entry says it is, and changed where the entry says it is published
-  to,** which is the same place unless the entry says another.
+  to,** which is the same place unless the entry says another. Where one that was added by its
+  shorthand is, is where it is found now, and not where the entry had it last.
 - **What it has** is listed one of two ways:
   - `subscribed`: what the tree takes from it. The packages its copies of metadata list, for the
     platforms the tree takes, in the channels of the entry, or in the channels every repository
@@ -2229,6 +2304,7 @@ both show it.
   | Of | Said |
   |---|---|
   | A refresh | each repository as it is about to be refreshed, and then what refreshing it gave, or why it could not be |
+  | A repository that moved | which repository, where it was last found, and where it is now: see A repository that was added by its shorthand |
   | Getting a package | that it was in the cache, once it verified; or that it is being fetched, and then that it verified |
   | A transaction | each operation as it is about to be done, and once it is done and recorded, with its place among the transaction's operations, from 1, and how many there are |
 

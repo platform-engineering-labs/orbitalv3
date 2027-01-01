@@ -244,7 +244,7 @@ pub fn obtain_with(
                 if !listed.channels.iter().any(|held| taken.contains(held)) {
                     continue;
                 }
-                let source = remote.source(entry)?;
+                let source = remote.source(&tree.located(remote, entry)?)?;
                 let counted = Counted {
                     source: &*source,
                     tree,

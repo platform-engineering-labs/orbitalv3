@@ -13,6 +13,7 @@ mod config;
 mod files;
 mod id;
 mod keys;
+mod locate;
 mod open;
 mod progress;
 mod refresh;

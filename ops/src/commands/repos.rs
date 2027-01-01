@@ -11,7 +11,7 @@ use crate::{
 use orbital::{
     Id, Platform,
     engine::{Orbital, TrustedRepository, View},
-    repository::{Changed, Channel, GRACE, RepositoryName, platforms},
+    repository::{Changed, Channel, GRACE, Named, RepositoryName, platforms},
     tree::TrustEntry,
 };
 use serde_json::{Value, json};
@@ -174,6 +174,7 @@ fn entry_json(entry: &TrustEntry) -> Value {
     json!({
         "repository": entry.repository().to_string(),
         "address": entry.address.to_string(),
+        "by_name": entry.shorthand,
         "publish": entry.publish.as_ref().map(ToString::to_string),
         "channels": entry.channels.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "priority": entry.priority,
@@ -195,14 +196,28 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                 .iter()
                 .map(|text| parse(text))
                 .collect::<Result<_>>()?;
-            let mut entry = TrustEntry::new(parse(address)?, channels);
-            entry.publish = publish.as_deref().map(parse).transpose()?;
+            let named: Named = parse(address)?;
+            let publish = publish.as_deref().map(parse).transpose()?;
+            let mut orbital = changing(cli, out)?;
+            let mut entry = match named {
+                Named::Address(address) => TrustEntry::new(address, channels),
+                // where it is now is looked up, and is only the last place
+                // it was found: it is looked up again whenever it is used
+                Named::Shorthand(name) => {
+                    TrustEntry::named(orbital.resolve_repository(&name)?, channels)
+                }
+            };
+            entry.publish = publish;
             entry.priority = *priority;
             entry.prune = *keep;
-            changing(cli, out)?.add_repository(&entry)?;
+            orbital.add_repository(&entry)?;
             out.did(entry_json(&entry), |out| {
+                let found = match entry.shorthand {
+                    true => format!(", found at {}", entry.address),
+                    false => String::new(),
+                };
                 format!(
-                    "Added repository {}. Run `ops refresh` to fetch its package metadata",
+                    "Added repository {}{found}. Run `ops refresh` to fetch its package metadata",
                     out.name(&entry.repository().to_string())
                 )
             });
@@ -233,6 +248,10 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                                     .collect::<Vec<_>>()
                                     .join(","),
                                 entry.address.to_string(),
+                                match entry.shorthand {
+                                    true => "name".to_string(),
+                                    false => "address".to_string(),
+                                },
                                 match entry.enabled {
                                     true => String::new(),
                                     false => out.note("disabled"),
@@ -242,7 +261,9 @@ fn repo(cli: &Cli, out: &Out, command: &cli::Repo) -> Result<()> {
                         .collect();
                     match all.is_empty() {
                         true => "No repositories. Add one with `ops repo add`".to_string(),
-                        false => out.table(&["repository", "channels", "address", ""], rows),
+                        false => {
+                            out.table(&["repository", "channels", "address", "added by", ""], rows)
+                        }
                     }
                 },
             );

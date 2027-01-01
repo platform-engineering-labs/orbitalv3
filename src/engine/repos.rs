@@ -53,7 +53,7 @@ pub(crate) fn fresh(
     policy: &VerifyPolicy,
 ) -> Result<Vec<(Platform, PathBuf)>> {
     let offline = tree.security() == crate::tree::Security::Offline;
-    let source = remote.source(entry)?;
+    let source = remote.source(&tree.located(remote, entry)?)?;
     let (publisher, name) = (entry.address.publisher(), entry.address.name());
     let repository = Repository::new(&*source, entry.repository());
     let mut copies = Vec::new();
@@ -104,7 +104,9 @@ pub enum View {
 ///
 /// It is read where its entry says it is, and changed where the entry says
 /// it is published to, which is the same place unless the entry says
-/// another. The tree is read and never changed, so this is had of a tree
+/// another. One that was added by its short name is where its publisher's
+/// records say, looked up when its store is first opened: see
+/// [`Tree::located`]. The tree is read and never changed, so this is had of a tree
 /// that was opened to read.
 pub struct TrustedRepository<'a> {
     tree: &'a Tree,
@@ -183,9 +185,16 @@ impl<'a> TrustedRepository<'a> {
         &self.entry
     }
 
-    /// What changes the repository, where it is published to.
+    /// What changes the repository, where it is published to: where its
+    /// entry says it is published, or else where it is, which of one that
+    /// was added by its short name is where it is found now.
     fn published(&self) -> Result<Box<dyn Operations + '_>> {
-        self.remote.operations(&self.entry)
+        if self.entry.publish.is_some() {
+            return self.remote.operations(&self.entry);
+        }
+        let entry = self.tree.located(&self.remote, &self.entry)?;
+        // what is given lives as long as what reaches outside the tree
+        self.remote.operations(&entry)
     }
 
     /// What it has. They are in the order of the platforms, and then as

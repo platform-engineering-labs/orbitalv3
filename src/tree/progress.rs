@@ -6,7 +6,10 @@
 //! being done, and nothing depends on it.
 
 use super::{refresh::RepositoryRefresh, state::Operation};
-use crate::{Id, repository::RepositoryName};
+use crate::{
+    Id,
+    repository::{Address, RepositoryName},
+};
 use std::cell::RefCell;
 
 /// Something that happened. More kinds may be added.
@@ -20,6 +23,16 @@ pub enum Event<'a> {
     },
     /// A repository was refreshed, or could not be.
     Refreshed(&'a RepositoryRefresh),
+    /// A repository that was added by its short name is not where it was
+    /// last found: its publisher moved it, and the tree follows.
+    Moved {
+        /// Which repository.
+        repository: &'a RepositoryName,
+        /// Where it was last found.
+        from: &'a Address,
+        /// Where it is now.
+        to: &'a Address,
+    },
     /// A package that is to be installed was in the cache, and verified.
     Cached { id: &'a Id },
     /// A package is being fetched. It is said first with nothing fetched,

@@ -164,7 +164,7 @@ pub fn fetch(
         let Some(trust) = trusts.get_mut(entry.address.publisher()) else {
             continue;
         };
-        let source = remote.source(entry)?;
+        let source = remote.source(&tree.located(remote, entry)?)?;
         let id = &id;
         let counted = Counted {
             source: &*source,

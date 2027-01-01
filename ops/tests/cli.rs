@@ -541,6 +541,37 @@ fn a_package_is_built_signed_and_published() {
     );
     let listed = json(&ops(home.path(), &["--json", "repo", "list"]));
     assert_eq!(listed["repositories"][0]["repository"], "a.example/main");
+    // it was added by where it is, and the list says so
+    assert_eq!(listed["repositories"][0]["by_name"], false);
+    assert_eq!(listed["repositories"][0]["address"], address);
+    let shown = ops(home.path(), &["repo", "list"]).out;
+    assert!(shown.contains("added by"), "{shown}");
+    assert!(shown.contains("address"), "{shown}");
+    // one is added by its short name by looking up where it is, which is
+    // not done where nothing is looked up: nothing is reached, and nothing
+    // is added
+    let offline = ops(
+        home.path(),
+        &[
+            "--json",
+            "--security",
+            "offline",
+            "repo",
+            "add",
+            "b.example/main",
+            "-c",
+            "stable",
+        ],
+    );
+    assert_eq!(json(&offline)["error"]["code"], "invalid-request");
+    // what is neither a short name nor an address is refused as it was
+    let neither = ops(
+        home.path(),
+        &["--json", "repo", "add", "main", "-c", "stable"],
+    );
+    assert_eq!(json(&neither)["error"]["code"], "invalid-repository");
+    let listed = json(&ops(home.path(), &["--json", "repo", "list"]));
+    assert_eq!(listed["repositories"].as_array().unwrap().len(), 1);
     assert_eq!(ops(home.path(), &["repo", "init"]).code, 0);
     // one is made by where it is to be, too, which needs no tree
     let elsewhere = format!("file://{}", at("made/a.example/other"));

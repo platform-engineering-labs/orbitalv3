@@ -16,10 +16,13 @@ use std::collections::BTreeSet;
 /// A repository in a tree's trust list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustEntry {
-    /// Where the repository is, which says whose it is and its name.
+    /// Where the repository is, which says whose it is and its name. Of
+    /// one that was added by its short name, it is where the repository
+    /// was last found.
     pub address: Address,
-    /// Whether it was added by its shorthand, `publisher/reponame`, so that
-    /// where it is can be looked up again.
+    /// Whether it was added by its short name, `publisher/reponame`: where
+    /// it is is then looked up again each time the tree reaches it, and
+    /// `address` is only the last place it was found.
     pub shorthand: bool,
     /// Where to publish to, if that is somewhere else.
     pub publish: Option<Address>,
@@ -53,6 +56,16 @@ impl TrustEntry {
             enabled: true,
             fetch_credential: None,
             publish_credential: None,
+        }
+    }
+
+    /// An entry for the repository that was added by its short name and
+    /// found at `address`: as [`TrustEntry::new`], and found again each
+    /// time the tree reaches it.
+    pub fn named(address: Address, channels: BTreeSet<Channel>) -> TrustEntry {
+        TrustEntry {
+            shorthand: true,
+            ..TrustEntry::new(address, channels)
         }
     }
 
@@ -283,6 +296,39 @@ impl State {
         tx.commit().map_err(db)?;
         done.sort();
         Ok(done)
+    }
+
+    /// Keep where a repository that was added by its short name is now,
+    /// in the place of where it was last found. Nothing else of its entry
+    /// changes. It is not a change that anybody asked for, so it is made
+    /// while a transaction is open too, as a refresh is.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidRepository`] if the address is of another
+    /// repository.
+    pub(crate) fn move_repository(
+        &mut self,
+        repository: &RepositoryName,
+        address: &Address,
+    ) -> Result<()> {
+        if address.repository() != *repository {
+            return Err(Error::InvalidRepository(format!(
+                "{address} is not the address of {repository}"
+            )));
+        }
+        self.conn
+            .execute(
+                "UPDATE repository SET address = ?3 \
+                 WHERE publisher = ?1 AND name = ?2 AND shorthand",
+                params![
+                    repository.publisher.as_str(),
+                    repository.name.as_str(),
+                    address.uri()
+                ],
+            )
+            .map_err(db)?;
+        Ok(())
     }
 
     /// Take a repository out of the trust list, and return its entry. The

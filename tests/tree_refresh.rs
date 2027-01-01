@@ -159,6 +159,18 @@ struct Outside {
     /// The files there are at URLs.
     at: BTreeMap<String, PathBuf>,
     dir: Option<tempfile::TempDir>,
+    /// The records a publisher has of where its repositories are: each a
+    /// name and a URI.
+    records: BTreeMap<String, Vec<(String, String)>>,
+    /// Whether the records cannot be looked up.
+    records_down: std::cell::Cell<bool>,
+    /// The publishers whose records were looked up, in order.
+    record_lookups: RefCell<Vec<String>>,
+    /// The repositories there are at addresses, which come before those
+    /// there are by name.
+    places: BTreeMap<String, MemoryStore>,
+    /// The addresses whose stores were asked for, in order.
+    reached_at: RefCell<Vec<String>>,
 }
 
 impl Outside {
@@ -240,6 +252,22 @@ impl TrustLookup for Outside {
             None => Err(std::io::Error::other("the name servers cannot be reached").into()),
         }
     }
+
+    fn repositories(&self, publisher: &Domain) -> orbital::Result<Vec<orbital::opki::dns::Repo>> {
+        self.record_lookups.borrow_mut().push(publisher.to_string());
+        if self.records_down.get() {
+            return Err(std::io::Error::other("the name servers cannot be reached").into());
+        }
+        let records = self.records.get(publisher.as_str());
+        Ok(records
+            .into_iter()
+            .flatten()
+            .map(|(name, uri)| orbital::opki::dns::Repo {
+                name: name.clone(),
+                uri: uri.clone(),
+            })
+            .collect())
+    }
 }
 
 impl Backends for Outside {
@@ -247,6 +275,12 @@ impl Backends for Outside {
         self.reached
             .borrow_mut()
             .push(entry.repository().to_string());
+        self.reached_at
+            .borrow_mut()
+            .push(entry.address.uri().to_string());
+        if let Some(store) = self.places.get(entry.address.uri()) {
+            return Ok(Box::new(store));
+        }
         match self.stores.get(&entry.repository().to_string()) {
             Some(store) => Ok(Box::new(store)),
             None => Err(orbital::Error::NoSuchRepository(
@@ -256,6 +290,10 @@ impl Backends for Outside {
     }
 
     fn store(&self, entry: &TrustEntry) -> orbital::Result<Box<dyn Store + '_>> {
+        let address = entry.publish.as_ref().unwrap_or(&entry.address);
+        if let Some(store) = self.places.get(address.uri()) {
+            return Ok(Box::new(store));
+        }
         match self.stores.get(&entry.repository().to_string()) {
             Some(store) => Ok(Box::new(store)),
             None => Err(orbital::Error::NoSuchRepository(
@@ -1511,6 +1549,13 @@ mod obtaining {
 
         fn chain(&self, publisher: &Domain, signer: &KeyId) -> orbital::Result<DomainTrust> {
             self.0.chain(publisher, signer)
+        }
+
+        fn repositories(
+            &self,
+            publisher: &Domain,
+        ) -> orbital::Result<Vec<orbital::opki::dns::Repo>> {
+            self.0.repositories(publisher)
         }
     }
 
@@ -5539,5 +5584,491 @@ mod embedding {
             said(&applied.changes()),
             [format!("next 2.0.0_{T1} 0.9.0_{T2}")]
         );
+    }
+}
+
+/// A repository that was added by its short name: where it is is found by
+/// its publisher's records each time the tree is opened and reaches it.
+mod short_names {
+    use super::*;
+    use orbital::{
+        repository::Address,
+        tree::{Event, Progress},
+    };
+    use std::rc::Rc;
+
+    const ONE: &str = "https://one.example/repos/a.example/main";
+    const TWO: &str = "https://two.example/a.example/main";
+
+    fn name(text: &str) -> RepositoryName {
+        text.parse().unwrap()
+    }
+
+    impl Outside {
+        /// A repository at an address, with packages of its publisher.
+        fn place(&mut self, uri: &str, packages: &[&str]) {
+            let address: Address = uri.parse().unwrap();
+            let publisher = address.publisher().to_string();
+            if !self.keys.contains_key(&publisher) {
+                let (key, trust) = signer(&publisher, NOW);
+                self.keys.insert(publisher.clone(), key);
+                self.trusts.insert(publisher.clone(), trust);
+            }
+            let store = MemoryStore::new();
+            let repository = Repository::new(&store, address.repository());
+            repository.init().unwrap();
+            let dir = self.dir.get_or_insert_with(|| tempfile::tempdir().unwrap());
+            for short in packages {
+                let archive = build(
+                    dir.path(),
+                    &publisher,
+                    short,
+                    "linux-arm64",
+                    &self.keys[&publisher],
+                );
+                repository.publish(&[archive], &[stable()], 0).unwrap();
+            }
+            self.places.insert(uri.to_string(), store);
+        }
+
+        /// The records of a publisher: each a name and where it is.
+        fn records(&mut self, publisher: &str, records: &[(&str, &str)]) {
+            let records = records
+                .iter()
+                .map(|(name, uri)| (name.to_string(), uri.to_string()))
+                .collect();
+            self.records.insert(publisher.to_string(), records);
+        }
+    }
+
+    /// Add repositories to a tree by their short names, as `ops repo add`
+    /// does: where each is is found, and is the last place it was found.
+    fn add(tree: &Tree, outside: &Outside, names: &[&str]) {
+        let mut state = tree.state().unwrap();
+        for short in names {
+            let address = tree.resolve(outside, &name(short)).unwrap();
+            let entry = TrustEntry::named(address, [stable()].into());
+            state.add_repository(&entry).unwrap();
+        }
+    }
+
+    fn empty(dir: &Path) -> Tree {
+        tree(dir, Security::Default, &[])
+    }
+
+    /// The tree, opened again: another run.
+    fn again(tree: Tree) -> Tree {
+        let root = tree.root().to_path_buf();
+        drop(tree);
+        Tree::open(&root, Access::Writable).unwrap()
+    }
+
+    fn entry(tree: &Tree, short: &str) -> TrustEntry {
+        tree.state()
+            .unwrap()
+            .repository(&name(short))
+            .unwrap()
+            .unwrap()
+    }
+
+    /// What was said to have moved.
+    #[derive(Clone, Default)]
+    struct Heard(Rc<RefCell<Vec<String>>>);
+
+    impl Progress for Heard {
+        fn event(&mut self, event: &Event<'_>) {
+            if let Event::Moved {
+                repository,
+                from,
+                to,
+            } = event
+            {
+                self.0
+                    .borrow_mut()
+                    .push(format!("{repository} is now at {to}, it was at {from}"));
+            }
+        }
+    }
+
+    fn listed(tree: &Tree, short: &str) -> Vec<String> {
+        let path = tree.metadata_path(&name(short), platform("linux-arm64"));
+        let metadata = Metadata::open_read_only(&path).unwrap();
+        let entries = metadata.entries(&[stable()]).unwrap();
+        entries
+            .iter()
+            .map(|entry| entry.header().name.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_repository_is_added_by_its_short_name_and_refreshed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = Outside::default();
+        outside.place(ONE, &["lib@1.0.0"]);
+        outside.records("a.example", &[("other", TWO), ("main", ONE)]);
+        let mut tree = empty(dir.path());
+        add(&tree, &outside, &["a.example/main"]);
+        let added = entry(&tree, "a.example/main");
+        assert!(added.shorthand);
+        assert_eq!(added.address.uri(), ONE);
+
+        let refreshed = tree.refresh(&outside, NOW).unwrap();
+        assert_eq!(
+            said(&refreshed),
+            ["a.example/main: linux-arm64 changed, linux-all absent, all-all absent"]
+        );
+        assert_eq!(listed(&tree, "a.example/main"), ["lib"]);
+        assert_eq!(*outside.reached_at.borrow(), [ONE]);
+        // while the tree is open its publisher's records are looked up once
+        tree.refresh(&outside, NOW).unwrap();
+        assert_eq!(*outside.record_lookups.borrow(), ["a.example"]);
+        // and each time it is opened and reaches the repository, again
+        let mut tree = again(tree);
+        tree.refresh(&outside, NOW).unwrap();
+        assert_eq!(*outside.record_lookups.borrow(), ["a.example", "a.example"]);
+    }
+
+    #[test]
+    fn a_name_that_has_no_record_or_a_bad_one_is_not_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = Outside::default();
+        outside.records(
+            "a.example",
+            &[
+                ("theirs", "https://one.example/b.example/theirs"),
+                ("renamed", "https://one.example/a.example/other"),
+                ("nowhere", "ftp://one.example/a.example/nowhere"),
+            ],
+        );
+        let tree = empty(dir.path());
+        let code = |short: &str| tree.resolve(&outside, &name(short)).unwrap_err().code();
+        assert_eq!(code("a.example/main"), "no-such-repository");
+        assert_eq!(code("a.example/theirs"), "invalid-repository");
+        assert_eq!(code("a.example/renamed"), "invalid-repository");
+        assert_eq!(code("a.example/nowhere"), "invalid-repository");
+        // a publisher with no records at all has no repository of the name
+        assert_eq!(code("b.example/main"), "no-such-repository");
+        outside.records_down.set(true);
+        assert_eq!(code("c.example/main"), "trust-lookup");
+    }
+
+    #[test]
+    fn a_repository_that_moves_is_followed_and_read_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = Outside::default();
+        outside.place(ONE, &["lib@1.0.0"]);
+        // the new place has been written as many times as the old, so that
+        // its metadata is the same version to a store that counts writes
+        outside.place(TWO, &["tool@1.0.0"]);
+        outside.records("a.example", &[("main", ONE)]);
+        let mut tree = empty(dir.path());
+        add(&tree, &outside, &["a.example/main"]);
+        tree.refresh(&outside, NOW).unwrap();
+        assert_eq!(listed(&tree, "a.example/main"), ["lib"]);
+
+        outside.records("a.example", &[("main", TWO)]);
+        let mut tree = again(tree);
+        let heard = Heard::default();
+        tree.set_progress(Some(Box::new(heard.clone())));
+        let refreshed = tree.refresh(&outside, NOW).unwrap();
+        // what the copy was a version of is forgotten: it is read whole
+        assert_eq!(
+            said(&refreshed),
+            ["a.example/main: linux-arm64 changed, linux-all absent, all-all absent"]
+        );
+        assert_eq!(listed(&tree, "a.example/main"), ["tool"]);
+        assert_eq!(outside.reached_at.borrow().last().unwrap(), TWO);
+        let said_once = [format!("a.example/main is now at {TWO}, it was at {ONE}")];
+        assert_eq!(*heard.0.borrow(), said_once);
+        let kept = entry(&tree, "a.example/main");
+        assert!(kept.shorthand);
+        assert_eq!(kept.address.uri(), TWO);
+
+        // it is said once: not again while the tree is open, nor after
+        tree.refresh(&outside, NOW).unwrap();
+        let mut tree = again(tree);
+        tree.set_progress(Some(Box::new(heard.clone())));
+        let refreshed = tree.refresh(&outside, NOW).unwrap();
+        assert_eq!(
+            said(&refreshed),
+            ["a.example/main: linux-arm64 unchanged, linux-all absent, all-all absent"]
+        );
+        assert_eq!(*heard.0.borrow(), said_once);
+    }
+
+    #[test]
+    fn a_tree_that_is_read_follows_a_move_and_keeps_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = Outside::default();
+        outside.place(ONE, &["lib@1.0.0"]);
+        outside.place(TWO, &["tool@1.0.0"]);
+        outside.records("a.example", &[("main", ONE)]);
+        let mut tree = empty(dir.path());
+        add(&tree, &outside, &["a.example/main"]);
+        tree.refresh(&outside, NOW).unwrap();
+        let root = tree.root().to_path_buf();
+        drop(tree);
+
+        outside.records("a.example", &[("main", TWO)]);
+        let tree = Tree::open(&root, Access::ReadOnly).unwrap();
+        let held = entry(&tree, "a.example/main");
+        let now = tree.located(&outside, &held).unwrap();
+        assert_eq!(now.address.uri(), TWO);
+        assert_eq!(entry(&tree, "a.example/main").address.uri(), ONE);
+    }
+
+    #[test]
+    fn a_record_that_is_withdrawn_leaves_the_entry_and_what_is_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = Outside::default();
+        outside.publisher("b.example");
+        outside.publish("b.example", "lib@1.0.0", "linux-arm64");
+        outside.place(ONE, &["lib@1.0.0"]);
+        outside.records("a.example", &[("main", ONE)]);
+        let mut tree = tree(dir.path(), Security::Default, &["b.example"]);
+        add(&tree, &outside, &["a.example/main"]);
+        tree.refresh(&outside, NOW).unwrap();
+
+        outside.records("a.example", &[]);
+        let mut tree = again(tree);
+        outside.reached_at.borrow_mut().clear();
+        let refreshed = tree.refresh(&outside, NOW).unwrap();
+        // it is not refreshed, and the other is
+        assert_eq!(
+            said(&refreshed),
+            [
+                "a.example/main: no-such-repository",
+                "b.example/main: linux-arm64 unchanged, linux-all absent, all-all absent"
+            ]
+        );
+        // nothing was read from where it was
+        assert!(!outside.reached_at.borrow().contains(&ONE.to_string()));
+        // the entry stays, with where it was last found, and so does what
+        // the tree has of it
+        let kept = entry(&tree, "a.example/main");
+        assert!(kept.shorthand);
+        assert_eq!(kept.address.uri(), ONE);
+        assert_eq!(listed(&tree, "a.example/main"), ["lib"]);
+        // so it can be taken out of the tree
+        let removed = tree
+            .state()
+            .unwrap()
+            .remove_repository(&name("a.example/main"));
+        assert_eq!(removed.unwrap().address.uri(), ONE);
+    }
+
+    #[test]
+    fn a_record_that_comes_to_point_at_another_repository_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = Outside::default();
+        outside.place(ONE, &["lib@1.0.0"]);
+        let theirs = "https://two.example/b.example/main";
+        outside.place(theirs, &["lib@1.0.0"]);
+        outside.records("a.example", &[("main", ONE)]);
+        let mut tree = empty(dir.path());
+        add(&tree, &outside, &["a.example/main"]);
+        tree.refresh(&outside, NOW).unwrap();
+
+        outside.records("a.example", &[("main", theirs)]);
+        let mut tree = again(tree);
+        outside.reached_at.borrow_mut().clear();
+        let refreshed = tree.refresh(&outside, NOW).unwrap();
+        assert_eq!(said(&refreshed), ["a.example/main: invalid-repository"]);
+        assert!(outside.reached_at.borrow().is_empty());
+        assert_eq!(entry(&tree, "a.example/main").address.uri(), ONE);
+    }
+
+    #[test]
+    fn records_that_cannot_be_looked_up_stop_that_repository_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = Outside::default();
+        outside.publisher("b.example");
+        outside.publish("b.example", "lib@1.0.0", "linux-arm64");
+        outside.place(ONE, &["lib@1.0.0"]);
+        outside.records("a.example", &[("main", ONE)]);
+        let mut tree = tree(dir.path(), Security::Default, &["b.example"]);
+        add(&tree, &outside, &["a.example/main"]);
+        tree.refresh(&outside, NOW).unwrap();
+
+        outside.records_down.set(true);
+        let mut tree = again(tree);
+        outside.reached_at.borrow_mut().clear();
+        let refreshed = tree.refresh(&outside, NOW).unwrap();
+        assert_eq!(
+            said(&refreshed),
+            [
+                "a.example/main: trust-lookup",
+                "b.example/main: linux-arm64 unchanged, linux-all absent, all-all absent"
+            ]
+        );
+        // it is not read from where it was last found
+        assert!(!outside.reached_at.borrow().contains(&ONE.to_string()));
+        assert_eq!(entry(&tree, "a.example/main").address.uri(), ONE);
+        assert_eq!(listed(&tree, "a.example/main"), ["lib"]);
+    }
+
+    #[test]
+    fn offline_nothing_is_looked_up_and_it_is_where_it_was_last_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = Outside::default();
+        outside.place(ONE, &["lib@1.0.0"]);
+        outside.place(TWO, &["tool@1.0.0"]);
+        outside.records("a.example", &[("main", ONE)]);
+        let mut tree = empty(dir.path());
+        add(&tree, &outside, &["a.example/main"]);
+        tree.refresh(&outside, NOW).unwrap();
+        let root = tree.root().to_path_buf();
+        drop(tree);
+
+        // it has moved, and the records cannot be looked up either
+        outside.records("a.example", &[("main", TWO)]);
+        outside.records_down.set(true);
+        outside.record_lookups.borrow_mut().clear();
+        outside.reached_at.borrow_mut().clear();
+        let mut tree = Tree::open(&root, Access::Writable).unwrap();
+        tree.set_security(Some(Security::Offline));
+        let refreshed = tree.refresh(&outside, NOW).unwrap();
+        assert_eq!(
+            said(&refreshed),
+            ["a.example/main: linux-arm64 unchanged, linux-all absent, all-all absent"]
+        );
+        assert!(outside.record_lookups.borrow().is_empty());
+        assert_eq!(*outside.reached_at.borrow(), [ONE]);
+        assert_eq!(entry(&tree, "a.example/main").address.uri(), ONE);
+    }
+
+    #[test]
+    fn a_repository_that_was_added_by_its_address_is_never_looked_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = Outside::default();
+        outside.publisher("a.example");
+        outside.publish("a.example", "lib@1.0.0", "linux-arm64");
+        // its publisher has a record of it, which says another place
+        outside.place(TWO, &["tool@1.0.0"]);
+        outside.records("a.example", &[("main", TWO)]);
+        let mut tree = tree(dir.path(), Security::Default, &["a.example"]);
+        let held = entry(&tree, "a.example/main");
+        assert!(!held.shorthand);
+        tree.refresh(&outside, NOW).unwrap();
+        assert_eq!(tree.located(&outside, &held).unwrap(), held);
+        assert!(outside.record_lookups.borrow().is_empty());
+        assert_eq!(kept(&tree, "a.example", "linux-arm64"), ["lib@1.0.0"]);
+        assert_eq!(entry(&tree, "a.example/main"), held);
+    }
+
+    #[test]
+    fn two_repositories_of_a_publisher_are_one_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outside = Outside::default();
+        let dev = "https://one.example/repos/a.example/dev";
+        outside.place(ONE, &["lib@1.0.0"]);
+        outside.place(dev, &["tool@1.0.0"]);
+        outside.records("a.example", &[("main", ONE), ("dev", dev)]);
+        let tree = empty(dir.path());
+        // adding both is one lookup too
+        add(&tree, &outside, &["a.example/main", "a.example/dev"]);
+        assert_eq!(*outside.record_lookups.borrow(), ["a.example"]);
+
+        let mut tree = again(tree);
+        let refreshed = tree.refresh(&outside, NOW).unwrap();
+        assert_eq!(
+            said(&refreshed),
+            [
+                "a.example/dev: linux-arm64 changed, linux-all absent, all-all absent",
+                "a.example/main: linux-arm64 changed, linux-all absent, all-all absent"
+            ]
+        );
+        assert_eq!(*outside.record_lookups.borrow(), ["a.example", "a.example"]);
+    }
+
+    /// What else opens a repository's store finds it as a refresh does.
+    #[cfg(all(feature = "engine", unix))]
+    mod reached {
+        use super::*;
+        use orbital::engine::{Orbital, View, foundation::obtain};
+
+        fn world(dir: &Path) -> (Outside, std::path::PathBuf) {
+            let mut outside = Outside::default();
+            outside.place(ONE, &["lib@1.0.0"]);
+            outside.place(TWO, &[]);
+            outside.records("a.example", &[("main", ONE)]);
+            let mut tree = empty(dir);
+            add(&tree, &outside, &["a.example/main"]);
+            tree.refresh(&outside, NOW).unwrap();
+            let root = tree.root().to_path_buf();
+            (outside, root)
+        }
+
+        /// Everything that was at one place, at the other.
+        fn carry(outside: &mut Outside) {
+            let old = outside.places.remove(ONE).unwrap();
+            outside.places.insert(TWO.to_string(), old);
+            outside.records("a.example", &[("main", TWO)]);
+        }
+
+        #[test]
+        fn an_archive_is_fetched_from_where_the_repository_is_now() {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut outside, root) = world(dir.path());
+            carry(&mut outside);
+            outside.reached_at.borrow_mut().clear();
+            let tree = Tree::open(&root, Access::Writable).unwrap();
+            let id: Id = format!("a.example/lib@1.0.0_{BUILT}").parse().unwrap();
+            let got = obtain(&tree, &outside, std::slice::from_ref(&id), NOW).unwrap();
+            assert!(got[0].fetched);
+            assert_eq!(*outside.reached_at.borrow(), [TWO]);
+            // and the tree keeps where it is
+            assert_eq!(entry(&tree, "a.example/main").address.uri(), TWO);
+            // what is in the cache is had with nothing looked up
+            let tree = again(tree);
+            outside.record_lookups.borrow_mut().clear();
+            let got = obtain(&tree, &outside, &[id], NOW).unwrap();
+            assert!(!got[0].fetched);
+            assert!(outside.record_lookups.borrow().is_empty());
+        }
+
+        #[test]
+        fn what_a_repository_has_is_read_and_published_where_it_is_now() {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut outside, root) = world(dir.path());
+            carry(&mut outside);
+            let key = &outside.keys["a.example"];
+            let archive = build(dir.path(), "a.example", "tool@1.0.0", "linux-arm64", key);
+            let outside = Rc::new(outside);
+            let remote = Box::new(super::super::obtaining::Shared(outside.clone()));
+            let orbital = Orbital::at(root.clone())
+                .remote(remote)
+                .clock(|| NOW)
+                .open()
+                .unwrap();
+            let repository = orbital.repository(&name("a.example/main")).unwrap();
+            let all = repository.contents(View::All).unwrap();
+            assert_eq!(all.len(), 1);
+            assert_eq!(outside.reached_at.borrow().last().unwrap(), TWO);
+            repository.publish(&[archive], &[stable()]).unwrap();
+            assert_eq!(repository.contents(View::All).unwrap().len(), 2);
+            // the tree was opened to read, and keeps nothing
+            assert_eq!(
+                *outside.record_lookups.borrow().last().unwrap(),
+                "a.example"
+            );
+            assert_eq!(
+                orbital.repositories().unwrap()[0].address.uri(),
+                ONE,
+                "a tree that is read is not changed"
+            );
+            // by its short name it is found, and not with `offline`
+            let found = orbital.resolve_repository(&name("a.example/main"));
+            assert_eq!(found.unwrap().uri(), TWO);
+            drop(orbital);
+            let remote = Box::new(super::super::obtaining::Shared(outside.clone()));
+            let offline = Orbital::at(root)
+                .remote(remote)
+                .security(Security::Offline)
+                .open()
+                .unwrap();
+            let refused = offline.resolve_repository(&name("a.example/main"));
+            assert_eq!(refused.unwrap_err().code(), "invalid-request");
+        }
     }
 }

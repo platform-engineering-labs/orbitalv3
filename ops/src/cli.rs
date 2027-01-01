@@ -626,7 +626,10 @@ pub struct OfRepository {
 pub enum Repo {
     /// Add a repository to the tree.
     Add {
-        /// Repository address: a file://, https://, s3://, gs:// or az:// URI ending in publisher/name.
+        /// Repository: its short name, publisher/name, which is looked up in the publisher's
+        /// DNS records now and each time the repository is used, so that the tree follows
+        /// it if it moves; or its address, a file://, https://, s3://, gs:// or az:// URI
+        /// ending in publisher/name, which is used as given.
         address: String,
         /// Channels to install from.
         #[arg(long, short, required = true)]

@@ -23,6 +23,10 @@ impl TrustLookup for Lazy<'_> {
     fn chain(&self, publisher: &Domain, signer: &KeyId) -> Result<DomainTrust> {
         reach(self.0)?.chain(publisher, signer)
     }
+
+    fn repositories(&self, publisher: &Domain) -> Result<Vec<opki::dns::Repo>> {
+        reach(self.0)?.repositories(publisher)
+    }
 }
 
 impl Backends for Lazy<'_> {
