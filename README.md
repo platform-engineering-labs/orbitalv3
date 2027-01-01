@@ -64,7 +64,8 @@ which both ways work, while container images are added to Orbital:
 
 A tree made from a Treefile is an ordinary tree, and its packages are managed by the stable
 commands whatever happens to Treefiles. Where a release changes something unstable, the
-[changelog](Changelog.md) says so.
+[changelog](Changelog.md) says so. Where Orbital is going, and what is not built yet, is in the
+[roadmap](Roadmap.md).
 
 **The library** is 0.x: its API may change between minor versions, in either part.
 
