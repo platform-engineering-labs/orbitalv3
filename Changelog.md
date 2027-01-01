@@ -34,6 +34,26 @@ Added:
   - What implements `TrustLookup` itself and does not say `repositories` finds no repository
     by its short name: that is `invalid-request`. What wraps another `TrustLookup` is to hand
     `repositories` on to it.
+- **A Treefile gives a repository by its short name:**
+  `repositories { new { name = "platform.engineering/pel"; channels { "stable" } } }`. A
+  repository is given by its `address` or by its `name`, one of the two, and every Treefile
+  there is means what it meant.
+  - **Applying it adds the repository as `ops repo add` by its short name does,** by the same
+    lookup. One that is not found fails the apply before anything is changed, and before a
+    tree is made: `no-such-repository`, `invalid-repository` or `trust-lookup`. With
+    `--security offline` one the tree does not have by its name already is `invalid-request`,
+    and one it has is where it was last found.
+  - **The tree's intent keeps the name,** and not where the repository was found: a
+    repository that moves does not make the same Treefile a change, `ops intent show` writes
+    `name` back, and applying the intent again finds the repository afresh.
+  - **A layer gives a repository as it gives it,** by its name or by where it is, whichever
+    way it was given before. In one Treefile a repository is listed once: by its address and
+    again by its name is `invalid-treefile`.
+  - **`ops plan apply` says of each repository that is given by its name where it is now,**
+    looked up with nothing changed, or that it could not be.
+  - `ops tree upgrade` takes each repository by its address still.
+  - In the library: `Treefile::named` and `engine::NamedRepository`. `Treefile::repositories`
+    are those that are given by where they are.
 
 ## v0.17.1 - 2027-01-01
 

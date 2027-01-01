@@ -41,6 +41,8 @@ pub use keys::{
     Existing, KEYS_APPLICATION_ID, KEYS_FILE, KEYS_SCHEMA, KEYS_VERSION, KeyInfo, KeyStore,
     StoredKey,
 };
+#[cfg(feature = "engine")]
+pub(crate) use locate::records_of;
 pub use open::{Access, CACHE_DIR, LOCK_FILE, STATE_FILE, Tree, become_owner, may_write};
 pub use progress::{Event, Progress};
 pub use refresh::{
@@ -62,6 +64,8 @@ pub use state::{
 };
 #[cfg(unix)]
 pub use sys::{Facts, Limits, SYS, fqdn, limits, listed, meminfo_total};
+#[cfg(feature = "engine")]
+pub(crate) use trust::held_to;
 pub use trust::{RepositoryChange, TrustChange, TrustEntry};
 #[cfg(unix)]
 pub use verify::{

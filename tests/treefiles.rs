@@ -83,7 +83,20 @@ impl Case {
                 platform: Some(config.platform.to_string()),
                 security: Some(config.security.as_str().to_string()),
                 history: Some(config.history),
-                repositories: Some(file.repositories.iter().map(line).collect()),
+                // those given by where they are, and then those given by
+                // their short names, each of which begins with its name
+                repositories: Some(
+                    (file.repositories.iter().map(line))
+                        .chain(file.named.iter().map(|named| {
+                            let as_found = named.at("file:///nowhere/a/b".parse().unwrap());
+                            line(&as_found).replacen(
+                                "file:///nowhere/a/b",
+                                &named.name.to_string(),
+                                1,
+                            )
+                        }))
+                        .collect(),
+                ),
                 packages: Some(file.packages.iter().map(ToString::to_string).collect()),
             })
         };
@@ -330,10 +343,61 @@ fn cases() -> Vec<Case> {
             ),
             "invalid-channel",
         ),
-        // a shorthand is not looked up from a Treefile yet
+        // an address is where a repository is, and a short name is no address
         err(
             "a-repository-by-its-shorthand",
             with_repository("    address = \"a.example/main\"\n    channels { \"stable\" }\n"),
+            "invalid-repository",
+        ),
+        // --- a repository that is given by its short name ---
+        ok(
+            "a-repository-by-its-short-name",
+            with_repository(
+                "    name = \"a.example/main\"\n    channels { \"stable\" }\n    priority = 3\n",
+            ),
+            Ok {
+                repositories: &[
+                    "a.example/main channels=stable priority=3 prune=0 enabled=true publish=- fetch-credential=- publish-credential=-",
+                ],
+                ..NOTHING
+            },
+        ),
+        err(
+            "a-repository-with-an-address-and-a-name",
+            with_repository(
+                "    address = \"https://r.example/a.example/main\"\n    name = \"a.example/main\"\n    channels { \"stable\" }\n",
+            ),
+            "pkl",
+        ),
+        err(
+            "a-repository-with-neither-an-address-nor-a-name",
+            with_repository("    channels { \"stable\" }\n"),
+            "pkl",
+        ),
+        err(
+            "a-short-name-that-is-not-one",
+            with_repository("    name = \"main\"\n    channels { \"stable\" }\n"),
+            "invalid-treefile",
+        ),
+        err(
+            "a-short-name-that-is-an-address",
+            with_repository(
+                "    name = \"https://r.example/a.example/main\"\n    channels { \"stable\" }\n",
+            ),
+            "invalid-treefile",
+        ),
+        err(
+            "a-repository-given-by-its-short-name-and-by-where-it-is",
+            amending(
+                "repositories {\n  new {\n    address = \"https://r.example/a.example/main\"\n    channels { \"stable\" }\n  }\n  new {\n    name = \"a.example/main\"\n    channels { \"stable\" }\n  }\n}\n",
+            ),
+            "invalid-treefile",
+        ),
+        err(
+            "a-short-name-that-publishes-to-another-repository",
+            with_repository(
+                "    name = \"a.example/main\"\n    publish = \"s3://bucket/a.example/other\"\n    channels { \"stable\" }\n",
+            ),
             "invalid-repository",
         ),
         err(

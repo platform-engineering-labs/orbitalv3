@@ -158,6 +158,32 @@ pub(super) fn register(out: &Out, root: &std::path::Path, name: Option<&str>) ->
     Ok(())
 }
 
+/// Say of each repository that what is planned gives by its short name
+/// that it is, and where it is now: looked up, with nothing changed, or
+/// why it could not be.
+fn by_name(out: &Out, orbital: &Orbital, outcome: &orbital::engine::Outcome) -> Result<()> {
+    let held = orbital.repositories()?;
+    for named in &outcome.intent.said.named {
+        let name = &named.name;
+        let last = held
+            .iter()
+            .find(|entry| entry.shorthand && entry.repository() == *name);
+        out.notice(&match (orbital.resolve_repository(name), last) {
+            (Ok(address), _) => {
+                format!("repository {name} is given by its short name: it is at {address}")
+            }
+            (Err(error), Some(entry)) => format!(
+                "repository {name} is given by its short name: where it is now was not looked up ({error}). It was last found at {}",
+                entry.address
+            ),
+            (Err(error), None) => format!(
+                "repository {name} is given by its short name: where it is was not looked up ({error})"
+            ),
+        });
+    }
+    Ok(())
+}
+
 pub fn run(cli: &Cli, out: &Out) -> Result<()> {
     match &cli.command {
         Command::Install(install) => {
@@ -257,6 +283,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
                     let (asked, _read) = asked_of(files, *layer, cli, *reset_properties)?;
                     let outcome = orbital.plan_intent(&asked)?;
                     super::of_intent(&asked, &outcome);
+                    by_name(out, &orbital, &outcome)?;
                     orbital.propose_outcome(&outcome)?
                 }
                 Plan::Reverse { id } => orbital.propose_reversal(&parse(id)?)?,

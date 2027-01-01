@@ -260,7 +260,7 @@ impl Orbital {
             if (was.security, was.history) != (now.security, now.history) {
                 changed.push("the tree's own settings");
             }
-            if was.repositories != now.repositories {
+            if (&was.repositories, &was.named) != (&now.repositories, &now.named) {
                 changed.push("the repositories");
             }
             if was.packages != now.packages {

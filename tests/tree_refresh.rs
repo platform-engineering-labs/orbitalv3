@@ -6071,4 +6071,336 @@ mod short_names {
             assert_eq!(refused.unwrap_err().code(), "invalid-request");
         }
     }
+
+    /// A Treefile gives a repository by its short name.
+    #[cfg(all(feature = "engine", unix))]
+    mod in_a_treefile {
+        use super::super::obtaining::Shared;
+        use super::*;
+        use orbital::engine::{Asked, Open, Orbital, TreefileAt};
+        use std::path::PathBuf;
+
+        const BY_NAME: &str = "repositories {\n  new {\n    name = \"a.example/main\"\n    channels { \"stable\" }\n  }\n}\n";
+        const BY_ADDRESS: &str = "repositories {\n  new {\n    address = \"https://r.example/a.example/main\"\n    channels { \"stable\" }\n  }\n}\n";
+
+        /// A publisher whose repository `main` is found at [`ONE`].
+        fn world() -> Outside {
+            let mut outside = Outside::default();
+            outside.publisher("a.example");
+            outside.publish("a.example", "lib@1.0.0", "linux-arm64");
+            outside.records("a.example", &[("main", ONE)]);
+            outside
+        }
+
+        fn write(dir: &Path, name: &str, body: &str) -> PathBuf {
+            let path = dir.join(name);
+            let text = format!(
+                "amends \"orbital:/treefile.pkl\"\n\nos = \"linux\"\narch = \"arm64\"\n{body}"
+            );
+            std::fs::write(&path, text).unwrap();
+            path
+        }
+
+        fn asked(files: &[&Path]) -> Asked {
+            Asked {
+                files: files.iter().map(TreefileAt::at).collect(),
+                ..Default::default()
+            }
+        }
+
+        fn open(outside: &Rc<Outside>, root: &Path) -> Open {
+            Orbital::at(root.to_path_buf())
+                .remote(Box::new(Shared(outside.clone())))
+                .clock(|| NOW)
+        }
+
+        fn entries(orbital: &Orbital) -> Vec<String> {
+            let all = orbital.repositories().unwrap();
+            all.iter()
+                .map(|entry| {
+                    let by = match entry.shorthand {
+                        true => "name",
+                        false => "address",
+                    };
+                    format!("{} {} by {by}", entry.repository(), entry.address)
+                })
+                .collect()
+        }
+
+        #[test]
+        fn a_tree_is_made_with_a_repository_given_by_its_short_name() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("tree");
+            let outside = Rc::new(world());
+            let file = write(
+                dir.path(),
+                "Treefile",
+                &format!("{BY_NAME}packages {{ \"a.example/lib\" }}\n"),
+            );
+            let (mut orbital, outcome) =
+                open(&outside, &root).with_intent(&asked(&[&file])).unwrap();
+            // the entry is as one that was added by its short name is
+            assert_eq!(entries(&orbital), [format!("a.example/main {ONE} by name")]);
+            // the intent has it by its name, and is written back so
+            let said = &orbital.intent().unwrap().unwrap().said;
+            assert!(said.repositories.is_empty());
+            assert_eq!(said.named[0].name, name("a.example/main"));
+            let written = said.to_pkl(&[]);
+            assert!(written.contains("name = \"a.example/main\""), "{written}");
+            assert!(!written.contains(ONE), "{written}");
+            // and its packages are installed from where it was found
+            orbital.refresh().unwrap();
+            let proposal = orbital.propose_outcome(&outcome).unwrap();
+            orbital.apply(&proposal).unwrap();
+            assert_eq!(orbital.installed().unwrap().len(), 1);
+            assert_eq!(outside.reached_at.borrow().last().unwrap(), ONE);
+            // its publisher's records were looked up once for all of that
+            assert_eq!(*outside.record_lookups.borrow(), ["a.example"]);
+
+            // what was written is a Treefile that says the same
+            drop(orbital);
+            let again = dir.path().join("Written");
+            std::fs::write(&again, written).unwrap();
+            let before = outcome.intent.said.clone();
+            let (_, outcome) = open(&outside, &root)
+                .with_intent(&asked(&[&again]))
+                .unwrap();
+            assert_eq!(outcome.intent.said, before);
+        }
+
+        #[test]
+        fn a_repository_that_moves_is_followed_and_the_treefile_says_what_it_said() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("tree");
+            let mut outside = world();
+            let file = write(dir.path(), "Treefile", BY_NAME);
+            let before = {
+                let shared = Rc::new(outside);
+                let (mut orbital, outcome) =
+                    open(&shared, &root).with_intent(&asked(&[&file])).unwrap();
+                orbital.refresh().unwrap();
+                drop(orbital);
+                outside = Rc::try_unwrap(shared).ok().unwrap();
+                outcome.intent
+            };
+            outside.records("a.example", &[("main", TWO)]);
+            outside.record_lookups.borrow_mut().clear();
+            let outside = Rc::new(outside);
+            let heard = Heard::default();
+
+            // applied again with no Treefile, the intent is as it was, and
+            // nothing is looked up to make the tree be it
+            let (mut orbital, outcome) = open(&outside, &root)
+                .progress(heard.clone())
+                .with_intent(&Asked::default())
+                .unwrap();
+            assert!(outcome.as_recorded);
+            assert_eq!(outcome.intent.said, before.said);
+            assert!(outside.record_lookups.borrow().is_empty());
+            assert_eq!(entries(&orbital), [format!("a.example/main {ONE} by name")]);
+            // and the tree follows when it reaches the repository
+            orbital.refresh().unwrap();
+            assert_eq!(entries(&orbital), [format!("a.example/main {TWO} by name")]);
+            assert_eq!(
+                *heard.0.borrow(),
+                [format!("a.example/main is now at {TWO}, it was at {ONE}")]
+            );
+            drop(orbital);
+
+            // the same Treefile, given again, says what it said
+            let (orbital, outcome) = open(&outside, &root).with_intent(&asked(&[&file])).unwrap();
+            assert_eq!(outcome.intent.said, before.said);
+            assert_eq!(orbital.intent().unwrap().unwrap().said, before.said);
+            assert_eq!(entries(&orbital), [format!("a.example/main {TWO} by name")]);
+        }
+
+        #[test]
+        fn a_treefile_changes_how_a_repository_is_given() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("tree");
+            let outside = Rc::new(world());
+            let by_address = write(dir.path(), "ByAddress", BY_ADDRESS);
+            let by_name = write(dir.path(), "ByName", BY_NAME);
+            let at = "https://r.example/a.example/main";
+            let apply = |file: &Path| {
+                let (orbital, _) = open(&outside, &root).with_intent(&asked(&[file])).unwrap();
+                entries(&orbital)
+            };
+            assert_eq!(
+                apply(&by_address),
+                [format!("a.example/main {at} by address")]
+            );
+            assert!(outside.record_lookups.borrow().is_empty());
+            assert_eq!(apply(&by_name), [format!("a.example/main {ONE} by name")]);
+            assert_eq!(
+                apply(&by_address),
+                [format!("a.example/main {at} by address")]
+            );
+            // laid over the intent, it is changed the same
+            let layer = |file: &Path| {
+                let asked = Asked {
+                    layer: true,
+                    ..asked(&[file])
+                };
+                let (orbital, _) = open(&outside, &root).with_intent(&asked).unwrap();
+                let said = orbital.intent().unwrap().unwrap().said;
+                (entries(&orbital), said.repositories.len(), said.named.len())
+            };
+            assert_eq!(
+                layer(&by_name),
+                (vec![format!("a.example/main {ONE} by name")], 0, 1)
+            );
+            assert_eq!(
+                layer(&by_address),
+                (vec![format!("a.example/main {at} by address")], 1, 0)
+            );
+        }
+
+        #[test]
+        fn a_repository_that_is_not_found_leaves_everything_as_it_was() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("tree");
+            let by_name = write(dir.path(), "ByName", &format!("history = 9\n{BY_NAME}"));
+            let by_address = write(dir.path(), "ByAddress", BY_ADDRESS);
+            let refused = |outside: Outside, code: &str| {
+                let outside = Rc::new(outside);
+                // no tree is made
+                let fresh = dir.path().join(format!("fresh-{code}"));
+                let error = open(&outside, &fresh)
+                    .with_intent(&asked(&[&by_name]))
+                    .unwrap_err();
+                assert_eq!(error.code(), code);
+                assert!(!fresh.exists(), "{code}: a tree was made");
+                // and a tree that is there is as it was: its trust list,
+                // what it is, and its intent
+                let (orbital, _) = open(&outside, &root)
+                    .with_intent(&asked(&[&by_address]))
+                    .unwrap();
+                let before = (
+                    entries(&orbital),
+                    orbital.intent().unwrap(),
+                    *orbital.tree().config(),
+                );
+                drop(orbital);
+                let error = open(&outside, &root)
+                    .with_intent(&asked(&[&by_name]))
+                    .unwrap_err();
+                assert_eq!(error.code(), code);
+                let layered = Asked {
+                    layer: true,
+                    ..asked(&[&by_name])
+                };
+                let error = open(&outside, &root).with_intent(&layered).unwrap_err();
+                assert_eq!(error.code(), code);
+                let orbital = open(&outside, &root).open().unwrap();
+                let after = (
+                    entries(&orbital),
+                    orbital.intent().unwrap(),
+                    *orbital.tree().config(),
+                );
+                assert_eq!(after, before, "{code}");
+            };
+            let mut outside = world();
+            outside.records("a.example", &[]);
+            refused(outside, "no-such-repository");
+            let mut outside = world();
+            outside.records(
+                "a.example",
+                &[("main", "https://one.example/b.example/main")],
+            );
+            refused(outside, "invalid-repository");
+            let outside = world();
+            outside.records_down.set(true);
+            refused(outside, "trust-lookup");
+        }
+
+        #[test]
+        fn offline_a_repository_the_tree_has_by_its_name_is_not_looked_up() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("tree");
+            let outside = Rc::new(world());
+            let by_name = write(dir.path(), "ByName", BY_NAME);
+            let offline = write(
+                dir.path(),
+                "Offline",
+                &format!("security = \"offline\"\n{BY_NAME}"),
+            );
+            // one the tree does not have by its name is not found offline,
+            // said of the tree or in the Treefile: and no tree is made
+            for (file, said) in [(&by_name, Some(Security::Offline)), (&offline, None)] {
+                let fresh = dir.path().join("fresh");
+                let mut open = open(&outside, &fresh);
+                if let Some(said) = said {
+                    open = open.security(said);
+                }
+                let error = open.with_intent(&asked(&[file])).unwrap_err();
+                assert_eq!(error.code(), "invalid-request");
+                assert!(!fresh.exists());
+            }
+            assert!(outside.record_lookups.borrow().is_empty());
+
+            // one the tree has by its name already is as it was last found
+            let (orbital, _) = open(&outside, &root)
+                .with_intent(&asked(&[&by_name]))
+                .unwrap();
+            drop(orbital);
+            outside.record_lookups.borrow_mut().clear();
+            outside.records_down.set(true);
+            let (orbital, _) = open(&outside, &root)
+                .with_intent(&asked(&[&offline]))
+                .unwrap();
+            assert_eq!(entries(&orbital), [format!("a.example/main {ONE} by name")]);
+            assert_eq!(orbital.tree().config().security, Security::Offline);
+            assert!(outside.record_lookups.borrow().is_empty());
+        }
+
+        /// What is given when a tree is configured is held to the intent,
+        /// which has the repository by its name: where the repository is
+        /// is nothing to it.
+        #[test]
+        fn what_is_given_when_a_tree_is_configured_is_as_it_was() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("tree");
+            let mut outside = world();
+            let file = dir.path().join("Treefile");
+            std::fs::write(
+                &file,
+                "extends \"orbital:/treefile.pkl\"\n\nproperties: Given\nclass Given {\n  \
+                 @Runtime {}\n  port: UInt16 = 8080\n}\n\n\
+                 os = \"linux\"\narch = \"arm64\"\n\
+                 repositories {\n  new {\n    name = \"a.example/main\"\n    channels { \"stable\" }\n  }\n}\n\
+                 packages { \"a.example/lib\" }\n\
+                 config {\n  [\"app\"] { port = properties.port }\n}\n",
+            )
+            .unwrap();
+            {
+                let shared = Rc::new(outside);
+                let (mut orbital, outcome) =
+                    open(&shared, &root).with_intent(&asked(&[&file])).unwrap();
+                orbital.refresh().unwrap();
+                let proposal = orbital.propose_outcome(&outcome).unwrap();
+                orbital.apply(&proposal).unwrap();
+                drop(orbital);
+                outside = Rc::try_unwrap(shared).ok().unwrap();
+            }
+            // the repository has moved, and cannot be looked up either
+            outside.records("a.example", &[("main", TWO)]);
+            outside.records_down.set(true);
+            outside.record_lookups.borrow_mut().clear();
+            let outside = Rc::new(outside);
+            let mut orbital = open(&outside, &root).writable().open().unwrap();
+            let given = [("port".to_string(), "9000".to_string())].into();
+            orbital.configure_given(&[], &given).unwrap();
+            let told: Vec<String> = orbital
+                .settings()
+                .unwrap()
+                .into_iter()
+                .filter(|(namespace, _)| namespace == "app")
+                .map(|(_, one)| format!("{}={}", one.name, one.value))
+                .collect();
+            assert_eq!(told, ["port=9000"]);
+            assert!(outside.record_lookups.borrow().is_empty());
+            assert_eq!(entries(&orbital), [format!("a.example/main {ONE} by name")]);
+        }
+    }
 }

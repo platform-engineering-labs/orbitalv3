@@ -168,7 +168,7 @@ amends "orbital:/treefile.pkl"
 
 repositories {
   new {
-    address = "https://hub.platform.engineering/ops/platform.engineering/pel"
+    name = "platform.engineering/pel"   // or address = "https://…/platform.engineering/pel"
     channels { "stable" }
   }
 }

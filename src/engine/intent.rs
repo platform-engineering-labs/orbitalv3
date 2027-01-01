@@ -68,13 +68,16 @@ impl Intent {
                 .into_iter()
                 .flatten()
         };
-        for (entry, value) in self.said.repositories.iter().zip(listed("repositories")) {
-            row(
-                "repository",
-                entry.repository().to_string(),
-                "",
-                value.to_string(),
-            );
+        // as they are written: those given by where they are, and then
+        // those given by their short names
+        let names = (self
+            .said
+            .repositories
+            .iter()
+            .map(|entry| entry.repository()))
+        .chain(self.said.named.iter().map(|named| named.name.clone()));
+        for (name, value) in names.zip(listed("repositories")) {
+            row("repository", name.to_string(), "", value.to_string());
         }
         for request in &self.said.packages {
             row(

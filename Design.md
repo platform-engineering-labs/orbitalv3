@@ -1574,6 +1574,22 @@ nothing done on the machine.
   `invalid-repository`, and records that cannot be looked up are `trust-lookup`: nothing is
   added. Where the security is `offline` nothing is looked up, so one is not added by its
   shorthand: that is `invalid-request`, and it is added by its address.
+- **A Treefile that gives one by its shorthand** adds it as adding one does, by the same
+  lookup, and the entry is the same: added by its shorthand, with where it was found.
+  - Where it is is found before anything of the tree is changed, and before a tree is made.
+    One that is not found fails the apply with what adding it would: `no-such-repository`,
+    `invalid-repository` or `trust-lookup`. No tree is made, and a tree that is there is as
+    it was: its trust list, what it is and its intent.
+  - **One the tree has by its shorthand already is not looked up to apply the Treefile.** Its
+    entry is as the Treefile says with where it was last found, and where it is now is found
+    when the tree next reaches it, as always: applying refreshes the tree, which does.
+  - Where the security is `offline`, as the tree is opened or as the Treefile says, one the
+    tree does not have by its shorthand is `invalid-request`, as adding it is. One it has is
+    where it was last found.
+  - What is given when a tree is configured is held to the intent, which has the shorthand:
+    where the repository is is nothing to it, and nothing is looked up.
+  - To see what applying would do looks the records up to say where each such repository is,
+    changes nothing, and says so where it cannot.
 - **One that was added by its address** is where its entry says, always. Nothing is looked up
   for it, whatever records its publisher has.
 - **Where it is is found whenever its store is opened:** to refresh it, to fetch an archive
@@ -2423,7 +2439,9 @@ not say is taken out.
   - **A Treefile is applied exactly, or as a layer.**
     - **Exactly,** it is the whole of the intent, in the place of what the intent was, and
       the tree is made exactly what it says: its trust list is the Treefile's repositories,
-      and what it does not list and nothing needs is removed.
+      and what it does not list and nothing needs is removed. A repository the tree has by
+      where it is and the Treefile gives by its shorthand, or the other way about, has its
+      entry changed to what the Treefile says.
     - **As a layer,** it is laid over the intent, and the tree is given what it says: its
       repositories are added to the trust list, or are in the place of those of the same
       name, its packages are installed as it asks for them, and nothing is taken away.
@@ -2434,7 +2452,9 @@ not say is taken out.
     - A package is known by its publisher and name. One that was not said is added after
       those that were, and one that was is asked for as the layer asks.
     - A repository is known by its publisher and name. One that was not said is added after
-      those that were, and one that was is replaced whole.
+      those that were, and one that was is replaced whole: as the layer gives it, by where it
+      is or by its shorthand, whichever way it was given before. The layer is what is meant,
+      as it is of everything else a layer says.
     - `security` and `history` are the layer's where it says them. So what a Treefile does
       not say of them is not said, and is not their default: where none says, `security` is
       `default` and `history` is 5.
@@ -2469,6 +2489,12 @@ not say is taken out.
     with what the properties came to in a comment: applied to another tree, it makes that
     tree the same. A repository's `priority` and `prune` of 0, `enabled` that is true, and
     what it has not, are left out.
+  - **A repository is kept as it was given.** One that a Treefile gave by its shorthand is in
+    the intent by its shorthand, and never by where it was found: so a repository that moves
+    does not make the same Treefile say something else, the intent is written out with its
+    `name`, and applying the intent again finds the repository afresh. Those that are given
+    by where they are come first in the intent, and then those that are given by their
+    shorthands, each in the order they were said: the order of repositories says nothing.
 - **A tree keeps the values its Treefiles' properties were given,** in the namespace
   `properties` of its database's `config`, each with its property's name, what it is written
   as, and the value.
@@ -2621,8 +2647,19 @@ not say is taken out.
     anything is done with it: before a tree is made or changed, and before its packages are
     proposed. Nothing it lists is ever passed over, since what a Treefile does not list is
     removed.
-  - **A repository is given by where it is.** One given by its shorthand is `invalid-repository`:
-    a shorthand is not looked up from a Treefile yet.
+  - **A repository is given by where it is or by its shorthand: one of the two.** Where it is
+    is its `address`, and its shorthand is its `name`, `publisher/reponame`:
+    `new { name = "platform.engineering/pel"; channels { "stable" } }`.
+    - One that has both, or neither, is refused by the schema, which is `pkl`, and where what
+      a Treefile evaluates to is read without the schema it is `invalid-treefile`.
+    - A `name` that is not a publisher and a repository's name is `invalid-treefile`. An
+      `address` is an address: a shorthand written as one is `invalid-repository`.
+    - A repository is listed once, however it is given: one that is given by its `address`
+      and again by its `name` is listed twice, which is `invalid-treefile`.
+    - The rest of what a repository says is the same either way. Where one that is given by
+      its shorthand publishes to is an address of that repository.
+  - **A Treefile is read with nothing looked up.** One that gives a repository by its
+    shorthand says the shorthand, and where the repository is is no part of what it says.
   - **A package is named with its publisher,** since a file cannot be asked whose a name is: one
     without is `invalid-treefile`. With a version it is that release, or that build. A name
     that is listed twice is `invalid-treefile`.

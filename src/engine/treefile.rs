@@ -8,7 +8,9 @@
 
 use crate::{
     Arch, Error, Mode, Os, Owner, PackageName, Platform, Request, Requirement, Result, Template,
-    TreePath, schema,
+    TreePath,
+    repository::{Address, Channel, RepositoryName},
+    schema,
     tree::{Security, Setting, TreeConfig, TrustEntry},
 };
 use serde_json::{Map, Value};
@@ -38,8 +40,13 @@ pub struct Treefile {
     /// How many transactions keep what they removed, where it is said:
     /// where it is not, [`HISTORY`].
     pub history: Option<u16>,
-    /// The tree's repositories: all of them.
+    /// The tree's repositories that are given by where they are. With
+    /// [`Treefile::named`] they are all of the tree's repositories.
     pub repositories: Vec<TrustEntry>,
+    /// The tree's repositories that are given by their short names,
+    /// `publisher/reponame`: where each is is found when the Treefile is
+    /// applied, and again each time the tree reaches it.
+    pub named: Vec<NamedRepository>,
     /// The tree's packages, each with its publisher: these and what they
     /// need are all the tree has.
     pub packages: Vec<Request>,
@@ -50,6 +57,76 @@ pub struct Treefile {
     /// The tree's own templates, each of a package and by a name: in the
     /// order of the packages and then of the names.
     pub templates: Vec<TreeTemplate>,
+}
+
+/// A repository a Treefile gives by its short name, `publisher/reponame`,
+/// and not by where it is: everything an entry of the trust list has but
+/// its address, which is found when the Treefile is applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedRepository {
+    /// Which repository.
+    pub name: RepositoryName,
+    /// Where to publish to, if that is somewhere else than where it is
+    /// found.
+    pub publish: Option<Address>,
+    /// The channels the tree takes packages from: at least one.
+    pub channels: BTreeSet<Channel>,
+    /// Which repository comes first: a lower number does.
+    pub priority: u32,
+    /// How many versions of a package a publish keeps. 0 keeps them all.
+    pub prune: u32,
+    /// Whether the tree uses it.
+    pub enabled: bool,
+    /// The name of the credential to fetch with.
+    pub fetch_credential: Option<String>,
+    /// The name of the credential to publish with.
+    pub publish_credential: Option<String>,
+}
+
+impl NamedRepository {
+    /// The repository `name`, with the channels `channels`: used, with
+    /// priority 0, keeping every version, and with what the machine has
+    /// for credentials.
+    pub fn new(name: RepositoryName, channels: BTreeSet<Channel>) -> NamedRepository {
+        NamedRepository {
+            name,
+            publish: None,
+            channels,
+            priority: 0,
+            prune: 0,
+            enabled: true,
+            fetch_credential: None,
+            publish_credential: None,
+        }
+    }
+
+    /// Its entry in a trust list, found at `address`: one that was added
+    /// by its short name, as [`TrustEntry::named`] is.
+    pub fn at(&self, address: Address) -> TrustEntry {
+        TrustEntry {
+            address,
+            shorthand: true,
+            publish: self.publish.clone(),
+            channels: self.channels.clone(),
+            priority: self.priority,
+            prune: self.prune,
+            enabled: self.enabled,
+            fetch_credential: self.fetch_credential.clone(),
+            publish_credential: self.publish_credential.clone(),
+        }
+    }
+
+    /// # Errors
+    ///
+    /// As [`TrustEntry::validate`].
+    pub fn validate(&self) -> Result<()> {
+        crate::tree::held_to(
+            &self.name,
+            &self.channels,
+            self.publish.as_ref(),
+            [&self.fetch_credential, &self.publish_credential],
+        )
+    }
 }
 
 /// A template a tree has of its own, for a package: see
@@ -714,6 +791,31 @@ pub(crate) fn written(value: &Value) -> String {
 fn repository_value(entry: &TrustEntry) -> Value {
     let mut one = Map::new();
     one.insert("address".into(), entry.address.to_string().into());
+    rest_of(&mut one, entry);
+    Value::Object(one)
+}
+
+/// A repository that is given by its short name as a Treefile evaluates to
+/// one: its `name`, and no `address`.
+fn named_value(named: &NamedRepository) -> Value {
+    let mut one = Map::new();
+    one.insert("name".into(), named.name.to_string().into());
+    // where it is is not said, and is not written
+    rest_of(&mut one, &named.at(nowhere(&named.name)));
+    Value::Object(one)
+}
+
+/// An address that stands for where a repository that is given by its
+/// short name is, for as long as only the rest of its entry is wanted. It
+/// is never kept and never opened.
+fn nowhere(name: &RepositoryName) -> Address {
+    format!("file:///{name}")
+        .parse()
+        .expect("a publisher and a name are an address's end")
+}
+
+/// What a repository has besides where it is or what it is called.
+fn rest_of(one: &mut Map<String, Value>, entry: &TrustEntry) {
     if let Some(publish) = &entry.publish {
         one.insert("publish".into(), publish.to_string().into());
     }
@@ -740,7 +842,6 @@ fn repository_value(entry: &TrustEntry) -> Value {
     if let Some(name) = &entry.publish_credential {
         one.insert("publishCredential".into(), name.clone().into());
     }
-    Value::Object(one)
 }
 
 /// The error for a value that was given by a name that is no property of
@@ -1033,7 +1134,8 @@ impl Treefile {
     /// - A package this has not is added after those it has, and one it
     ///   has is asked for as `over` asks.
     /// - A repository this has not is added after those it has, and one it
-    ///   has is replaced whole.
+    ///   has is replaced whole: by where it is or by its short name, as
+    ///   `over` gives it, whichever way this gave it.
     /// - `security` and `history` are `over`'s where it says them.
     /// - `os` and `arch` are `over`'s where this does not say them.
     /// - A template of the tree's own is added, and is in the place of one
@@ -1071,6 +1173,8 @@ impl Treefile {
         self.history = over.history.or(self.history);
         for entry in &over.repositories {
             let name = entry.repository();
+            // however it was given before, it is given by where it is now
+            self.named.retain(|held| held.name != name);
             match self
                 .repositories
                 .iter_mut()
@@ -1078,6 +1182,14 @@ impl Treefile {
             {
                 Some(held) => *held = entry.clone(),
                 None => self.repositories.push(entry.clone()),
+            }
+        }
+        for named in &over.named {
+            self.repositories
+                .retain(|held| held.repository() != named.name);
+            match self.named.iter_mut().find(|held| held.name == named.name) {
+                Some(held) => *held = named.clone(),
+                None => self.named.push(named.clone()),
             }
         }
         for request in &over.packages {
@@ -1115,6 +1227,7 @@ impl Treefile {
             security: None,
             history: None,
             repositories: Vec::new(),
+            named: Vec::new(),
             packages: Vec::new(),
             config: BTreeMap::new(),
             templates: Vec::new(),
@@ -1137,7 +1250,15 @@ impl Treefile {
         put("history", self.history.map(Value::from));
         put(
             "repositories",
-            Some(self.repositories.iter().map(repository_value).collect()),
+            // those that are given by where they are, and then those that
+            // are given by their short names: their order says nothing
+            Some(
+                self.repositories
+                    .iter()
+                    .map(repository_value)
+                    .chain(self.named.iter().map(named_value))
+                    .collect(),
+            ),
         );
         put(
             "packages",
@@ -1215,16 +1336,29 @@ impl Treefile {
                 out.push('\n');
             }
         }
-        match self.repositories.is_empty() {
+        // each as it was given, and the rest of what its entry has
+        let given = self
+            .repositories
+            .iter()
+            .map(|entry| {
+                let address = quoted(&entry.address.to_string());
+                (format!("    address = {address}\n"), entry.clone())
+            })
+            .chain(self.named.iter().map(|named| {
+                let name = quoted(&named.name.to_string());
+                (
+                    format!("    name = {name}\n"),
+                    named.at(nowhere(&named.name)),
+                )
+            }))
+            .collect::<Vec<_>>();
+        match given.is_empty() {
             true => out.push_str("\nrepositories {}\n"),
             false => {
                 out.push_str("\nrepositories {\n");
-                for entry in &self.repositories {
+                for (given, entry) in &given {
                     out.push_str("  new {\n");
-                    out.push_str(&format!(
-                        "    address = {}\n",
-                        quoted(&entry.address.to_string())
-                    ));
+                    out.push_str(given);
                     if let Some(publish) = &entry.publish {
                         out.push_str(&format!("    publish = {}\n", quoted(&publish.to_string())));
                     }
@@ -1363,12 +1497,34 @@ impl Treefile {
             .map(|count| count as u16);
 
         let mut repositories: Vec<TrustEntry> = Vec::new();
+        let mut named: Vec<NamedRepository> = Vec::new();
         for value in fields.array("repositories")? {
             let mut fields = Fields::new(value, "a repository")?;
-            let address = fields
-                .string("address")?
-                .ok_or_else(|| invalid("`address` is required in a repository"))?
-                .parse()?;
+            // by where it is or by its short name: one of the two
+            let (address, by_name): (Address, Option<RepositoryName>) = match (
+                fields.string("address")?,
+                fields.string("name")?,
+            ) {
+                (Some(_), Some(name)) => {
+                    return Err(invalid(format!(
+                        "repository {name} is given both an `address` and a `name`: a repository is given by where it is or by its short name, and not both"
+                    )));
+                }
+                (None, None) => {
+                    return Err(invalid(
+                        "a repository is given an `address`, where it is, or a `name`, its short name `publisher/reponame`",
+                    ));
+                }
+                (None, Some(name)) => {
+                    let name: RepositoryName = name.parse().map_err(|_| {
+                        invalid(format!(
+                            "the `name` of a repository is its short name, `publisher/reponame`: {name:?} is not one"
+                        ))
+                    })?;
+                    (nowhere(&name), Some(name))
+                }
+                (Some(address), None) => (address.parse()?, None),
+            };
             let mut channels = BTreeSet::new();
             for channel in fields.array("channels")? {
                 let Value::String(channel) = channel else {
@@ -1389,16 +1545,30 @@ impl Treefile {
             entry.publish_credential = fields.string("publishCredential")?;
             fields.finish()?;
             entry.validate()?;
-            if repositories
+            let listed = repositories
                 .iter()
-                .any(|other| other.repository() == entry.repository())
-            {
+                .map(TrustEntry::repository)
+                .chain(named.iter().map(|other| other.name.clone()))
+                .any(|other| other == entry.repository());
+            if listed {
                 return Err(invalid(format!(
                     "repository {} is listed more than once",
                     entry.repository()
                 )));
             }
-            repositories.push(entry);
+            match by_name {
+                Some(name) => named.push(NamedRepository {
+                    name,
+                    publish: entry.publish,
+                    channels: entry.channels,
+                    priority: entry.priority,
+                    prune: entry.prune,
+                    enabled: entry.enabled,
+                    fetch_credential: entry.fetch_credential,
+                    publish_credential: entry.publish_credential,
+                }),
+                None => repositories.push(entry),
+            }
         }
 
         let mut packages: Vec<Request> = Vec::new();
@@ -1440,6 +1610,7 @@ impl Treefile {
             security,
             history,
             repositories,
+            named,
             packages,
             config,
             templates,
@@ -1476,6 +1647,15 @@ impl Treefile {
                 return Err(invalid(format!(
                     "repository {} is listed more than once",
                     entry.repository()
+                )));
+            }
+        }
+        for named in &self.named {
+            named.validate()?;
+            if !repositories.insert(named.name.clone()) {
+                return Err(invalid(format!(
+                    "repository {} is listed more than once: a repository is given once, by where it is or by its short name",
+                    named.name
                 )));
             }
         }

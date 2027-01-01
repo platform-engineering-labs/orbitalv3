@@ -504,6 +504,12 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     let outcome = orbital::engine::work_out(None, &[], &asked, &now)?;
     let treefile = outcome.intent.said.clone();
     treefile.validate()?;
+    if let Some(named) = treefile.named.first() {
+        return Err(usage(format!(
+            "the Treefile gives repository {} by its short name: to upgrade a tree, give each repository by its address",
+            named.name
+        )));
+    }
     if treefile.repositories.is_empty() {
         return Err(usage(
             "the Treefile lists no repositories: the tree's packages are updated from them, so at least one is required".to_string(),

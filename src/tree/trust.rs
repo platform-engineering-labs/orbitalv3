@@ -80,26 +80,38 @@ impl TrustEntry {
     /// - [`Error::InvalidRepository`] if where it publishes to is another
     ///   repository, or a credential's name is empty.
     pub fn validate(&self) -> Result<()> {
-        let bad = |why: &str| Error::InvalidRepository(format!("{}: {why}", self.repository()));
-        if self.channels.is_empty() {
-            return Err(Error::InvalidChannel(format!(
-                "{} has no channels: at least one is required",
-                self.repository()
-            )));
-        }
-        if let Some(publish) = &self.publish
-            && (publish.publisher() != self.address.publisher()
-                || publish.name() != self.address.name())
-        {
-            return Err(bad("its publish address is for a different repository"));
-        }
-        for credential in [&self.fetch_credential, &self.publish_credential] {
-            if credential.as_deref() == Some("") {
-                return Err(bad("a credential name must not be empty"));
-            }
-        }
-        Ok(())
+        held_to(
+            &self.repository(),
+            &self.channels,
+            self.publish.as_ref(),
+            [&self.fetch_credential, &self.publish_credential],
+        )
     }
+}
+
+/// What an entry of `repository` is held to, whether or not where the
+/// repository is is known yet: see [`TrustEntry::validate`].
+pub(crate) fn held_to(
+    repository: &RepositoryName,
+    channels: &BTreeSet<Channel>,
+    publish: Option<&Address>,
+    credentials: [&Option<String>; 2],
+) -> Result<()> {
+    let bad = |why: &str| Error::InvalidRepository(format!("{repository}: {why}"));
+    if channels.is_empty() {
+        return Err(Error::InvalidChannel(format!(
+            "{repository} has no channels: at least one is required"
+        )));
+    }
+    if publish.is_some_and(|publish| publish.repository() != *repository) {
+        return Err(bad("its publish address is for a different repository"));
+    }
+    for credential in credentials {
+        if credential.as_deref() == Some("") {
+            return Err(bad("a credential name must not be empty"));
+        }
+    }
+    Ok(())
 }
 
 fn exists(tx: &Tx<'_>, publisher: &Domain, name: &Name) -> Result<bool> {

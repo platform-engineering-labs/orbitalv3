@@ -10,6 +10,38 @@ use crate::{
 use opki::{Domain, dns::Repo};
 use std::{cell::RefCell, collections::BTreeMap, ffi::OsString, path::PathBuf};
 
+/// The records a publisher has of where its repositories are, looked up
+/// now through what reaches outside a tree.
+///
+/// # Errors
+///
+/// [`Error::TrustLookup`] where they could not be looked up, and
+/// [`Error::InvalidRequest`] where what reaches outside does not look them
+/// up.
+pub(crate) fn records_of(remote: &dyn Remote, publisher: &Domain) -> Result<Vec<Repo>> {
+    let found = remote
+        .repositories(publisher)
+        .map_err(|error| match error {
+            // nothing was looked up: there is nothing to look up with
+            error @ Error::InvalidRequest(..) => error,
+            error => Error::TrustLookup(
+                publisher.to_string(),
+                format!("its repository records could not be looked up: {error}"),
+            ),
+        })?;
+    log::debug!("fetched the repository records of {publisher}");
+    Ok(found)
+}
+
+#[cfg(feature = "engine")]
+impl Located {
+    /// Take records that were looked up before there was a tree, so that
+    /// the tree does not look them up again.
+    pub(crate) fn seed(&self, records: BTreeMap<Domain, Vec<Repo>>) {
+        self.records.borrow_mut().extend(records);
+    }
+}
+
 /// What was found while a tree is open: a publisher's records are looked
 /// up once, and a repository is found once.
 #[derive(Debug, Default)]
@@ -36,18 +68,7 @@ impl Tree {
         let publisher = &repository.publisher;
         let mut records = self.located.records.borrow_mut();
         if !records.contains_key(publisher) {
-            let found = remote
-                .repositories(publisher)
-                .map_err(|error| match error {
-                    // nothing was looked up: there is nothing to look up with
-                    error @ Error::InvalidRequest(..) => error,
-                    error => Error::TrustLookup(
-                        publisher.to_string(),
-                        format!("its repository records could not be looked up: {error}"),
-                    ),
-                })?;
-            log::debug!("fetched the repository records of {publisher}");
-            records.insert(publisher.clone(), found);
+            records.insert(publisher.clone(), records_of(remote, publisher)?);
         }
         find(
             repository,

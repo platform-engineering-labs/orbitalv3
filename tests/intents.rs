@@ -688,6 +688,126 @@ fn cases() -> Vec<Case> {
             vec![json!({"config": ["app"]})],
             "invalid-treefile",
         ),
+        // --- a repository that is given by its short name ---
+        // it is kept as it was given, after those that are given by where
+        // they are, and is written back by its name
+        ok(
+            "a-repository-is-given-by-its-short-name",
+            vec![json!({
+                "repositories": [
+                    {"name": "b.example/more", "channels": ["stable"], "priority": 2},
+                    main("stable"),
+                ],
+                "packages": [],
+            })],
+            &[],
+            json!({
+                "repositories": [
+                    main("stable"),
+                    {"name": "b.example/more", "channels": ["stable"], "priority": 2},
+                ],
+                "packages": [],
+            }),
+            "amends \"orbital:/treefile.pkl\"\n\n\
+             repositories {\n  new {\n    address = \"https://r.example/a.example/main\"\n    \
+             channels {\n      \"stable\"\n    }\n  }\n  \
+             new {\n    name = \"b.example/more\"\n    \
+             channels {\n      \"stable\"\n    }\n    priority = 2\n  }\n}\n\n\
+             packages {}\n",
+            &[
+                [
+                    "repository",
+                    "a.example/main",
+                    "",
+                    "{\"address\":\"https://r.example/a.example/main\",\"channels\":[\"stable\"]}",
+                ],
+                [
+                    "repository",
+                    "b.example/more",
+                    "",
+                    "{\"channels\":[\"stable\"],\"name\":\"b.example/more\",\"priority\":2}",
+                ],
+            ],
+        ),
+        // a layer gives a repository as it gives it, whichever way it was
+        // given before: the one that is laid over is the one that is meant
+        ok(
+            "a-layer-gives-by-its-short-name-what-was-given-by-where-it-is",
+            vec![
+                json!({"repositories": [main("stable")], "packages": []}),
+                json!({
+                    "repositories": [{"name": "a.example/main", "channels": ["beta"]}],
+                    "packages": [],
+                }),
+            ],
+            &[],
+            json!({
+                "repositories": [{"name": "a.example/main", "channels": ["beta"]}],
+                "packages": [],
+            }),
+            "amends \"orbital:/treefile.pkl\"\n\n\
+             repositories {\n  new {\n    name = \"a.example/main\"\n    \
+             channels {\n      \"beta\"\n    }\n  }\n}\n\n\
+             packages {}\n",
+            &[[
+                "repository",
+                "a.example/main",
+                "",
+                "{\"channels\":[\"beta\"],\"name\":\"a.example/main\"}",
+            ]],
+        ),
+        ok(
+            "a-layer-gives-by-where-it-is-what-was-given-by-its-short-name",
+            vec![
+                json!({
+                    "repositories": [{"name": "a.example/main", "channels": ["beta"]}],
+                    "packages": [],
+                }),
+                json!({"repositories": [main("stable")], "packages": []}),
+            ],
+            &[],
+            json!({"repositories": [main("stable")], "packages": []}),
+            "amends \"orbital:/treefile.pkl\"\n\n\
+             repositories {\n  new {\n    address = \"https://r.example/a.example/main\"\n    \
+             channels {\n      \"stable\"\n    }\n  }\n}\n\n\
+             packages {}\n",
+            &[[
+                "repository",
+                "a.example/main",
+                "",
+                "{\"address\":\"https://r.example/a.example/main\",\"channels\":[\"stable\"]}",
+            ]],
+        ),
+        // in one Treefile a repository is given once
+        refused(
+            "a-repository-given-both-ways-in-one-treefile-is-refused",
+            vec![json!({
+                "repositories": [main("stable"), {"name": "a.example/main", "channels": ["stable"]}],
+                "packages": [],
+            })],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-repository-with-an-address-and-a-name-is-refused",
+            vec![json!({
+                "repositories": [{"address": MAIN, "name": "a.example/main", "channels": ["stable"]}],
+                "packages": [],
+            })],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-repository-with-neither-is-refused",
+            vec![json!({"repositories": [{"channels": ["stable"]}], "packages": []})],
+            "invalid-treefile",
+        ),
+        refused(
+            "a-short-name-that-is-not-one-is-refused",
+            vec![json!({
+                "repositories": [{"name": "main", "channels": ["stable"]}],
+                "packages": [],
+            })],
+            "invalid-treefile",
+        ),
         // each is held to what a Treefile may say
         refused(
             "a-layer-that-is-no-treefile-is-refused",
