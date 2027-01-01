@@ -2222,6 +2222,26 @@ through it, and each says only what its file may read.
     - a tree that is read-only, and a user that is not root: where what is written, and
       the record of it, go;
     - what evaluating costs each time a container is started.
+  - **Building an OCI image from a Treefile with `ooci`** (open questions, 2026-12-31):
+    - **Merging `/etc/passwd` and `/etc/group`:** `ooci` reads `/etc/passwd` and `/etc/group`
+      via `Owners` (`Layout::read_file` + `Owners::new`) and stays out of user synthesis.
+      Orbital needs to decide how non-root users are declared (e.g., in the Treefile or an
+      image block), whether unknown users in packages fail unless declared or are
+      auto-allocated, and how Orbital merges new users into a base image's `/etc/passwd` and
+      `/etc/group` before emitting them as layer entries.
+    - **Extended attributes (file capabilities) and device nodes:** deferred until an actual
+      package needs them (e.g., `CAP_NET_BIND_SERVICE` via PAX `SCHILY.xattr.*`). Container
+      runtimes mount `/dev/*` themselves, and `.opkg` manifests currently have neither.
+    - **Container tree layout and layering:**
+      - Whether the Orbital tree inside a container lives under a tree prefix (e.g.
+        `/opt/pel`, preserving `.ops/` so `ops configure` with `@Runtime` properties works
+        at startup and avoiding distro `/bin`/`/lib` collisions), is rooted at `/` (using
+        `ooci::Paths` to resolve base-image symlinks like `lib -> usr/lib`), or is
+        configurable with a chosen default.
+      - Layering strategy: one deterministic layer per package plus a top layer for rendered
+        templates and tree metadata (maximizing blob reuse and `PublishOptions::copy_from`
+        across images), collapsing overflow layers only if a tree approaches Linux
+        overlayfs's ~127-layer ceiling.
 - **Saying that what a template wrote is stale** (put off by the user, 2026-12-30). Looking
   at a tree holds what a template wrote to what was recorded when it was written: so a file
   whose template, or what the tree was told, has changed since is not found, since it is as
