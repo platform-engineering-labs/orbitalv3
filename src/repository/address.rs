@@ -7,6 +7,7 @@
 
 use crate::{Error, Name, Result};
 use opki::{Domain, dns::Repo};
+use ostore::Location;
 use std::{fmt, path::PathBuf, str::FromStr};
 
 /// What kind of store a repository is in, which its URI's scheme says.
@@ -118,74 +119,72 @@ impl fmt::Display for Address {
     }
 }
 
+/// What is said of a URI: the URI without the user in it, which may be a
+/// secret.
+fn shown(text: &str) -> String {
+    let Some((scheme, rest)) = text.split_once("://") else {
+        return text.to_string();
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(at) => rest.split_at(at),
+        None => (rest, ""),
+    };
+    match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{scheme}://{host}{path}"),
+        None => text.to_string(),
+    }
+}
+
 impl FromStr for Address {
     type Err = Error;
 
+    /// The store's part of an address is ostore's to read, with
+    /// [`ostore::locate`]: the scheme, the host, the bucket, the storage
+    /// account and the container, and that a URI has no user, query or
+    /// fragment in it. What is read here is what a repository adds: that
+    /// the address is a URI, and that it ends in `publisher/reponame`.
     fn from_str(text: &str) -> Result<Address> {
+        // A store may be named by a path alone. A repository may not: what
+        // has no `://` in it is a shorthand, or nothing.
         let (scheme, rest) = text
             .split_once("://")
             .ok_or_else(|| Error::InvalidRepository(format!("{text:?} is not a URI")))?;
-        let (authority, path) = match rest.find('/') {
-            Some(at) => rest.split_at(at),
-            None => (rest, ""),
-        };
-        // what is said of a URI is said without the user in it, which may
-        // be a secret
-        let shown = match authority.rsplit_once('@') {
-            Some((_, host)) => format!("{scheme}://{host}{path}"),
-            None => text.to_string(),
-        };
-        let bad = |why: &str| Error::InvalidRepository(format!("{shown:?} {why}"));
-        if authority.contains('@') {
+        let authority = rest.split('/').next().unwrap_or_default();
+        let bad = |why: &str| Error::InvalidRepository(format!("{:?} {why}", shown(text)));
+        if scheme == "ops" {
             return Err(bad(
-                "contains user information: credentials cannot be given in a URI",
+                "is a repository server URI, which is not supported yet",
             ));
         }
-        if rest.contains(['?', '#']) {
-            return Err(bad("must not contain a query or fragment"));
-        }
-        if text.chars().any(|c| c.is_control() || c == ' ') {
-            return Err(bad("must not contain spaces or control characters"));
-        }
-        let host = match authority.strip_prefix('[') {
-            Some(v6) => v6.split(']').next().unwrap_or_default(),
-            None => authority
-                .rsplit_once(':')
-                .map_or(authority, |(host, _)| host),
+        let kind = match ostore::locate(text) {
+            Ok(Location::Directory { .. }) => Kind::File,
+            Ok(Location::Https { .. }) => Kind::Https,
+            Ok(Location::S3 { .. }) => Kind::S3,
+            Ok(Location::Gcs { .. }) => Kind::Gcs,
+            Ok(Location::Azure { .. }) => Kind::Azure,
+            Ok(_) => return Err(bad("is not a file, https, s3, gs or az URI")),
+            Err(ostore::Error::InvalidStore(why)) => return Err(Error::InvalidRepository(why)),
+            Err(error) => return Err(Error::InvalidRepository(error.to_string())),
         };
-        let kind = match scheme {
-            "file" if matches!(authority, "" | "localhost") => Kind::File,
-            "file" => return Err(bad("refers to another host: a file URI must be local")),
-            "https" | "s3" | "gs" | "az" if authority.is_empty() => return Err(bad("has no host")),
-            "https" => Kind::Https,
-            "http" if matches!(host, "localhost" | "127.0.0.1" | "::1") => Kind::Https,
-            "http" => {
-                return Err(bad("must use https: http is allowed only for localhost"));
-            }
-            "s3" => Kind::S3,
-            "gs" => Kind::Gcs,
-            // the storage account is where a bucket is, and the container
-            // comes before the publisher and the name
-            "az" if rest[authority.len()..]
+        // the container comes before the publisher and the name, and is
+        // neither of them
+        if kind == Kind::Azure
+            && rest[authority.len()..]
                 .split('/')
                 .filter(|part| !part.is_empty())
                 .count()
-                < 3 =>
-            {
-                return Err(bad(
-                    "has no container: an address is az://account/container/…/publisher/reponame",
-                ));
-            }
-            "az" => Kind::Azure,
-            "ops" => {
-                return Err(bad(
-                    "is a repository server URI, which is not supported yet",
-                ));
-            }
-            _ => return Err(bad("is not a file, https, s3, gs or az URI")),
-        };
+                < 3
+        {
+            return Err(bad(
+                "has no container: an address is az://account/container/…/publisher/reponame",
+            ));
+        }
         let uri = text.trim_end_matches('/');
-        let mut parts = uri[scheme.len() + 3 + authority.len()..].rsplit('/');
+        // `file:///` is a store, the root, and leaves nothing here
+        let path = uri
+            .get(scheme.len() + 3 + authority.len()..)
+            .unwrap_or_default();
+        let mut parts = path.rsplit('/');
         let (name, publisher) = (parts.next(), parts.next());
         let ends = || bad("does not end in publisher/reponame");
         let name: Name = name.unwrap_or_default().parse().map_err(|_| ends())?;

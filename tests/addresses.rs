@@ -1,6 +1,10 @@
 //! Where a repository is and how one is named, against the rules in
 //! `Design.md`.
 //!
+//! The store's part of an address is read by ostore, and its cases are
+//! ostore's, in its `urls.json`: the cases here are of what a repository
+//! adds to it.
+//!
 //! The cases are the cross-implementation test vectors. After changing them,
 //! regenerate the file:
 //!
@@ -157,14 +161,6 @@ fn cases() -> Vec<Case> {
         // --- where a repository is ---
         ok("https", "address", hub, "https", hub, "a.example/main"),
         ok(
-            "https-with-a-port",
-            "address",
-            "https://hub.example:8443/a.example/main",
-            "https",
-            "https://hub.example:8443/a.example/main",
-            "a.example/main",
-        ),
-        ok(
             "a-slash-at-the-end-is-left-off",
             "address",
             "https://hub.example/repos/a.example/main/",
@@ -229,30 +225,6 @@ fn cases() -> Vec<Case> {
             "a.example/main",
         ),
         ok(
-            "file-on-this-machine",
-            "address",
-            "file://localhost/srv/repos/a.example/main",
-            "file",
-            "file://localhost/srv/repos/a.example/main",
-            "a.example/main",
-        ),
-        ok(
-            "http-to-this-machine",
-            "address",
-            "http://localhost:8080/a.example/main",
-            "https",
-            "http://localhost:8080/a.example/main",
-            "a.example/main",
-        ),
-        ok(
-            "http-to-a-loopback-address",
-            "address",
-            "http://[::1]:8080/a.example/main",
-            "https",
-            "http://[::1]:8080/a.example/main",
-            "a.example/main",
-        ),
-        ok(
             "a-name-with-every-character-a-name-may-have",
             "address",
             "https://hub.example/a.example/main_2.x+y",
@@ -261,64 +233,20 @@ fn cases() -> Vec<Case> {
             "a.example/main_2.x+y",
         ),
         err(
-            "http-to-another-machine",
-            "address",
-            "http://hub.example/a.example/main",
-            bad,
-        ),
-        err(
             "a-server-repository",
             "address",
             "ops://hub.example/a.example/main",
             bad,
         ),
-        err(
-            "another-scheme",
-            "address",
-            "ftp://hub.example/a.example/main",
-            bad,
-        ),
         err("no-scheme", "address", "hub.example/a.example/main", bad),
-        err(
-            "a-user",
-            "address",
-            "https://user@hub.example/a.example/main",
-            bad,
-        ),
+        // what ostore refuses of the store's part is refused here with this
+        // code; the cases of what it refuses are its own, in its `urls.json`
         err(
             "a-user-and-password",
             "address",
             "https://user:secret@hub.example/a.example/main",
             bad,
         ),
-        err(
-            "keys-in-an-s3-uri",
-            "address",
-            "s3://KEY:SECRET@bucket/a.example/main",
-            bad,
-        ),
-        err(
-            "a-query",
-            "address",
-            "s3://bucket/a.example/main?region=us-west-2",
-            bad,
-        ),
-        err(
-            "a-fragment",
-            "address",
-            "https://hub.example/a.example/main#stable",
-            bad,
-        ),
-        err(
-            "a-space",
-            "address",
-            "https://hub.example/a.example/ma in",
-            bad,
-        ),
-        err("no-host", "address", "https:///a.example/main", bad),
-        err("no-bucket", "address", "s3:///a.example/main", bad),
-        err("no-gs-bucket", "address", "gs:///a.example/main", bad),
-        err("no-az-account", "address", "az:///c/a.example/main", bad),
         // the storage account comes first, and a container after it
         err(
             "az-with-no-container",
@@ -326,19 +254,38 @@ fn cases() -> Vec<Case> {
             "az://account/a.example/main",
             bad,
         ),
-        // the scheme Google's tools write is the one that is taken
+        // the container is neither the publisher nor the name
         err(
-            "gcs-is-no-scheme",
+            "az-with-a-container-and-no-publisher",
             "address",
-            "gcs://bucket/a.example/main",
+            "az://account/abc/main",
+            bad,
+        ),
+        // a storage account and a container are named as Azure lets them be
+        err(
+            "az-an-account-that-cannot-be-one",
+            "address",
+            "az://My-Account/container/a.example/main",
             bad,
         ),
         err(
-            "a-file-on-another-machine",
+            "az-a-container-that-cannot-be-one",
             "address",
-            "file://other/srv/a.example/main",
+            "az://account/ab/a.example/main",
             bad,
         ),
+        // a path alone names a store, and is no address
+        err("a-path-alone", "address", "/srv/repos/a.example/main", bad),
+        // an empty part is not left out of what an address ends in
+        err(
+            "an-empty-part-before-the-name",
+            "address",
+            "s3://bucket/a.example//main",
+            bad,
+        ),
+        // the root is a store, and no repository
+        err("file-the-root", "address", "file:///", bad),
+        err("file-with-no-path", "address", "file://", bad),
         err("no-publisher", "address", "https://hub.example/main", bad),
         err("no-path", "address", "https://hub.example", bad),
         err(

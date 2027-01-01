@@ -1,6 +1,6 @@
 [package]
 name = "orbital"
-version = "0.17.0"
+version = "0.17.1"
 edition = "2024"
 license = "Apache-2.0"
 description = "A developer-friendly packaging system: signed archives and metadata, bucket repositories, and public keys distributed through DNS"
@@ -74,7 +74,7 @@ zstd = { version = "0.14.5", optional = true }
 rusqlite = { version = "0.44", features = ["bundled"], optional = true }
 # The stores a repository is kept in: a directory, memory, HTTPS, S3, Google
 # Cloud Storage and Azure Blob Storage.
-ostore = { git = "https://github.com/platform-engineering-labs/ostore", tag = "v0.1.0", optional = true }
+ostore = { git = "https://github.com/platform-engineering-labs/ostore", tag = "v0.1.1", optional = true }
 # What opki's DNS resolver is driven on.
 tokio = { version = "1.55.0", default-features = false, features = ["rt", "time"], optional = true }
 # The ids of transactions: KSUIDs to 4 ms, in this crate's layout, which the

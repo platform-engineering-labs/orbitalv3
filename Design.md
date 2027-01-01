@@ -364,6 +364,10 @@ Every failure has a code, shared with the Go implementation.
 A name's publisher, a digest and an envelope are opki's, and a failure in one of them has opki's
 code: `invalid-domain`, `invalid-digest`, `envelope` and so on.
 
+A store is ostore's, and a failure of one has ostore's code: `invalid-store`, `no-credentials`,
+`access-denied`, `unsupported`, `io` and so on. They are listed under Errors in
+[ostore's Design.md](https://github.com/platform-engineering-labs/ostore/blob/main/Design.md).
+
 ## Archives
 
 A package is one file, an archive, with the extension `.opkg`. It holds the manifest and the
@@ -765,8 +769,9 @@ A reason is written in one form:
 A repository is where a publisher keeps packages for others to install. It holds the packages of
 one publisher, and says which of them are in which channel.
 
-This section has the rules for what a repository holds and for how it is changed and read, in a
-directory, over HTTPS, in an S3 bucket and in a bucket of Google Cloud Storage.
+This section has the rules for what a repository holds and for how it is changed and read. What
+it is kept in is a store, and stores are
+[ostore](https://github.com/platform-engineering-labs/ostore)'s: see Stores.
 
 ### Names and layout
 
@@ -793,19 +798,29 @@ directory, over HTTPS, in an S3 bucket and in a bucket of Google Cloud Storage.
 - **A repository's address** is a URI whose path ends in `/<publisher>/<reponame>`. A `/` at its
   end is left off. The publisher is any valid domain, as it is everywhere: `localhost` is one.
   So a path that only happens to end in two words, like `/repos/main`, reads as the address of
-  the repository `repos/main`, and fails when no trust is found for `repos`. Its scheme says what the repository is kept in:
-  - `file://`, with no host or `localhost`: a directory.
-  - `https://`: a server, which is read. `http://` is taken for `localhost`, `127.0.0.1` and
-    `::1` alone.
-  - `s3://`: a bucket of S3.
-  - `gs://`: a bucket of Google Cloud Storage, written as Google's own tools write one.
-  - `az://`: a container of Azure Blob Storage, after the storage account it is in:
-    `az://account/container/…`.
-- **Anything else is `invalid-repository`:** another scheme, no host or bucket, a directory on
-  another machine, a user, a query, a fragment, a space or a control character, or a path that
-  does not end in a publisher and a name. So is `ops://`, a repository server's, which cannot be
-  used yet. A URI that has a user in it is not written back in the error, since the user may be
-  a secret.
+  the repository `repos/main`, and fails when no trust is found for `repos`.
+- **An address is the URL of the store the repository is kept in,** and what the URL of a store
+  may be is ostore's to say: see Where a store is in
+  [ostore's Design.md](https://github.com/platform-engineering-labs/ostore/blob/main/Design.md),
+  and its vectors in `urls.json`. Its scheme says what the repository is kept in: `file://` a
+  directory, `https://` a server, which is read, `s3://` a bucket of S3, `gs://` a bucket of
+  Google Cloud Storage, and `az://` a container of Azure Blob Storage, after the storage
+  account it is in. What ostore refuses as the URL of a store is `invalid-repository` as an
+  address: another scheme, no host or bucket, a user, a query, a fragment, and the rest. A URI
+  that has a user in it is not written back in the error, since the user may be a secret.
+- **What a repository adds to that,** each of which is `invalid-repository`:
+  - An address is a URI, with `://` in it. A path alone, which names a directory to ostore, is
+    not an address: a directory is written `file://`.
+  - Its path ends in a publisher and a name. An empty part is not left out to find them:
+    `s3://bucket/a.example//main` is not an address.
+  - The container of an `az://` address is neither the publisher nor the name: the address is
+    `az://account/container/…/publisher/reponame`, and `az://account/abc/main` has no
+    publisher.
+  - `ops://`, a repository server's, cannot be used yet.
+- **A storage account and a container are held to their names by an address,** as they are by
+  ostore: to what Azure lets them be named. An address that has another is
+  `invalid-repository` when it is read, and says what is wrong with the name, so that a
+  repository that could never be opened is not added to a tree.
 - **A repository is added to a tree by its address or by its shorthand,** `publisher/reponame`.
   What has `://` in it is read as an address, and anything else as a shorthand. A shorthand is
   always those two parts.
@@ -905,172 +920,58 @@ deleted.
 
 ### Stores
 
-A repository is kept in a store: a directory, or a bucket. A store holds objects under keys,
-which are the paths above, from the repository's root. Besides reading, writing, deleting and
-listing objects, a store does two things that the rest depends on:
+A repository is kept in a store: a directory, a bucket, or a server that is read. Stores are
+[ostore](https://github.com/platform-engineering-labs/ostore)'s, and how each of them behaves is in
+[ostore's Design.md](https://github.com/platform-engineering-labs/ostore/blob/main/Design.md):
+what a key is, what a store answers, how it says which version of an object it has and writes
+one on a condition, what is done with and without credentials, and the rules of a directory, of
+a server over HTTPS, and of a bucket of S3, of Azure Blob Storage and of Google Cloud Storage.
+None of that is said again here, and a failure of a store has ostore's code.
 
-- **It says which version of a platform's metadata it has,** so that metadata that has not
-  changed is not fetched again. In a directory the version is the digest of the file's bytes,
-  worked out when it is asked for and stored nowhere.
-- **It writes metadata on a condition:** only if there is none, or only if it is still the
-  version that was read. In a directory this is done while a lock on the platform's directory is
-  held, in a file named `.lock`, which is not an object. Reading takes no lock: an object is put
-  in place whole.
+What is said here is what a repository does with a store.
 
-Only metadata has a version. An archive is written once, under a name that has its version and
-build time, and the `.ops` file is empty: neither changes, so both are read and written plainly.
+- **A repository has three kinds of object,** under keys that are the paths above, from the
+  repository's root, which is the root of the store:
 
-- **A key is checked once, when it is made,** and every store is handed keys that are sound:
-  parts with `/` between them, none of them empty, `.` or `..`, and with no `\` and no NUL. No
-  store checks a key again, and a directory, memory, a web server and a bucket take the same
-  keys. What is not a key is `io`.
-- **What a listing is asked for is a prefix, and not a key:** every key, the keys of a
-  directory, or the keys that begin as a name does. No object is read or written by one. A
-  store lists what it has under names that are keys, and passes over anything else that is
-  there.
+  | Object | Key | It is written | Its `Cache-Control` |
+  |---|---|---|---|
+  | the marker | `.ops` | once, empty, when the repository is made | `no-cache` |
+  | a platform's metadata | `<platform>/metadata.db.zst` | by each change to the platform, on a condition | `no-cache` |
+  | a package's archive | `<platform>/<name>@<version>-<os>-<arch>.opkg` | plainly, and is not changed | `public, max-age=31536000, immutable` |
+
 - **What a repository calls its objects is said in one place:** the marker, a platform's
   metadata, a package's archive for a platform, and the prefix of a platform's keys.
-
-What a store answers is said outright, and not left to be read out of a number or a missing
-value:
-
-- **Reading an object that changes** gives one of three: there is none; it is the version that
-  is known, and was not read; or it was found, with its version where the store says one.
+- **Only metadata has a version.** An archive is written once, under a name that has its version
+  and build time, and the `.ops` file is empty: neither changes, so both are read and written
+  plainly. Archives are streamed, by a read that does no more than that.
+- **The version of a platform's metadata** is what the store says it is, and is kept as text
+  beside a reader's copy, so that metadata that has not changed is not fetched again.
+- **Metadata is written on a condition:** only if there is none, or only if it is still the
+  version that was read. What a publisher does when the condition does not hold is under
+  Changing a repository.
 - **A version that is not said.** A store that does not say which version an object is, as a
-  web server that sends no `ETag`, gives the object and no version. Such metadata is read each
+  web server that sends no `ETag`, gives the metadata and no version. Such metadata is read each
   time, since nothing says it is as it was. And it is not changed: a store that cannot say
   whether metadata is still what was read cannot write it without losing what another may have
   written, which is `invalid-repository`. A platform that has no metadata yet is written all
   the same, on the condition that there is still none.
-- **Writing on a condition** gives one of two: it was written, or the condition did not hold and
-  nothing was. It does not say which version the object then is: whoever wants that reads it.
-- **The size of an object** is one of three: there is no object; it is so many bytes, which may
-  be none; or the object is there and the store does not say how big it is. An object whose
-  size is not said is not taken to be empty.
-- **Archives are streamed,** by a read that does no more than that: no version is worked out
-  for what does not change.
-
-### Over HTTPS
-
-A repository can be read over HTTPS, and not written. This is how what is public is read: it is
-published to a directory or a bucket, and served by whatever serves that.
-
-- **The URL** of a repository is `https://`, a host and a path, which is the repository's root.
-  An object's URL is the root, `/` and its key. A URL with a user, a query or a fragment is
-  `invalid-repository`: a credential is not given in a URL. So is one that is not `https`, but
-  for `http` to `localhost`, `127.0.0.1` and `::1`, where nobody is between to listen.
-- **A server is who the machine's certificates say it is:** the ones the operating system
-  trusts, with what its administrator has added and taken away. `SSL_CERT_FILE` and
-  `SSL_CERT_DIR` say where they are if they are not where they usually are. A machine that has
-  none, such as a bare container, uses the list that comes with the program. That is only for a
-  machine with no list of its own: a server the machine's list does not vouch for is refused.
-- **A reader may say who it is,** with a name and a password or with a token, in the
-  `Authorization` header as `Basic` or `Bearer`. A credential is given to what reads, and is
-  not looked up here. It is not sent on to another host that a server redirects to.
-- **The version of metadata** is the `ETag` the server answers. It is asked for again with
-  `If-None-Match`, and `304` is metadata that has not changed. A server that answers no `ETag`
-  is read each time.
-- **What a server answers:** `200` is the object. `404` and `410` are no object. `403` is no
-  object to a reader that has not said who it is, since that is what serves a bucket answers
-  for a key that is not there, and `access-denied` to one that has. `401` is `access-denied`.
-  Anything else is `io`.
-
-### In an S3 bucket
-
-A repository can be kept in a bucket of AWS's S3, and read and written there.
-
-- **The URL** of a repository is `s3://`, the bucket and a path, which is the repository's root.
-  A URL with a user, a query or a fragment is `invalid-repository`. Nothing about the bucket is
-  configured: its region is asked of S3 each time, and there is no endpoint to set.
-- **Credentials** are what the machine has, or a named profile, or keys, and are given to what
-  uses the bucket. With what the machine has:
-  - A machine with none reads as anybody may, and writing is `access-denied`.
-  - A machine with credentials that cannot be used, such as ones that have run out, is
-    `access-denied`. They are not taken for none.
-- **The version of metadata** is its `ETag`. Metadata is written with `If-None-Match: *` where
-  there was none and `If-Match` where there was, and S3 refuses the write if that does not
-  hold.
-- **What S3 answers:** `404` is no object. `403` is no object to a reader with no credentials,
-  since that is what S3 answers for a key that is not there to one who may not list the bucket,
-  and `access-denied` to one with credentials. So a reader with credentials needs to be allowed
-  to list the bucket as well as to get its objects.
-- **What may be needed:** to read, getting objects and listing the bucket. To publish, also
-  putting and deleting objects.
-- **An archive larger than 64 MiB** is written in parts of 32 MiB. If that fails, what was sent
-  is aborted.
-- **For whatever serves the bucket,** metadata and the `.ops` file are written with
-  `Cache-Control: no-cache`, and an archive with `public, max-age=31536000, immutable`.
-
-### In a container of Azure Blob Storage
-
-A repository can be kept in a container of Azure Blob Storage, and read and written there: it
-is the store an S3 bucket is, with the same objects under the same keys.
-
-- **The URL** of a repository is `az://`, the storage account, the container and a path, which
-  is the repository's root: `az://account/container/path`. Azure has one name more than a
-  bucket has, and both are in the URL, so that nothing about the store is configured and one
-  address is one repository on every machine.
-  - The account is 3 to 24 lower case letters and digits, and the container 3 to 63 lower case
-    letters, digits and single hyphens, as Azure has them. Anything else is
-    `invalid-repository`: the account becomes the name of a host, and is held to what one can
-    be.
-  - A URL with a user, a query or a fragment is `invalid-repository`, and so are the other
-    ways a container is written: `https://account.blob.core.windows.net/…`, which is read as
-    any server is and is not written, `abfss://` and `azure://`.
-  - Other tools that write `az://` put the container first and take the account from the
-    environment. Here the account is first.
-  - It is served at `https://account.blob.core.windows.net/container/path`.
-- **Credentials** are what the machine has, or a service principal's secret, and are given to
-  what uses the container. What the machine has is looked for in this order, and the first
-  that is there is used:
-  1. a service principal in `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`;
-  2. a workload identity, which `AZURE_FEDERATED_TOKEN_FILE` says there is;
-  3. the managed identity of a service of Azure's, which `IDENTITY_ENDPOINT` or `MSI_ENDPOINT`
-     says there is;
-  4. what `az login` set up, where it names a subscription;
-  5. the managed identity of a machine at Azure, which is asked for and waited for briefly.
-  - A machine with none of them reads as anybody may, and writing is `access-denied`.
-  - A machine with credentials that cannot be used is `access-denied`. They are not taken for
-    none.
-  - Whoever writes needs the role "Storage Blob Data Contributor" on the container: being the
-    owner of the storage account does not give it.
-- **The version of metadata** is its ETag. Metadata is written on the condition that there is
-  no object, where there was none, and that the object has the ETag that was read, where there
-  was one, and Blob Storage refuses the write if that does not hold.
-- **What Blob Storage answers:** not found is no object. Denied is no object to a reader with
-  no credentials, and `access-denied` to one with credentials.
-- **For whatever serves the container,** metadata and the `.ops` file are written with
-  `Cache-Control: no-cache`, and an archive with `public, max-age=31536000, immutable`.
-
-### In a bucket of Google Cloud Storage
-
-A repository can be kept in a bucket of Google Cloud Storage, and read and written there: it is
-the store an S3 bucket is, with the same objects under the same keys.
-
-- **The URL** of a repository is `gs://`, the bucket and a path, which is the repository's root.
-  A URL with a user, a query or a fragment is `invalid-repository`, and so is `gcs://`: the
-  scheme is the one Google's tools write. Nothing about the bucket is configured, and where it
-  is is not asked.
-- **Credentials** are what the machine has, or the key of a service account, and are given to
-  what uses the bucket. What the machine has is what Google's tools find: the file
-  `GOOGLE_APPLICATION_CREDENTIALS` names, what `gcloud` set up for applications, a workload
-  identity, or the account of a machine that runs at Google.
-  - A machine with none reads as anybody may, and writing is `access-denied`. One has none
-    where no file says who is asking and nothing answers for an account of the machine's own.
-  - A machine with credentials that cannot be used is `access-denied`. They are not taken for
-    none.
-- **The version of metadata** is its generation, the number Cloud Storage gives each version
-  of an object, written as a decimal number. Metadata is written on the condition that there
-  is no object, where there was none, and that the object is the generation that was read,
-  where there was one, and Cloud Storage refuses the write if that does not hold. A version
-  that is no number is one the object is not.
-- **What Cloud Storage answers:** not found is no object. Denied is no object to a reader with
-  no credentials, and `access-denied` to one with credentials.
-- **What may be needed:** to read, getting objects and listing them. To publish, also creating
-  and deleting objects.
-- **An archive that is large** is sent in parts by Google's client, which takes up where it
-  was if a part fails.
-- **For whatever serves the bucket,** the `Cache-Control` of each object is as in S3.
+- **The `Cache-Control` of each object** is for whatever serves the store, and a repository says
+  it of each object it writes: metadata and the `.ops` file are asked for again each time, and
+  an archive never changes. A store that keeps none, as a directory, keeps none.
+- **A repository is read over HTTPS, and not written.** This is how what is public is read: it
+  is published to a directory or a bucket, and served by whatever serves that.
+- **A store is used with what the machine has for credentials,** and a repository gives it
+  none.
+  - A machine with none reads as anybody may. To such a reader a bucket that forbids is a
+    bucket with nothing in it, so a repository that is not public is `no-such-repository`.
+  - Changing a repository with none is ostore's `no-credentials`, and credentials that cannot
+    be used are its `access-denied`.
+- **What may be needed:** to read, getting objects and listing them. To publish, also writing
+  and deleting objects. What each of those is called in a bucket is in ostore's Design.md.
+- **The limits a repository sets** are its own, and are said where they apply: how large
+  metadata may be when it is unpacked, under Reading a repository, and how many times a change
+  is tried and how long an archive that is not listed is left, under Changing a repository.
+  How large a part of an upload is and how long a store is waited for are ostore's.
 
 ### Changing a repository
 

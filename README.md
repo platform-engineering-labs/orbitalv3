@@ -89,7 +89,7 @@ curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --path ~/t
 It installs the newest `ops`. To install a version of it, name it as `ops install` would:
 
 ```sh
-curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.17.0
+curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.17.1
 ```
 
 Run it with `--help` for every option. Orbital runs on Linux (x86-64 and arm64) and macOS (arm64).
@@ -358,7 +358,7 @@ the version it has.
 
 ```toml
 [dependencies]
-orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.17.0", features = ["dns"] }
+orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.17.1", features = ["dns"] }
 ```
 
 The Go library, [orbital-go](https://github.com/platform-engineering-labs/orbital-go), has the
@@ -367,8 +367,8 @@ in both, held to the same test vectors.
 
 Building needs a C compiler and CMake, for the cryptography library.
 
-Features choose what is compiled. All are on by default except `s3`, `gcs` and `dns`. With none, the
-crate is the data model alone and does no I/O.
+Features choose what is compiled. All are on by default except `s3`, `gcs`, `azure` and `dns`.
+With none, the crate is the data model alone and does no I/O.
 
 | Feature | Adds |
 |---|---|
@@ -383,6 +383,10 @@ crate is the data model alone and does no I/O.
 | `tree` | Trees: what is installed, trust, the cache, transactions |
 | `engine` | The embedding API shown above |
 | `dns` | Looking publishers up in DNS. Off by default: it brings a resolver |
+
+What a repository is kept in is a store of [ostore](https://github.com/platform-engineering-labs/ostore),
+which `orbital::ostore` re-exports: how a directory, a server and each kind of bucket behave is in
+its Design.md, and `Design.md` here says what a repository does with one.
 
 A program can supply its own way of reaching the outside world (how a publisher's keys are looked
 up, where repositories are stored, how a file is fetched) and keep the standard ones for the
