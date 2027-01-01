@@ -3,8 +3,8 @@
 The Orbital Package System: signed packages, repositories you can host in a bucket, and publisher
 keys distributed through DNS. Its command line is `ops`.
 
-> **Status:** under active development. Releases are 0.x: commands, file formats and the library
-> API may still change between minor versions.
+> **Status:** the package manager is stable. Treefiles, and what is built on them, are not yet:
+> see [Stability](#stability).
 
 ```sh
 curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
@@ -35,6 +35,38 @@ ops update               # bring everything up to date
 - **It is a library too.** Everything `ops` does is available to embed, in Rust and in
   [Go](https://github.com/platform-engineering-labs/orbital-go), with the same behaviour and the
   same file formats.
+
+## Stability
+
+Orbital is two things at different stages, and a release says which one it changes.
+
+**The package manager is stable.** These will not change in a way that breaks what depends on
+them:
+
+- packages: installing, updating, removing, freezing, verifying and repairing them;
+- transactions and their history;
+- trees, and the tree database, which a newer `ops` upgrades in place;
+- repositories, in a bucket, behind HTTPS or in a directory, and their channels;
+- signing, and trust in a publisher through DNS;
+- building and publishing packages: the `.opkg` archive and the Opkgfile;
+- the setup script, and the commands, output and error codes of `ops` for all of the above.
+
+**Treefiles, and what is built on them, are unstable.** They will change, without a period in
+which both ways work, while container images are added to Orbital:
+
+- the Treefile: its schema, `ops apply` and `ops plan apply`, properties and what a tree remembers
+  of what it was applied with (`ops intent`);
+- what a tree is told and how it is configured: the `config` block, `ops cfg`, templates
+  (`.otpl` files and the `Template` action), `ops configure`, and properties given when a tree is
+  configured;
+- [setup-orbital](https://github.com/platform-engineering-labs/setup-orbital), which creates a
+  tree from a Treefile.
+
+A tree made from a Treefile is an ordinary tree, and its packages are managed by the stable
+commands whatever happens to Treefiles. Where a release changes something unstable, the
+[changelog](Changelog.md) says so.
+
+**The library** is 0.x: its API may change between minor versions, in either part.
 
 ## Install
 
@@ -118,6 +150,9 @@ ops refresh                      # fetch the latest package metadata
 
 ### Treefiles
 
+> **Unstable:** Treefiles will change while container images are added. See
+> [Stability](#stability).
+
 A Treefile says everything a tree is. `ops apply` creates the tree if it does not exist, sets its
 repositories, and installs and removes packages until the tree holds exactly what is listed.
 
@@ -170,6 +205,9 @@ curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --treefile
 ```
 
 ### Configuring
+
+> **Unstable:** templates and configuring will change while container images are added. See
+> [Stability](#stability).
 
 A package can carry templates: files named `.otpl`, with Pkl between `<%` and `%>`.
 
