@@ -65,7 +65,10 @@ pub struct Treefile {
 
 /// A repository a Treefile gives by its short name, `publisher/reponame`,
 /// and not by where it is: everything an entry of the trust list has but
-/// its address, which is found when the Treefile is applied.
+/// its address, which is found when the Treefile is applied. It is how one
+/// is given for what is opened too: see
+/// [`Open::named_repositories`](super::Open::named_repositories), where it
+/// is found when the tree is opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedRepository {
     /// Which repository.

@@ -1323,7 +1323,7 @@ mod obtaining {
                 .clock(now)
         };
         let mut orbital = open()
-            .managed_repositories(vec![entry("a.example")])
+            .initial_repositories(vec![entry("a.example")])
             .init(&config)
             .unwrap();
         orbital.refresh().unwrap();
@@ -1434,7 +1434,7 @@ mod obtaining {
         assert!(!open().ready());
         assert_eq!(open().open().unwrap_err().code(), "invalid-tree");
         let mut orbital = open()
-            .managed_repositories(vec![entry("a.example")])
+            .initial_repositories(vec![entry("a.example")])
             .init(&config)
             .unwrap();
         assert!(open().ready());
@@ -3609,7 +3609,7 @@ packages {{
 
         let mut orbital = Orbital::at(dir.path().join("tree"))
             .remote(outside)
-            .managed_repositories(vec![entry("a.example")])
+            .initial_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
             .unwrap();
@@ -3760,7 +3760,7 @@ packages {{
         next.priority = 1;
         let mut orbital = Orbital::at(dir.path().join("tree"))
             .remote(outside)
-            .managed_repositories(vec![entry("a.example"), entry("b.example"), next])
+            .initial_repositories(vec![entry("a.example"), entry("b.example"), next])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
             .unwrap();
@@ -3886,7 +3886,7 @@ packages {{
         };
         drop(
             open()
-                .managed_repositories(vec![entry("a.example")])
+                .initial_repositories(vec![entry("a.example")])
                 .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
                 .unwrap(),
         );
@@ -3965,13 +3965,12 @@ packages {{
         let outside = std::rc::Rc::new(publisher_only());
         let open = || {
             let remote = Box::new(Shared(outside.clone()));
-            Orbital::at(root.clone())
-                .remote(remote)
-                .managed_repositories(vec![entry("a.example")])
-                .clock(now)
+            Orbital::at(root.clone()).remote(remote).clock(now)
         };
+        // a tree that is made begins with the repository of a.example
+        let making = || open().initial_repositories(vec![entry("a.example")]);
         let config = TreeConfig::new(platform("linux-arm64")).unwrap();
-        let mut orbital = open().init(&config).unwrap();
+        let mut orbital = making().init(&config).unwrap();
         orbital.refresh().unwrap();
         orbital
             .install(&[package("app")])
@@ -3983,8 +3982,8 @@ packages {{
         drop(orbital);
 
         // a tree is not made over another unless that is asked for
-        assert_eq!(open().init(&config).unwrap_err().code(), "tree-exists");
-        let mut orbital = open().force().init(&config).unwrap();
+        assert_eq!(making().init(&config).unwrap_err().code(), "tree-exists");
+        let mut orbital = making().force().init(&config).unwrap();
         assert!(orbital.installed().unwrap().is_empty());
         assert_eq!(read(orbital.tree(), "bin/app"), None);
         assert_eq!(read(orbital.tree(), "bin/mine").as_deref(), Some("mine"));
@@ -4013,7 +4012,7 @@ packages {{
 
         // with everything in it, when that is asked for: what no package
         // put there goes too
-        let orbital = open().init(&config).unwrap();
+        let orbital = making().init(&config).unwrap();
         assert!(root.join("bin/mine").is_file());
         orbital.purge().unwrap();
         assert!(!root.exists());
@@ -4042,7 +4041,7 @@ packages {{
 
         // the current tree that is the only one is not destroyed, and
         // nothing of it is deleted
-        let orbital = open().registry(&kept).init(&config).unwrap();
+        let orbital = making().registry(&kept).init(&config).unwrap();
         registry.add(&name, &root).unwrap();
         registry.switch(&name).unwrap();
         let current = Orbital::current().remote(publisher_only()).registry(&kept);
@@ -4066,12 +4065,12 @@ packages {{
             assert!(!open().ready());
             assert_eq!(listed(&kept), (1, Some("other".to_string())));
             // and one that is not the current tree is destroyed as it is
-            drop(open().init(&config).unwrap());
+            drop(making().init(&config).unwrap());
             registry.add(&name, &root).unwrap();
             let orbital = open().registry(&kept).writable().open().unwrap();
             orbital.destroy().unwrap();
             assert_eq!(listed(&kept), (1, Some("other".to_string())));
-            drop(open().init(&config).unwrap());
+            drop(making().init(&config).unwrap());
             registry.add(&name, &root).unwrap();
             registry.switch(&name).unwrap();
         }
@@ -4079,7 +4078,7 @@ packages {{
         open().writable().open().unwrap().purge().unwrap();
 
         // one that was opened to read is not destroyed
-        drop(open().init(&config).unwrap());
+        drop(making().init(&config).unwrap());
         assert_eq!(
             open().open().unwrap().purge().unwrap_err().code(),
             "read-only"
@@ -4134,7 +4133,7 @@ packages {{
     }
 
     #[test]
-    fn a_trust_list_that_is_refused_changes_nothing() {
+    fn the_repositories_a_tree_begins_with_are_not_given_to_one_that_is_there() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tree");
         let mut outside = publisher_only();
@@ -4146,10 +4145,12 @@ packages {{
         };
         let config = TreeConfig::new(platform("linux-arm64")).unwrap();
         let mut orbital = open()
-            .managed_repositories(vec![entry("a.example")])
+            .initial_repositories(vec![entry("a.example")])
             .init(&config)
             .unwrap();
         orbital.refresh().unwrap();
+        // the user adds one
+        orbital.add_repository(&entry("b.example")).unwrap();
         let snapshot = |orbital: &orbital::engine::Orbital| {
             let publisher: Domain = "a.example".parse().unwrap();
             orbital.tree().snapshot(&publisher, NOW).unwrap().is_some()
@@ -4157,31 +4158,33 @@ packages {{
         assert!(snapshot(&orbital));
         drop(orbital);
 
-        // another in its place, which is no entry: it has no channel
-        let mut bad = entry("b.example");
-        bad.channels.clear();
+        // a tree that is there does not begin: what one begins with is
+        // refused, opened to read or to be changed, and is not taken for
+        // its trust list
+        let refused = open().initial_repositories(vec![entry("c.example")]).open();
+        assert_eq!(refused.unwrap_err().code(), "invalid-request");
         let refused = open()
             .writable()
-            .managed_repositories(vec![bad.clone()])
+            .initial_repositories(vec![entry("c.example")])
             .open();
-        assert_eq!(refused.unwrap_err().code(), "invalid-channel");
-        // one that is good beside it changes nothing either
-        let refused = open()
-            .writable()
-            .managed_repositories(vec![entry("b.example"), bad])
-            .open();
-        assert_eq!(refused.unwrap_err().code(), "invalid-channel");
-        // and a repository that is said twice
-        let refused = open()
-            .writable()
-            .managed_repositories(vec![entry("b.example"), entry("b.example")])
-            .open();
-        assert_eq!(refused.unwrap_err().code(), "invalid-repository");
+        let error = refused.unwrap_err();
+        assert_eq!(error.code(), "invalid-request");
+        assert_eq!(
+            error.to_string(),
+            "the repositories a tree begins with: the tree is already there, and its trust list \
+             is not made to be them: give the repositories for this open, or change the trust list"
+        );
+        // none at all asks nothing
+        drop(open().initial_repositories(vec![]).open().unwrap());
 
-        // the list is as it was, and so is the snapshot of its publisher
+        // the list is as it was, opened to read or to be changed, and so
+        // is the snapshot of its publisher
         let reader = open().open().unwrap();
-        assert_eq!(listed(&reader), ["a.example/main"]);
+        assert_eq!(listed(&reader), ["a.example/main", "b.example/main"]);
         assert!(snapshot(&reader));
+        drop(reader);
+        let orbital = open().writable().open().unwrap();
+        assert_eq!(listed(&orbital), ["a.example/main", "b.example/main"]);
     }
 
     #[test]
@@ -4283,7 +4286,7 @@ packages {{
         outside.publish("b.example", "tool@1.0.0", "all-all");
         let orbital = Orbital::at(dir.path().join("tree"))
             .remote(outside)
-            .managed_repositories(vec![entry("a.example"), entry("b.example")])
+            .initial_repositories(vec![entry("a.example"), entry("b.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
             .unwrap();
@@ -4318,7 +4321,7 @@ packages {{
         // made and changed with what reaches outside it given
         let mut orbital = Orbital::at(&root)
             .remote(publisher_only())
-            .managed_repositories(vec![entry("a.example")])
+            .initial_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&config)
             .unwrap();
@@ -4409,7 +4412,7 @@ packages {{
         let dir = tempfile::tempdir().unwrap();
         let mut orbital = Orbital::at(dir.path().join("tree"))
             .remote(publisher_only())
-            .managed_repositories(vec![entry("a.example")])
+            .initial_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
             .unwrap();
@@ -4469,7 +4472,7 @@ packages {{
         };
         let mut orbital = Orbital::at(dir.path().join("tree"))
             .remote(remote)
-            .managed_repositories(vec![entry("a.example")])
+            .initial_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
             .unwrap();
@@ -4612,7 +4615,7 @@ packages {{
         };
         let mut orbital = Orbital::at(dir.path().join("tree"))
             .remote(remote)
-            .managed_repositories(vec![entry("a.example")])
+            .initial_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
             .unwrap();
@@ -4649,7 +4652,7 @@ packages {{
         let dir = tempfile::tempdir().unwrap();
         let mut orbital = Orbital::at(dir.path().join("tree"))
             .remote(publisher_only())
-            .managed_repositories(vec![entry("a.example")])
+            .initial_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
             .unwrap();
@@ -4704,7 +4707,7 @@ packages {{
         // the same repository twice: nothing is made, and nothing is left
         let made = Orbital::at(&root)
             .remote(publisher_only())
-            .managed_repositories(vec![entry("a.example"), entry("a.example")])
+            .initial_repositories(vec![entry("a.example"), entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap());
         assert_eq!(made.err().unwrap().code(), "invalid-repository");
@@ -4716,7 +4719,7 @@ packages {{
         let dir = tempfile::tempdir().unwrap();
         let mut orbital = Orbital::at(dir.path().join("tree"))
             .remote(publisher_only())
-            .managed_repositories(vec![entry("a.example")])
+            .initial_repositories(vec![entry("a.example")])
             .clock(now)
             .init(&TreeConfig::new(platform("linux-arm64")).unwrap())
             .unwrap();
@@ -4730,51 +4733,6 @@ packages {{
             repository.yank(&one.entry.id()).unwrap();
         }
         assert!(repository.contents(View::All).unwrap().is_empty());
-    }
-
-    #[test]
-    fn the_trust_list_is_made_to_be_what_a_program_says() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("tree");
-        let config = TreeConfig::new(platform("linux-arm64")).unwrap();
-        let open = || {
-            Orbital::at(root.clone())
-                .remote(publisher_only())
-                .clock(now)
-        };
-        let mut orbital = open()
-            .managed_repositories(vec![entry("a.example")])
-            .init(&config)
-            .unwrap();
-        // the user adds one
-        orbital.add_repository(&entry("b.example")).unwrap();
-        assert_eq!(listed(&orbital), ["a.example/main", "b.example/main"]);
-        drop(orbital);
-
-        // a program that says none leaves the list as it is, as ops does
-        let orbital = open().writable().open().unwrap();
-        assert_eq!(listed(&orbital), ["a.example/main", "b.example/main"]);
-        drop(orbital);
-
-        // one that says its own, and opens to read, leaves it too
-        let mine = || {
-            let mut changed = entry("a.example");
-            changed.priority = 7;
-            vec![entry("c.example"), changed]
-        };
-        let orbital = open().managed_repositories(mine()).open().unwrap();
-        assert_eq!(listed(&orbital), ["a.example/main", "b.example/main"]);
-        drop(orbital);
-
-        // and opened to be changed, the list is made to be what it says:
-        // one is added, one is changed, and one is removed
-        let orbital = open()
-            .managed_repositories(mine())
-            .writable()
-            .open()
-            .unwrap();
-        assert_eq!(listed(&orbital), ["c.example/main", "a.example/main"]);
-        assert_eq!(orbital.repositories().unwrap()[1].priority, 7);
     }
 
     #[test]
@@ -5082,7 +5040,7 @@ mod embedding {
 
     fn made_in(world: &World, root: &Path) -> Orbital {
         let mut orbital = open_in(world, root)
-            .managed_repositories(vec![entry()])
+            .initial_repositories(vec![entry()])
             .init(&config())
             .unwrap();
         orbital.refresh().unwrap();
@@ -5530,7 +5488,7 @@ mod embedding {
         // a tree that is made with them has the trust list it was given
         let orbital = open(&other)
             .channels(&[beta])
-            .managed_repositories(vec![entry()])
+            .initial_repositories(vec![entry()])
             .init(&config())
             .unwrap();
         assert_eq!(orbital.repositories().unwrap(), stored);
@@ -6402,5 +6360,518 @@ mod short_names {
             assert!(outside.record_lookups.borrow().is_empty());
             assert_eq!(entries(&orbital), [format!("a.example/main {ONE} by name")]);
         }
+    }
+}
+
+/// The repositories of a tree that are given for what is opened: see
+/// "Orbital on a tree" in `Design.md`.
+mod given {
+    use super::*;
+    use orbital::{
+        PackageName, Reference,
+        engine::{InstallTarget, NamedRepository, Open, Orbital, Query, Treefile, View},
+        repository::Address,
+        tree::{Event, Progress},
+    };
+    use std::rc::Rc;
+
+    const ONE: &str = "https://one.example/repos/c.example/main";
+    const TWO: &str = "https://two.example/c.example/main";
+
+    fn now() -> OffsetDateTime {
+        NOW
+    }
+
+    fn config() -> TreeConfig {
+        TreeConfig::new(platform("linux-arm64")).unwrap()
+    }
+
+    fn entry(publisher: &str) -> TrustEntry {
+        let address = format!("https://r.example/{publisher}/main");
+        TrustEntry::new(address.parse().unwrap(), [stable()].into())
+    }
+
+    fn named(text: &str) -> Reference {
+        text.parse().unwrap()
+    }
+
+    fn target(text: &str) -> InstallTarget {
+        InstallTarget::Package(text.parse().unwrap())
+    }
+
+    fn open_in(world: &Rc<Outside>, root: &Path) -> Open {
+        let remote = super::obtaining::Shared(world.clone());
+        Orbital::at(root).remote(remote).clock(now)
+    }
+
+    /// Publish a package of `publisher` to its repository `main`, in
+    /// `channel`.
+    fn put(outside: &Outside, dir: &Path, publisher: &str, short: &str, channel: &str) {
+        let archive = build(
+            dir,
+            publisher,
+            short,
+            "linux-arm64",
+            &outside.keys[publisher],
+        );
+        let store = &outside.stores[&format!("{publisher}/main")];
+        Repository::new(store, format!("{publisher}/main").parse().unwrap())
+            .publish(&[archive], &[channel.parse().unwrap()], 0)
+            .unwrap();
+    }
+
+    /// The trust list as the tree's database has it, every column of every
+    /// row: what is compared to say that it was not touched.
+    fn stored(root: &Path) -> Vec<String> {
+        let path = root.join(".ops").join("state.db");
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let mut rows = Vec::new();
+        for table in ["repository", "repository_channel"] {
+            let mut statement = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = statement.column_count();
+            let mut found = statement.query([]).unwrap();
+            while let Some(row) = found.next().unwrap() {
+                let values: Vec<String> = (0..columns)
+                    .map(|at| format!("{:?}", row.get_ref(at).unwrap()))
+                    .collect();
+                rows.push(format!("{table}: {}", values.join(" | ")));
+            }
+        }
+        rows
+    }
+
+    /// The names of what there is to install and is not installed.
+    fn to_install(orbital: &Orbital) -> Vec<String> {
+        let found = orbital.search(&Query::new()).unwrap();
+        found
+            .iter()
+            .filter(|releases| releases.installed().is_none())
+            .map(|releases| releases.name().to_string())
+            .collect()
+    }
+
+    fn installed(orbital: &Orbital) -> Vec<String> {
+        let all = orbital.installed().unwrap();
+        all.iter()
+            .map(|package| {
+                let version = package.header().version.to_string();
+                format!(
+                    "{}@{}",
+                    package.header().name,
+                    version.replace(&format!("_{BUILT}"), "")
+                )
+            })
+            .collect()
+    }
+
+    /// Two publishers: `a.example`, whose repository the tree's trust list
+    /// has, and `b.example`, whose repository is given for what is opened.
+    fn world(dir: &Path) -> Rc<Outside> {
+        let mut outside = Outside::default();
+        outside.publisher("a.example");
+        outside.publisher("b.example");
+        put(&outside, dir, "a.example", "app@1.0.0", "stable");
+        put(&outside, dir, "b.example", "tool@1.0.0", "stable");
+        put(&outside, dir, "b.example", "lib@1.0.0", "stable");
+        put(&outside, dir, "b.example", "next@1.0.0", "beta");
+        Rc::new(outside)
+    }
+
+    #[test]
+    fn the_repositories_of_what_is_opened_are_all_it_has_and_are_not_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let world = world(dir.path());
+        let open = |root: &Path| open_in(&world, root);
+        // a tree whose trust list has the repository of a.example
+        let mut orbital = open(&root)
+            .initial_repositories(vec![entry("a.example")])
+            .init(&config())
+            .unwrap();
+        orbital.refresh().unwrap();
+        drop(orbital);
+        let before = stored(&root);
+        assert_eq!(before.len(), 2);
+        let given = vec![entry("b.example")];
+        let b: RepositoryName = "b.example/main".parse().unwrap();
+        let a: RepositoryName = "a.example/main".parse().unwrap();
+
+        // opened to be changed with the repository of b.example: it is all
+        // the tree has, and a refresh refreshes it
+        let mut orbital = open(&root)
+            .writable()
+            .repositories(given.clone())
+            .open()
+            .unwrap();
+        assert_eq!(orbital.repositories().unwrap(), given);
+        assert_eq!(to_install(&orbital), Vec::<String>::new());
+        world.reached.borrow_mut().clear();
+        let refreshed = orbital.refresh().unwrap();
+        assert_eq!(
+            said(&refreshed),
+            ["b.example/main: linux-arm64 changed, linux-all absent, all-all absent"]
+        );
+        assert_eq!(*world.reached.borrow(), ["b.example/main"]);
+        // what only the trust list's repository has is not found, though
+        // the tree has its metadata, and what only the given one has is
+        assert_eq!(to_install(&orbital), ["b.example/lib", "b.example/tool"]);
+        let error = orbital.status(&named("a.example/app")).unwrap_err();
+        assert_eq!(error.code(), "no-such-package");
+        let error = orbital.install(&[target("a.example/app")]).unwrap_err();
+        assert_eq!(error.code(), "unsolvable");
+        assert_eq!(
+            orbital.repository(&a).unwrap_err().code(),
+            "no-such-repository"
+        );
+        let repository = orbital.repository(&b).unwrap();
+        assert_eq!(repository.entry(), &given[0]);
+        assert_eq!(repository.contents(View::Subscribed).unwrap().len(), 2);
+        orbital.install(&[target("b.example/tool")]).unwrap();
+        assert_eq!(installed(&orbital), ["tool@1.0.0"]);
+        // the trust list is not changed through it
+        for error in [
+            orbital.add_repository(&entry("c.example")).unwrap_err(),
+            orbital.update_repository(&entry("a.example")).unwrap_err(),
+            orbital.remove_repository(&a).unwrap_err(),
+        ] {
+            assert_eq!(error.code(), "invalid-request");
+        }
+        // cleaning the cache keeps what is the trust list's and what is
+        // this open's
+        assert!(orbital.cache_clean().unwrap().removed.is_empty());
+        drop(orbital);
+        // the trust list is as it was, and what was kept is in the cache
+        assert_eq!(stored(&root), before);
+        let kept = root.join(".ops/cache/metadata/b.example/main");
+        assert_eq!(
+            std::fs::read_to_string(kept.join("address")).unwrap(),
+            "https://r.example/b.example/main\n"
+        );
+        assert!(kept.join("linux-arm64.db").is_file());
+
+        // opened to read with the same repositories, later: what the
+        // refresh brought is there, and nothing is reached
+        world.reached.borrow_mut().clear();
+        world.lookups.borrow_mut().clear();
+        let orbital = open(&root).repositories(given.clone()).open().unwrap();
+        assert_eq!(to_install(&orbital), ["b.example/lib"]);
+        assert!(
+            orbital
+                .status(&named("b.example/tool"))
+                .unwrap()
+                .installed
+                .is_some()
+        );
+        assert!(world.reached.borrow().is_empty() && world.lookups.borrow().is_empty());
+        drop(orbital);
+
+        // opened with none given, the tree's repositories are its trust
+        // list as before; what was installed from the given one is listed
+        // and verified, though nothing has it to install
+        let orbital = open(&root).open().unwrap();
+        assert_eq!(orbital.repositories().unwrap(), [entry("a.example")]);
+        assert_eq!(to_install(&orbital), ["a.example/app"]);
+        assert_eq!(installed(&orbital), ["tool@1.0.0"]);
+        let releases = orbital.releases(&named("b.example/tool")).unwrap();
+        assert!(releases.installed().is_some() && releases.update().is_none());
+        assert!(orbital.verify(&[]).unwrap().is_empty());
+        assert!(
+            orbital
+                .verify(&[named("b.example/tool")])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            orbital.repository(&b).unwrap_err().code(),
+            "no-such-repository"
+        );
+        drop(orbital);
+
+        // an empty list is no repository at all
+        let mut orbital = open(&root).writable().repositories(vec![]).open().unwrap();
+        assert!(orbital.repositories().unwrap().is_empty());
+        assert!(to_install(&orbital).is_empty());
+        assert!(orbital.refresh().unwrap().repositories().is_empty());
+        assert_eq!(installed(&orbital), ["tool@1.0.0"]);
+        drop(orbital);
+
+        // the channels of what is opened are read in the place of the
+        // given entry's
+        let beta: Channel = "beta".parse().unwrap();
+        let orbital = open(&root)
+            .repositories(given.clone())
+            .channels(&[beta])
+            .open()
+            .unwrap();
+        assert_eq!(to_install(&orbital), ["b.example/next"]);
+        assert_eq!(orbital.repositories().unwrap(), given);
+        drop(orbital);
+
+        // a later run that gives it again updates what came from it
+        put(&world, dir.path(), "b.example", "tool@2.0.0", "stable");
+        let mut orbital = open(&root)
+            .writable()
+            .repositories(given.clone())
+            .open()
+            .unwrap();
+        orbital.refresh().unwrap();
+        let applied = orbital.update(&[]).unwrap();
+        assert_eq!(applied.changes().len(), 1);
+        assert_eq!(installed(&orbital), ["tool@2.0.0"]);
+        drop(orbital);
+        // and one that does not leaves it, listed and verified
+        let mut orbital = open(&root).writable().open().unwrap();
+        orbital.refresh().unwrap();
+        assert!(orbital.update(&[]).unwrap().is_noop());
+        assert_eq!(installed(&orbital), ["tool@2.0.0"]);
+        assert!(orbital.verify(&[]).unwrap().is_empty());
+        // cleaning the cache there deletes what was kept of the given one:
+        // it is cache
+        let cleaned = orbital.cache_clean().unwrap().removed;
+        assert!(cleaned.contains(&"metadata/b.example/main/address".to_string()));
+        assert!(cleaned.contains(&"metadata/b.example/main/linux-arm64.db".to_string()));
+        assert!(!cleaned.iter().any(|path| path.contains("a.example")));
+        drop(orbital);
+        assert_eq!(stored(&root), before);
+    }
+
+    #[test]
+    fn repositories_are_not_given_twice_or_with_a_treefile() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let world = world(dir.path());
+        let open = |root: &Path| open_in(&world, root);
+        // a tree is made with what it begins with, and is opened with what
+        // was given: the two are not one
+        let orbital = open(&root)
+            .initial_repositories(vec![entry("a.example")])
+            .repositories(vec![entry("b.example")])
+            .init(&config())
+            .unwrap();
+        assert_eq!(orbital.repositories().unwrap(), [entry("b.example")]);
+        drop(orbital);
+        let before = stored(&root);
+        let orbital = open(&root).open().unwrap();
+        assert_eq!(orbital.repositories().unwrap(), [entry("a.example")]);
+        drop(orbital);
+
+        // a Treefile sets the trust list, and is not applied with them
+        let error = open(&root)
+            .repositories(vec![])
+            .with_treefile(&Treefile::empty())
+            .unwrap_err();
+        assert_eq!(error.code(), "invalid-request");
+        // one that is given twice, or that may not be an entry, is refused
+        let twice = vec![entry("b.example"), entry("b.example")];
+        let error = open(&root).repositories(twice).open().unwrap_err();
+        assert_eq!(error.code(), "invalid-repository");
+        let by_name = NamedRepository::new("b.example/main".parse().unwrap(), [stable()].into());
+        let error = open(&root)
+            .repositories(vec![entry("b.example")])
+            .named_repositories(vec![by_name])
+            .open()
+            .unwrap_err();
+        assert_eq!(error.code(), "invalid-repository");
+        let mut bad = entry("b.example");
+        bad.channels.clear();
+        let error = open(&root)
+            .repositories(vec![bad.clone()])
+            .open()
+            .unwrap_err();
+        assert_eq!(error.code(), "invalid-channel");
+        // and no tree is made with one
+        let other = dir.path().join("other");
+        let error = open(&other).repositories(vec![bad]).init(&config());
+        assert_eq!(error.unwrap_err().code(), "invalid-channel");
+        assert!(!other.exists());
+        assert_eq!(stored(&root), before);
+    }
+
+    /// What was said to have moved.
+    #[derive(Clone, Default)]
+    struct Heard(Rc<RefCell<Vec<String>>>);
+
+    impl Progress for Heard {
+        fn event(&mut self, event: &Event<'_>) {
+            if let Event::Moved {
+                repository,
+                from,
+                to,
+            } = event
+            {
+                self.0
+                    .borrow_mut()
+                    .push(format!("{repository} is now at {to}, it was at {from}"));
+            }
+        }
+    }
+
+    /// A repository at an address, with packages of `c.example`.
+    fn place(outside: &mut Outside, dir: &Path, uri: &str, packages: &[&str]) {
+        let address: Address = uri.parse().unwrap();
+        if !outside.keys.contains_key("c.example") {
+            let (key, trust) = signer("c.example", NOW);
+            outside.keys.insert("c.example".to_string(), key);
+            outside.trusts.insert("c.example".to_string(), trust);
+        }
+        let store = MemoryStore::new();
+        let repository = Repository::new(&store, address.repository());
+        repository.init().unwrap();
+        for short in packages {
+            let key = &outside.keys["c.example"];
+            let archive = build(dir, "c.example", short, "linux-arm64", key);
+            repository.publish(&[archive], &[stable()], 0).unwrap();
+        }
+        outside.places.insert(uri.to_string(), store);
+    }
+
+    fn records(outside: &mut Outside, uri: &str) {
+        let records = vec![("main".to_string(), uri.to_string())];
+        outside.records.insert("c.example".to_string(), records);
+    }
+
+    #[test]
+    fn one_that_is_given_by_its_short_name_is_found_and_where_it_is_is_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        let mut outside = Outside::default();
+        outside.publisher("a.example");
+        place(&mut outside, dir.path(), ONE, &["lib@1.0.0"]);
+        place(&mut outside, dir.path(), TWO, &["lib@1.0.0", "tool@1.0.0"]);
+        records(&mut outside, ONE);
+        let world = Rc::new(outside);
+        let c: RepositoryName = "c.example/main".parse().unwrap();
+        let by_name = || vec![NamedRepository::new(c.clone(), [stable()].into())];
+        let main: PackageName = "c.example/lib".parse().unwrap();
+
+        // a tree whose trust list has another repository
+        let orbital = open_in(&world, &root)
+            .initial_repositories(vec![entry("a.example")])
+            .init(&config())
+            .unwrap();
+        drop(orbital);
+        let before = stored(&root);
+
+        // with `offline` nothing is looked up, and the tree has kept
+        // nothing of it yet
+        let error = open_in(&world, &root)
+            .security(Security::Offline)
+            .named_repositories(by_name())
+            .open()
+            .unwrap_err();
+        assert_eq!(error.code(), "invalid-request");
+        assert!(world.record_lookups.borrow().is_empty());
+
+        // it is found when the tree is opened, and once
+        let mut orbital = open_in(&world, &root)
+            .writable()
+            .named_repositories(by_name())
+            .open()
+            .unwrap();
+        assert_eq!(*world.record_lookups.borrow(), ["c.example"]);
+        let has = orbital.repositories().unwrap();
+        assert_eq!(has.len(), 1);
+        assert!(has[0].shorthand);
+        assert_eq!(has[0].address.uri(), ONE);
+        orbital.refresh().unwrap();
+        assert_eq!(*world.reached_at.borrow(), [ONE]);
+        assert_eq!(*world.record_lookups.borrow(), ["c.example"]);
+        orbital.install(&[target("c.example/lib")]).unwrap();
+        assert_eq!(orbital.tree().last_reached(&c).unwrap().uri(), ONE);
+        drop(orbital);
+        // nothing of it is in the trust list: where it is is in the cache
+        assert_eq!(stored(&root), before);
+        let kept = root.join(".ops/cache/metadata/c.example/main/address");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), format!("{ONE}\n"));
+
+        // it has moved, and the records cannot be looked up: with
+        // `offline`, a later run finds it where it was last, and what the
+        // refresh brought
+        let mut outside = Rc::try_unwrap(world).ok().unwrap();
+        records(&mut outside, TWO);
+        outside.records_down.set(true);
+        outside.record_lookups.borrow_mut().clear();
+        outside.reached_at.borrow_mut().clear();
+        let world = Rc::new(outside);
+        let orbital = open_in(&world, &root)
+            .security(Security::Offline)
+            .named_repositories(by_name())
+            .open()
+            .unwrap();
+        assert_eq!(orbital.repositories().unwrap()[0].address.uri(), ONE);
+        let status = orbital.status(&named("c.example/lib")).unwrap();
+        assert_eq!(status.installed.unwrap().header().package_name(), main);
+        assert!(world.record_lookups.borrow().is_empty());
+        assert!(world.reached_at.borrow().is_empty());
+        drop(orbital);
+        // and without `offline`, opening looks nothing up either: what
+        // reaches it does, and a refresh that cannot says so
+        let mut orbital = open_in(&world, &root)
+            .writable()
+            .named_repositories(by_name())
+            .open()
+            .unwrap();
+        assert!(world.record_lookups.borrow().is_empty());
+        let refreshed = orbital.refresh().unwrap();
+        assert_eq!(said(&refreshed), ["c.example/main: trust-lookup"]);
+        drop(orbital);
+
+        // the records are back: the move is followed and said, the
+        // metadata is read whole from the new place, and where it is now
+        // is kept in the cache, with nothing written to the trust list
+        world.records_down.set(false);
+        world.record_lookups.borrow_mut().clear();
+        world.reached_at.borrow_mut().clear();
+        let heard = Heard::default();
+        let mut orbital = open_in(&world, &root)
+            .writable()
+            .progress(heard.clone())
+            .named_repositories(by_name())
+            .open()
+            .unwrap();
+        let refreshed = orbital.refresh().unwrap();
+        assert_eq!(
+            said(&refreshed),
+            ["c.example/main: linux-arm64 changed, linux-all absent, all-all absent"]
+        );
+        assert_eq!(*world.reached_at.borrow(), [TWO]);
+        assert_eq!(
+            *heard.0.borrow(),
+            [format!("c.example/main is now at {TWO}, it was at {ONE}")]
+        );
+        assert_eq!(orbital.repositories().unwrap()[0].address.uri(), TWO);
+        assert!(orbital.status(&named("c.example/tool")).is_ok());
+        drop(orbital);
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), format!("{TWO}\n"));
+        assert_eq!(stored(&root), before);
+
+        // an entry that says it was added by its short name is where the
+        // cache says it was last reached, whatever address it was given
+        let stale = TrustEntry::named(ONE.parse().unwrap(), [stable()].into());
+        let orbital = open_in(&world, &root)
+            .repositories(vec![stale])
+            .open()
+            .unwrap();
+        assert_eq!(orbital.repositories().unwrap()[0].address.uri(), TWO);
+        drop(orbital);
+
+        // a tree that is made with one has it found before it is made
+        let other = dir.path().join("other");
+        let gone = vec![NamedRepository::new(
+            "c.example/gone".parse().unwrap(),
+            [stable()].into(),
+        )];
+        let error = open_in(&world, &other)
+            .named_repositories(gone)
+            .init(&config())
+            .unwrap_err();
+        assert_eq!(error.code(), "no-such-repository");
+        assert!(!other.exists());
+        let orbital = open_in(&world, &other)
+            .named_repositories(by_name())
+            .init(&config())
+            .unwrap();
+        assert_eq!(orbital.repositories().unwrap()[0].address.uri(), TWO);
+        assert!(stored(&other).is_empty());
     }
 }

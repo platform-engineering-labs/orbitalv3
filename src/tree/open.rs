@@ -145,6 +145,9 @@ pub struct Tree {
     /// How publishers' keys are checked, where it is not as the
     /// configuration says.
     security: Option<crate::tree::Security>,
+    /// The repositories that were given for what is opened, where they are
+    /// not the tree's trust list.
+    pub(crate) given: Option<super::locate::Given>,
     /// What listens to what is done to the tree.
     listener: Listener,
     /// Where the repositories that were added by their short names were
@@ -270,6 +273,7 @@ impl Tree {
             access,
             channels: None,
             security: None,
+            given: None,
             listener: Listener::default(),
             located: Default::default(),
             _lock: lock,
@@ -399,6 +403,73 @@ impl Tree {
         }
         self.channels = channels;
         Ok(())
+    }
+
+    /// Say the repositories of the tree from here on, in the place of its
+    /// trust list: all of them, and with none, no repository at all. With
+    /// `None`, they are the trust list's again.
+    ///
+    /// Nothing of them is written to the trust list, which is not read for
+    /// what the tree has to install and stays as it is: this is of the tree
+    /// that is open and not of the tree. They hold wherever the
+    /// repositories are read, and a refresh refreshes them. What the tree
+    /// keeps of them is in its cache: the copies of their metadata, and
+    /// where each was last reached. One that says it was added by its short
+    /// name is where the cache says it was last reached, where it says.
+    ///
+    /// # Errors
+    ///
+    /// What [`TrustEntry::validate`] gives, and
+    /// [`Error::InvalidRepository`] for a repository that is among them
+    /// twice: with nothing changed.
+    pub fn set_repositories(&mut self, repositories: Option<Vec<TrustEntry>>) -> Result<()> {
+        let Some(mut entries) = repositories else {
+            self.given = None;
+            return Ok(());
+        };
+        let mut listed = BTreeSet::new();
+        for entry in &entries {
+            entry.validate()?;
+            if !listed.insert(entry.repository()) {
+                return Err(Error::InvalidRepository(format!(
+                    "{} is listed more than once",
+                    entry.repository()
+                )));
+            }
+        }
+        super::trust::in_order(&mut entries);
+        self.given = Some(super::locate::Given::new(self, entries));
+        Ok(())
+    }
+
+    /// Whether the tree's repositories were given for what is opened, and
+    /// are not its trust list.
+    pub fn repositories_given(&self) -> bool {
+        self.given.is_some()
+    }
+
+    /// The tree's repositories, in the order they come: those that were
+    /// given for what is opened, or where none were, the trust list.
+    pub fn repositories(&self) -> Result<Vec<TrustEntry>> {
+        match &self.given {
+            Some(given) => Ok(given.entries()),
+            None => self.state()?.repositories(),
+        }
+    }
+
+    /// The entry of a repository, if it is among the tree's: see
+    /// [`Tree::repositories`].
+    pub fn repository(
+        &self,
+        repository: &crate::repository::RepositoryName,
+    ) -> Result<Option<TrustEntry>> {
+        match &self.given {
+            Some(given) => Ok(given
+                .entries()
+                .into_iter()
+                .find(|entry| entry.repository() == *repository)),
+            None => self.state()?.repository(repository),
+        }
     }
 
     /// Check publishers' keys as `security` says and not as the tree's

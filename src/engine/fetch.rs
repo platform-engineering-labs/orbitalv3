@@ -91,7 +91,7 @@ pub fn fetch(
     dir: &Path,
     now: OffsetDateTime,
 ) -> Result<Vec<PathBuf>> {
-    let mut entries = tree.state()?.repositories()?;
+    let mut entries = tree.repositories()?;
     entries.retain(|entry| entry.enabled);
     let offline = tree.security() == Security::Offline;
     let policy = tree.verify_policy(now);

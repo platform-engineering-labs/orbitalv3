@@ -90,7 +90,7 @@ curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --path ~/t
 To install a specific version instead of the latest, pass it the same way `ops install` does:
 
 ```sh
-curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.20.0
+curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.21.0
 ```
 
 Run the script with `--help` for all options. Orbital supports Linux (`x86-64` and `arm64`)
@@ -376,13 +376,50 @@ for package in orbital.installed_matching(&plugins)? {
 }
 ```
 
+A program can also supply the repositories for a single open. They replace the tree's stored
+repository list for that open only: the stored list is neither read nor modified, whether the
+tree is opened read-only or writable. Refresh, search, install, update, fetch, and publish all
+use the supplied repositories, and a per-open `channels` override still applies on top.
+
+```rust
+use orbital::engine::{NamedRepository, Orbital};
+use orbital::tree::TrustEntry;
+
+let mut orbital = Orbital::at("/opt/pel")
+    .writable()
+    // by address
+    .repositories(vec![TrustEntry::new(
+        "https://repo.example/a.example/main".parse()?,
+        ["stable".parse()?].into(),
+    )])
+    // by short name, resolved through the publisher's DNS records
+    .named_repositories(vec![NamedRepository::new(
+        "platform.engineering/pel".parse()?,
+        ["stable".parse()?].into(),
+    )])
+    .open()?;
+orbital.refresh()?;
+```
+
+Only cache is kept for such repositories, under the tree's `cache` directory and keyed by
+`publisher/name`: the refreshed metadata, and the address each repository was last reached at
+(which is how a short-named repository is found on a later `offline` run). A later read-only
+open that supplies the same repositories sees the cached metadata without refreshing. An
+empty list means no repositories at all. Opening a tree with a Treefile and these is an
+`invalid-request` error.
+
+This is the one way for a program to say its repositories for a run; opening a tree never
+rewrites its stored list. `initial_repositories(entries)` only sets the stored list a new
+tree starts with when `init` creates it, and passing it to `open` on an existing tree is an
+`invalid-request` error.
+
 Updates never downgrade a package; to roll back to an older version, install that version
 explicitly. After applying a proposal, `applied.changes()` reports the previous and new
 version for every affected package.
 
 ```toml
 [dependencies]
-orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.20.0", features = ["dns"] }
+orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.21.0", features = ["dns"] }
 ```
 
 Building requires a C compiler and CMake (for the cryptography dependency).

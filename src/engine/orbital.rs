@@ -21,7 +21,7 @@ use super::{
     },
     releases::Releases,
     repos::TrustedRepository,
-    treefile::Treefile,
+    treefile::{NamedRepository, RepositoryRecords, Treefile},
 };
 use crate::archive::Archive;
 use crate::solve::Dependents;
@@ -85,7 +85,9 @@ type Naming = Box<dyn Fn(&Path) -> Vec<OsString>>;
 pub struct Open {
     which: Which,
     access: Access,
-    repositories: Option<Vec<TrustEntry>>,
+    initial: Option<Vec<TrustEntry>>,
+    given: Option<Vec<TrustEntry>>,
+    named: Option<Vec<NamedRepository>>,
     channels: Option<Vec<Channel>>,
     security: Option<crate::tree::Security>,
     switch_user: bool,
@@ -104,7 +106,9 @@ impl std::fmt::Debug for Open {
         f.debug_struct("Open")
             .field("which", &self.which)
             .field("access", &self.access)
-            .field("repositories", &self.repositories)
+            .field("initial", &self.initial)
+            .field("given", &self.given)
+            .field("named", &self.named)
             .field("channels", &self.channels)
             .field("security", &self.security)
             .field("switch_user", &self.switch_user)
@@ -122,7 +126,9 @@ impl Open {
         Open {
             which,
             access: Access::ReadOnly,
-            repositories: None,
+            initial: None,
+            given: None,
+            named: None,
             channels: None,
             security: None,
             switch_user: false,
@@ -156,19 +162,78 @@ impl Open {
         self
     }
 
-    /// The repositories of a program that manages the tree's trust list
-    /// itself: all of them. Each time the tree is opened to be changed, its
-    /// trust list is made to be these, whole: what is missing is added,
-    /// what differs is changed, and **what is not among them is removed.**
-    /// `ops` says none, and the list is the user's.
+    /// The repositories a tree that is made begins with: its trust list,
+    /// when [`Open::init`] makes it. `ops` gives a new tree the default
+    /// ones here.
     ///
-    /// For a tree that is made, they are the repositories it begins with.
+    /// They are of making a tree and of nothing else. A tree that is there
+    /// does not begin, and its trust list is never made to be these:
+    /// opening one with any is [`Error::InvalidRequest`]. The repositories
+    /// a program has for a tree each time it opens it are
+    /// [`Open::repositories`], which are not written. A tree that is made
+    /// or opened with a Treefile has the Treefile's, and not these.
+    pub fn initial_repositories(mut self, repositories: Vec<TrustEntry>) -> Open {
+        self.initial = Some(repositories);
+        self
+    }
+
+    /// The repositories of the tree for what is opened, in the place of its
+    /// trust list: all of them, each by where it is. With none, and none
+    /// given by their short names either, the tree has no repository at
+    /// all.
     ///
-    /// A tree that is opened with a Treefile has the Treefile's, and not
-    /// these. And a tree with a change that was begun and not finished is
-    /// opened with its trust list as it is, until the change is finished.
-    pub fn managed_repositories(mut self, repositories: Vec<TrustEntry>) -> Open {
-        self.repositories = Some(repositories);
+    /// **They are of what is opened and not of the tree.** The trust list
+    /// is not read for what there is to install, is not added to these, and
+    /// is not written: it is as it was when the tree is closed, whether it
+    /// was opened to read or to be changed. The next time the tree is
+    /// opened without this, its repositories are the trust list's again.
+    ///
+    /// They hold wherever the tree's repositories are read: how a name
+    /// stands and its releases, searching, resolving a name, proposing and
+    /// applying a change, fetching, what a repository has, publishing to
+    /// one, and a refresh, which refreshes these. The channels of
+    /// [`Open::channels`] are read in the place of theirs, as they are for
+    /// the trust list.
+    ///
+    /// **What the tree keeps of them is cache,** by the repository's
+    /// publisher and name: the copies of its metadata, and where it was
+    /// last reached. So a tree that is opened to read with the same
+    /// repositories, later and with no network, has what the last refresh
+    /// brought.
+    ///
+    /// An entry that says it was added by its short name is as one of
+    /// [`Open::named_repositories`], with the address it has for where it
+    /// was last found until the tree's cache says another.
+    ///
+    /// A tree is not opened with a Treefile and these: that is
+    /// [`Error::InvalidRequest`]. For a tree that is made, these are not
+    /// what it begins with, which is [`Open::initial_repositories`]: they
+    /// are of what is opened.
+    pub fn repositories(mut self, repositories: Vec<TrustEntry>) -> Open {
+        self.given = Some(repositories);
+        self
+    }
+
+    /// Repositories of the tree for what is opened that are given by their
+    /// short names, `publisher/reponame`: with those of
+    /// [`Open::repositories`], where they were said too, they are all of
+    /// the tree's repositories, as is said there.
+    ///
+    /// Where each is is found by its publisher's records:
+    ///
+    /// - One the tree's cache has an address for is where it was last
+    ///   reached, and nothing is looked up to open the tree: where it is
+    ///   now is found when the tree next reaches it, as for one of the
+    ///   trust list that was added by its short name.
+    /// - Any other is looked up when the tree is opened, and what fails to
+    ///   be found fails the opening as adding one does. Where the security
+    ///   is `offline` nothing is looked up, and that is
+    ///   [`Error::InvalidRequest`].
+    /// - One that has moved is said to have, as always. Where it is is kept
+    ///   in the cache by a tree that was opened to be changed, and nothing
+    ///   of it is written to the trust list.
+    pub fn named_repositories(mut self, repositories: Vec<NamedRepository>) -> Open {
+        self.named = Some(repositories);
         self
     }
 
@@ -321,8 +386,11 @@ impl Open {
     }
 
     /// Make the tree, with `config`, and open it to be changed. The
-    /// repositories that were given are its trust list: this is where `ops`
-    /// gives a new tree the default ones.
+    /// repositories it was said to begin with are its trust list
+    /// ([`Open::initial_repositories`]), or it has none: this is where
+    /// `ops` gives a new tree the default ones. Those that were given for
+    /// what is opened ([`Open::repositories`]) are not written, and are the
+    /// repositories of the tree that this gives.
     ///
     /// # Errors
     ///
@@ -333,7 +401,8 @@ impl Open {
         // made, or destroyed to make room
         config.validate()?;
         self.channels_said()?;
-        let entries = self.repositories.take().unwrap_or_default();
+        self.repositories_said()?;
+        let entries = self.initial.take().unwrap_or_default();
         let mut listed = std::collections::BTreeSet::new();
         for entry in &entries {
             entry.validate()?;
@@ -349,6 +418,10 @@ impl Open {
             self.switch(&root)?;
             self.tree_at(&root, Access::Writable)?.destroy()?;
         }
+        // where what is given by its short name for what is opened is,
+        // before a tree is made: a tree that is made has kept nothing
+        let security = self.security.unwrap_or(config.security);
+        let found = self.found(security, &|_| None)?;
         let tree = Tree::init(&root, config)?;
         log::info!(
             "created a tree for {} at {}",
@@ -357,7 +430,7 @@ impl Open {
         );
         // all of them, or none
         tree.state()?.set_repositories(&entries)?;
-        Ok(self.orbital(tree))
+        self.orbital(tree, found)
     }
 
     /// Switch user, where that was asked for and the tree at `root` is
@@ -384,31 +457,44 @@ impl Open {
     ///
     /// Where the tree is opened to be changed and switching user was asked
     /// for, that comes first, and may not return: see [`Open::switch_user`].
-    /// Then the tree is opened, and where repositories were given and no
-    /// transaction is open, the trust list is made to be them.
+    /// Then the tree is opened, with its trust list left as it is. Where
+    /// the repositories of what is opened were given
+    /// ([`Open::repositories`]), they are the tree's, and the trust list
+    /// is neither read nor written.
     ///
     /// # Errors
     ///
     /// What [`Open::root`] and [`Tree::open`] give: [`Error::Privileged`]
     /// and [`Error::NotOwner`] where the tree is another user's and
     /// switching was not asked for. [`Error::Privileged`] too where no
-    /// `sudo` is found. And what changing the trust list gives.
-    pub fn open(self) -> Result<Orbital> {
+    /// `sudo` is found. [`Error::InvalidRequest`] where the repositories a
+    /// tree begins with were given ([`Open::initial_repositories`]): the
+    /// tree is there. And what finding a repository that was given by its
+    /// short name gives: see [`Open::named_repositories`].
+    pub fn open(mut self) -> Result<Orbital> {
         let root = self.root()?;
         self.channels_said()?;
+        self.repositories_said()?;
+        if self
+            .initial
+            .as_ref()
+            .is_some_and(|initial| !initial.is_empty())
+        {
+            return Err(Error::InvalidRequest(
+                "the repositories a tree begins with".to_string(),
+                "the tree is already there, and its trust list is not made to be them: give the \
+                 repositories for this open, or change the trust list",
+            ));
+        }
         if self.access == Access::Writable {
             self.switch(&root)?;
         }
         let tree = self.tree_at(&root, self.access)?;
-        if self.access == Access::Writable
-            && let Some(declared) = &self.repositories
-        {
-            let mut state = tree.state()?;
-            if state.unfinished()?.is_none() {
-                reconcile(&mut state, declared)?;
-            }
-        }
-        Ok(self.orbital(tree))
+        // where what is given by its short name is: where the tree's cache
+        // says it was last reached, or looked up now
+        let security = self.security.unwrap_or(tree.config().security);
+        let found = self.found(security, &|name| tree.last_reached(name))?;
+        self.orbital(tree, found)
     }
 
     /// Do what is `asked` of the tree's intent, and open the tree to be
@@ -423,8 +509,8 @@ impl Open {
     ///   for. The platform the intent says is the tree's, or that is an
     ///   error. Its security and how many transactions keep what they
     ///   removed are made the intent's, and its trust list is made to be
-    ///   the intent's repositories, whatever repositories were given
-    ///   otherwise.
+    ///   the intent's repositories, whatever the tree was said to begin
+    ///   with.
     /// - **Where Treefiles are laid over the intent,** the tree's security
     ///   and how many transactions keep what they removed are theirs where
     ///   they say, and their repositories are added to its trust list, or
@@ -442,6 +528,7 @@ impl Open {
     /// [`Error::UnfinishedTransaction`] where the tree has a transaction
     /// open, with nothing changed.
     pub fn with_intent(self, asked: &Asked) -> Result<(Orbital, Outcome)> {
+        self.not_given()?;
         let root = self.root()?;
         let there = is_tree(&root);
         // what the tree has is read before it is opened, since what comes
@@ -465,8 +552,9 @@ impl Open {
     /// [`Open::with_intent`].
     fn laid_over(mut self, over: &Treefile) -> Result<Orbital> {
         over.validate()?;
+        self.not_given()?;
         self.access = Access::Writable;
-        self.repositories = None;
+        self.initial = None;
         let said = self.security;
         let mut orbital = self.open()?;
         let held = *orbital.tree.config();
@@ -513,6 +601,7 @@ impl Open {
     pub fn with_treefile(mut self, file: &Treefile) -> Result<Orbital> {
         // said before a tree is made or anything of one is changed
         file.validate()?;
+        self.not_given()?;
         self.access = Access::Writable;
         if !is_tree(&self.root()?) {
             let machine = Platform::current().ok_or_else(|| {
@@ -535,12 +624,12 @@ impl Open {
             // what reaches outside, and was made to, is the tree's from here
             self.remote = remote.into_inner();
             let (found, records) = found?;
-            self.repositories = Some(found);
+            self.initial = Some(found);
             let orbital = self.init(&config)?;
             orbital.tree.set_repository_records(records);
             return Ok(orbital);
         }
-        self.repositories = None;
+        self.initial = None;
         let said = self.security;
         let mut orbital = self.open()?;
         let held = *orbital.tree.config();
@@ -619,7 +708,114 @@ impl Open {
         }
     }
 
-    fn orbital(self, mut tree: Tree) -> Orbital {
+    /// Whether the repositories of what is opened were given, by where
+    /// they are or by their short names.
+    fn repositories_given(&self) -> bool {
+        self.given.is_some() || self.named.is_some()
+    }
+
+    /// Whether the repositories of what is opened, where they were given,
+    /// are each what an entry may be, and each given once: said before
+    /// anything is opened or made.
+    fn repositories_said(&self) -> Result<()> {
+        let mut listed = std::collections::BTreeSet::new();
+        let entries = self.given.iter().flatten();
+        for entry in entries {
+            entry.validate()?;
+            if !listed.insert(entry.repository()) {
+                return Err(Error::InvalidRepository(format!(
+                    "{} is listed more than once",
+                    entry.repository()
+                )));
+            }
+        }
+        for named in self.named.iter().flatten() {
+            named.validate()?;
+            if !listed.insert(named.name.clone()) {
+                return Err(Error::InvalidRepository(format!(
+                    "{} is listed more than once",
+                    named.name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// That no repositories were given for what is opened: a Treefile says
+    /// the tree's repositories, and they are written to its trust list.
+    fn not_given(&self) -> Result<()> {
+        if self.repositories_given() {
+            return Err(Error::InvalidRequest(
+                "the repositories".to_string(),
+                "they were given for this open only, and a Treefile sets the tree's trust list: open the tree without them to apply a Treefile",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The repositories that were given for what is opened, as entries, or
+    /// `None` where none were given: those that were given by where they
+    /// are, and then those that were given by their short names, each as
+    /// one that was added by its short name is, with where it is.
+    ///
+    /// - One that `kept` has an address for, which is what the tree's cache
+    ///   says of where it was last reached, is there: nothing is looked up
+    ///   for it.
+    /// - Any other is found now, by its publisher's records, as adding one
+    ///   by its short name finds it. With them are the records that were
+    ///   looked up, each publisher's once, which the tree is given.
+    ///
+    /// # Errors
+    ///
+    /// What looking a repository up gives, and [`Error::InvalidRequest`]
+    /// where one is to be found and `security` is `offline`, which looks
+    /// nothing up.
+    fn found(
+        &mut self,
+        security: crate::tree::Security,
+        kept: &dyn Fn(&RepositoryName) -> Option<crate::repository::Address>,
+    ) -> Result<Option<(Vec<TrustEntry>, RepositoryRecords)>> {
+        if !self.repositories_given() {
+            return Ok(None);
+        }
+        let mut entries = self.given.take().unwrap_or_default();
+        let named = self.named.take().unwrap_or_default();
+        let mut records = RepositoryRecords::new();
+        // what reaches outside is made only if something is looked up, and
+        // is the tree's from here
+        let remote = match self.remote.take() {
+            Some(remote) => OnceCell::from(remote),
+            None => OnceCell::new(),
+        };
+        let mut find = |named: &NamedRepository| -> Result<TrustEntry> {
+            if let Some(address) = kept(&named.name) {
+                return Ok(named.at(address));
+            }
+            if security == crate::tree::Security::Offline {
+                return Err(Error::InvalidRequest(
+                    named.name.to_string(),
+                    "a repository is given by its short name by looking up where it is, which is not done with the security `offline`, and the tree has not kept where it was last found: give its address instead",
+                ));
+            }
+            let publisher = &named.name.publisher;
+            if !records.contains_key(publisher) {
+                let looked_up = crate::tree::repository_records(&Lazy(&remote), publisher)?;
+                records.insert(publisher.clone(), looked_up);
+            }
+            let records = records.get(publisher).map_or(&[][..], Vec::as_slice);
+            Ok(named.at(crate::repository::find(&named.name, records)?))
+        };
+        let found: Result<Vec<TrustEntry>> = named.iter().map(&mut find).collect();
+        self.remote = remote.into_inner();
+        entries.extend(found?);
+        Ok(Some((entries, records)))
+    }
+
+    fn orbital(
+        self,
+        mut tree: Tree,
+        found: Option<(Vec<TrustEntry>, RepositoryRecords)>,
+    ) -> Result<Orbital> {
         tree.set_progress(self.progress);
         tree.set_security(self.security);
         if let Some(channels) = self.channels
@@ -628,7 +824,11 @@ impl Open {
             // at least one, so it is not refused
             let _ = tree.set_channels(Some(channels.into_iter().collect()));
         }
-        Orbital {
+        if let Some((entries, records)) = found {
+            tree.set_repositories(Some(entries))?;
+            tree.set_repository_records(records);
+        }
+        Ok(Orbital {
             tree,
             remote: match self.remote {
                 Some(remote) => OnceCell::from(remote),
@@ -638,7 +838,7 @@ impl Open {
             clock: self.clock,
             registry: self.registry,
             fetched: OnceCell::new(),
-        }
+        })
     }
 }
 
@@ -1406,9 +1606,25 @@ impl Orbital {
         self.tree.cache_clear()
     }
 
-    /// The trust list, in the order the repositories come.
+    /// The tree's repositories, in the order they come: the trust list,
+    /// or where repositories were given for what was opened
+    /// ([`Open::repositories`]), those, and nothing of the trust list.
     pub fn repositories(&self) -> Result<Vec<TrustEntry>> {
-        self.tree.state()?.repositories()
+        self.tree.repositories()
+    }
+
+    /// That the trust list may be changed through this: it may not where
+    /// repositories were given for what was opened, which are not the trust
+    /// list and are not written to it.
+    fn trust_list(&self, repository: &RepositoryName) -> Result<()> {
+        self.tree.writable()?;
+        if self.tree.repositories_given() {
+            return Err(Error::InvalidRequest(
+                repository.to_string(),
+                "the repositories were given for this open only, and the tree's trust list is not changed through it: open the tree without them to change its trust list",
+            ));
+        }
+        Ok(())
     }
 
     /// Where the repository `repository` is, by the records its publisher
@@ -1435,20 +1651,26 @@ impl Orbital {
     }
 
     /// Add a repository to the trust list.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidRequest`] where repositories were given for what
+    /// was opened: the trust list is not changed through it. The same is
+    /// so of changing one and of taking one out.
     pub fn add_repository(&mut self, entry: &TrustEntry) -> Result<()> {
-        self.tree.writable()?;
+        self.trust_list(&entry.repository())?;
         self.tree.state()?.add_repository(entry)
     }
 
     /// Change a repository of the trust list.
     pub fn update_repository(&mut self, entry: &TrustEntry) -> Result<()> {
-        self.tree.writable()?;
+        self.trust_list(&entry.repository())?;
         self.tree.state()?.update_repository(entry)
     }
 
     /// Take a repository out of the trust list.
     pub fn remove_repository(&mut self, repository: &RepositoryName) -> Result<TrustEntry> {
-        self.tree.writable()?;
+        self.trust_list(repository)?;
         self.tree.state()?.remove_repository(repository)
     }
 
@@ -1529,13 +1751,14 @@ impl Orbital {
 
     // --- a repository of the trust list ---
 
-    /// A repository of the trust list, to read what it has and to change
+    /// A repository of the trust list, or of those that were given for
+    /// what was opened where they were, to read what it has and to change
     /// it: see [`TrustedRepository`].
     ///
     /// # Errors
     ///
-    /// [`Error::NoSuchRepository`] where the trust list has none of the
-    /// name.
+    /// [`Error::NoSuchRepository`] where the tree's repositories have none
+    /// of the name.
     pub fn repository(&self, name: &RepositoryName) -> Result<TrustedRepository<'_>> {
         TrustedRepository::of(&self.tree, &self.remote, name, (self.clock)())
     }

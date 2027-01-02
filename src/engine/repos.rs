@@ -142,7 +142,6 @@ impl<'a> TrustedRepository<'a> {
         now: OffsetDateTime,
     ) -> Result<TrustedRepository<'a>> {
         let entry = tree
-            .state()?
             .repository(name)?
             .ok_or_else(|| Error::NoSuchRepository(name.to_string()))?;
         Ok(TrustedRepository {

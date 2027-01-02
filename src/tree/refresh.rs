@@ -504,7 +504,8 @@ impl Tree {
     }
 
     /// Refresh the tree: for each repository of the trust list that is
-    /// used, in the order they come, bring the publisher's trust snapshot
+    /// used, or of those that were given for what is opened where they
+    /// were ([`Tree::set_repositories`]), in the order they come, bring the publisher's trust snapshot
     /// and the copies of the repository's metadata up to date.
     ///
     /// - **The trust.** Where the security is `default`, a snapshot that has
@@ -546,7 +547,7 @@ impl Tree {
         let policy = self.verify_policy(now);
         let mut trusts: BTreeMap<Domain, DomainTrust> = BTreeMap::new();
         let mut all = Vec::new();
-        for entry in state.repositories()? {
+        for entry in self.repositories()? {
             if !entry.enabled {
                 continue;
             }

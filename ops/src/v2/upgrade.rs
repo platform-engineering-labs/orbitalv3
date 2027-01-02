@@ -213,7 +213,7 @@ pub fn stage(
     let made = (|| -> orbital::Result<()> {
         let staged = Orbital::at(&staging)
             .writable()
-            .managed_repositories(repositories.to_vec())
+            .initial_repositories(repositories.to_vec())
             .init(&config)?;
         // by no transaction of this orbital: the old one installed them
         let by = TransactionId::now();

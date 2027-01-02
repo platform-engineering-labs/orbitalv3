@@ -19,6 +19,9 @@ use std::{
 
 /// The directory of a cache that the copies of metadata are in.
 pub const METADATA_DIR: &str = "metadata";
+/// The file, beside the copies of a repository's metadata, that says where
+/// a repository that was given for what is opened was last reached.
+pub const ADDRESS_FILE: &str = "address";
 /// The directory of a cache that archives are in.
 pub const PACKAGES_DIR: &str = "packages";
 
@@ -33,6 +36,11 @@ pub struct Cleaned {
 
 fn metadata_key(publisher: &Domain, repository: &Name, platform: Platform) -> String {
     format!("{METADATA_DIR}/{publisher}/{repository}/{platform}.db")
+}
+
+/// Where a repository that was given for what is opened was last reached.
+fn address_key(publisher: &Domain, repository: &Name) -> String {
+    format!("{METADATA_DIR}/{publisher}/{repository}/{ADDRESS_FILE}")
 }
 
 fn archive_key(publisher: &Domain, file: &str) -> String {
@@ -83,6 +91,13 @@ impl Tree {
         ))
     }
 
+    /// Where the cache says where a repository that was given for what is
+    /// opened was last reached: see [`Tree::set_repositories`].
+    pub fn address_path(&self, repository: &RepositoryName) -> PathBuf {
+        self.cache_dir()
+            .join(address_key(&repository.publisher, &repository.name))
+    }
+
     /// The directory the archives of a publisher's packages are fetched
     /// into.
     pub fn archive_dir(&self, publisher: &Domain) -> PathBuf {
@@ -100,7 +115,16 @@ impl Tree {
         let state = self.state()?;
         let accepts = self.config().platform.accepts();
         let mut kept = BTreeSet::new();
-        for entry in state.repositories()? {
+        // the trust list's, and those that were given for what is opened:
+        // what is the other's is not this one's to delete
+        let mut entries = state.repositories()?;
+        if let Some(given) = &self.given {
+            for entry in given.entries() {
+                kept.insert(address_key(entry.address.publisher(), entry.address.name()));
+                entries.push(entry);
+            }
+        }
+        for entry in entries {
             for &platform in &accepts {
                 let key = metadata_key(entry.address.publisher(), entry.address.name(), platform);
                 kept.insert(format!("{key}.tag"));
@@ -146,7 +170,8 @@ impl Tree {
     /// kept:
     ///
     /// - the copies of metadata of the repositories in the trust list, for
-    ///   the platforms the tree takes packages of;
+    ///   the platforms the tree takes packages of; and of those that were
+    ///   given for what is opened, with where each was last reached;
     /// - the archives of the packages that are installed;
     /// - the archives of the packages that the last transactions removed,
     ///   as many transactions as the tree's `history` says, so that they

@@ -148,7 +148,7 @@ pub fn obtain_with(
 ) -> Result<Vec<Obtained>> {
     tree.writable()?;
     let mut state = tree.state()?;
-    let entries = state.repositories()?;
+    let entries = tree.repositories()?;
     let policy = tree.verify_policy(now);
     let accepts = tree.config().platform.accepts();
     let mut trusts: BTreeMap<Domain, DomainTrust> = BTreeMap::new();

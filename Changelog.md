@@ -3,6 +3,64 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.21.0 - 2027-01-02
+
+Changed (breaking, library API):
+
+- **Removed `Open::managed_repositories` and the rewrite of the stored repository list on
+  open.** Opening a tree no longer changes its stored list under any option: the reconcile
+  step that added, changed, and removed stored entries on every writable open is gone, with
+  no alias or deprecated shim.
+  - **What replaces it for a program that embeds Orbital:** `Open::repositories` and
+    `Open::named_repositories` (below), which give the repositories for one open without
+    storing them. This is now the only way to say a tree's repositories when opening it.
+  - **What replaces it for creating a tree:** `Open::initial_repositories(entries)`, the
+    stored list a new tree starts with when `Open::init` creates it. It applies to `init`
+    only. Passing a non-empty list to `open` on an existing tree is `invalid-request` (it was
+    previously applied on a writable open and silently ignored on a read-only one); an empty
+    list is accepted and does nothing. Trees opened with a Treefile take the Treefile's
+    repositories, as before.
+  - Migration: replace `.managed_repositories(x).init(..)` with
+    `.initial_repositories(x).init(..)`, and `.managed_repositories(x).open()` with
+    `.repositories(x).open()`. Note the difference: the latter no longer writes `x` to the
+    tree, so a later open without it (including `ops`) sees the tree's stored list unchanged.
+  - `ops` behavior is unchanged: `ops tree init`, the v0.2 tree upgrade, and Treefile tree
+    creation use the starting list.
+
+Added:
+
+- **Repositories can be supplied for a single open (library only).**
+  `Open::repositories(entries)` and `Open::named_repositories(named)` give the repositories a
+  tree uses for that open, by address or by short name (`publisher/name`, resolved through the
+  publisher's DNS records). They replace the tree's stored repository list entirely for that
+  open: the stored list is not read for what is available, is not merged, and is never
+  written, whether the tree is opened read-only or writable. An empty list means no
+  repositories at all.
+  - They apply everywhere the tree's repositories are read: status, releases, search, name
+    resolution, proposing and applying changes, fetching, `Orbital::repository` (including
+    publishing), `Orbital::repositories`, and refresh, which refreshes the supplied
+    repositories only. A per-open `channels` override still applies on top.
+  - Only cache is kept, in the tree's `cache` directory keyed by `publisher/name`: the
+    refreshed metadata, and a new `metadata/<publisher>/<reponame>/address` file recording
+    where the repository was last reached. A later read-only open that supplies the same
+    repository sees the cached metadata with no refresh, and a short-named repository is found
+    at its last address with `offline` security. When a repository is reached at a different
+    address than the cache recorded, its metadata is read in full again.
+  - A short-named repository that the cache has no address for is resolved when the tree is
+    opened; with `offline` security that is `invalid-request`. A repository that has moved is
+    reported as usual, and the new address goes to the cache, not to the stored list.
+  - Opening a tree with a Treefile (`with_treefile`, `with_intent`) and these is
+    `invalid-request`. `add_repository`, `update_repository`, and `remove_repository` are
+    `invalid-request` on a tree opened this way. With `Open::init`, a new tree starts with the
+    `initial_repositories` list (or none), and the supplied repositories apply to the returned
+    open tree without being stored.
+  - `Tree::set_repositories`, `Tree::repositories`, `Tree::repository`,
+    `Tree::repositories_given`, `Tree::last_reached`, and `Tree::address_path` expose the same
+    at the tree layer. `ops` does not use this and has no new option.
+  - `cache_clean` on a tree opened this way keeps the cache of both the stored list and the
+    supplied repositories. On a tree opened without them (including by `ops cache clean`), the
+    cache of repositories that are not in the stored list is deleted, as before.
+
 ## v0.20.0 - 2027-01-02
 
 Changed:

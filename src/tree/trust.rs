@@ -114,6 +114,21 @@ pub(crate) fn held_to(
     Ok(())
 }
 
+/// Put repositories in the order they come: by priority, a lower number
+/// first, and then by publisher and name.
+pub(crate) fn in_order(entries: &mut [TrustEntry]) {
+    entries.sort_by(|a, b| {
+        let key = |entry: &TrustEntry| {
+            (
+                entry.priority,
+                entry.address.publisher().to_string(),
+                entry.address.name().to_string(),
+            )
+        };
+        key(a).cmp(&key(b))
+    });
+}
+
 fn exists(tx: &Tx<'_>, publisher: &Domain, name: &Name) -> Result<bool> {
     tx.query_row(
         "SELECT 1 FROM repository WHERE publisher = ?1 AND name = ?2",
@@ -449,16 +464,7 @@ impl State {
                 publish_credential: row.get(9).map_err(db)?,
             });
         }
-        entries.sort_by(|a, b| {
-            let key = |entry: &TrustEntry| {
-                (
-                    entry.priority,
-                    entry.address.publisher().to_string(),
-                    entry.address.name().to_string(),
-                )
-            };
-            key(a).cmp(&key(b))
-        });
+        in_order(&mut entries);
         Ok(entries)
     }
 

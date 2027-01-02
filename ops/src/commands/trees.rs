@@ -228,7 +228,7 @@ fn with_default(cli: &Cli, out: &Out, open: Open) -> Result<(Open, RepositoryRec
     let entry = TrustEntry::named(address, [parse(cli::DEFAULT_CHANNEL)?].into());
     let open = open
         .remote(remote)
-        .managed_repositories(vec![entry])
+        .initial_repositories(vec![entry])
         .chooser(crate::prompt::Ask {
             interactive: out.is_interactive(),
         });

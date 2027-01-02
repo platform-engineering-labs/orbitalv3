@@ -1467,7 +1467,8 @@ done while one is open. What is outside the tree is handed in: how a publisher's
 looked up, and how the store of a repository is reached.
 
 - **Each repository of the trust list that is used is refreshed,** in the order they come. One
-  that is not used is left alone.
+  that is not used is left alone. Where the tree was opened with repositories of its own, as
+  under Orbital on a tree, it is those that are refreshed, and none of the trust list.
 - **The trust** is the publisher's snapshot.
   - Where the tree's security is `default`, a snapshot that has run out, or that the tree does
     not have, is looked up again and kept in place of the one there was. A lookup that fails
@@ -1565,6 +1566,11 @@ and so are the trust snapshots of the publishers.
 - **A trust snapshot is kept for each publisher,** as opki writes it, and a later one takes its
   place. It is kept while a transaction is open too. It goes when the publisher's last
   repository is taken out of the list.
+  - The snapshot of a publisher whose repository was given for what is opened, and is not in
+    the list, is kept the same way and in the same place. It is of no repository of the list,
+    so it goes when the list is next put in the place of the one there is, or the last
+    repository the list has of that publisher is taken out: it is looked up again when it is
+    next needed, and with `offline` that publisher is then `no-trust`.
 
 ### A repository that was added by its shorthand
 
@@ -1643,6 +1649,9 @@ nothing done on the machine.
   now.
 - **What is listed of the trust list** says of each repository whether it was added by its
   shorthand, and its address, which of such a one is where it was last found.
+- **One that is given for what is opened,** and is not of the trust list, is all of this but
+  where what is kept is kept: see Orbital on a tree. Where it was last found is in the tree's
+  cache, and nothing of it is written to the trust list.
 
 ### The cache
 
@@ -1654,6 +1663,7 @@ fetched again.
   | Path | Is |
   |---|---|
   | `metadata/<publisher>/<reponame>/<os>-<arch>.db` | the copy of a repository's metadata for a platform, and with `.tag` after it, which version that is |
+  | `metadata/<publisher>/<reponame>/address` | where a repository that was given for what is opened was last reached: its URI, on a line |
   | `packages/<publisher>/<name>@<version>-<os>-<arch>.opkg` | the archive of a package |
 
 - **Nothing is deleted from it without being asked.** Cleaning and clearing are of a tree that
@@ -1662,6 +1672,9 @@ fetched again.
 - **Cleaning keeps what the tree can still use:**
   - the copies of metadata of the repositories in the trust list, used or not, for the
     platforms the tree takes packages of: its own, its operating system's `all`, and `all-all`;
+  - where the tree was opened with repositories of its own, the copies of metadata of those
+    too, and where each was last reached. A tree that is opened without them keeps neither:
+    they are cache, and a repository that is given again is read again;
   - the archives of the packages that are installed, each for the platform it is installed
     for;
   - the archives of the packages that the last transactions removed, so that those can be
@@ -2701,8 +2714,9 @@ has what is said above as calls of one thing, and it is where a tree is found, m
   program's. Nothing is on unless it is asked for: a tree is opened to read, its trust list is
   left as it is, and nobody is switched to. What is said when it is opened:
   - that it is to be changed, and not only read;
-  - the repositories of a program that manages the trust list itself: all of them, since what
-    is not among them is removed;
+  - the repositories of what is opened, which are in the place of the trust list and are
+    not written to it;
+  - the repositories a tree begins with, which are of making one and of nothing else;
   - that the user is to be switched, and the `sudo` to run where it is not where it is looked
     for;
   - who chooses when a name without a publisher is more than one package;
@@ -2718,6 +2732,63 @@ has what is said above as calls of one thing, and it is where a tree is found, m
     installing it; and what a repository has that the tree takes.
   - **It does not change publishing,** and a refresh is as it was: the metadata a tree keeps is
     of every channel.
+- **The repositories of what is opened** may be said when a tree is opened: each by where it
+  is, as an entry of the trust list is, or by its shorthand. They are then the tree's
+  repositories, all of them, and a list with none in it is no repository at all. This is how
+  a program that embeds Orbital says, each time it runs, where packages come from, whatever
+  the tree has stored.
+  - **The trust list is not considered.** It is not read for what there is to install, is not
+    added to what was said, and is not written: it is as it was when the tree is closed,
+    whether the tree was opened to read or to be changed. Opened again without this, the
+    tree's repositories are the trust list's, as before.
+  - **It holds wherever the tree's repositories are read:** how a name stands, its releases
+    and searching; resolving a name; proposing and applying a change; getting the packages a
+    change installs, and putting right what is wrong in a tree; fetching a package without
+    installing it; a repository by its name, what it has, and publishing to it; what is listed
+    as the tree's repositories; and a refresh, which refreshes these and no other.
+  - **The channels every repository is read in** are read in the place of theirs, as they are
+    in the place of those of the trust list's entries.
+  - **What the tree keeps of them is cache, and only cache,** by the repository's publisher
+    and name, as under The cache:
+    - the copies of its metadata, each with which version it is, which a refresh brings. A
+      tree that is opened to read with the same repository later, with no network, has what
+      the last refresh brought;
+    - where it was last reached, which a tree that was opened to be changed keeps when it
+      opens the repository's store. Where that is not where the cache said, or the cache said
+      nothing, it forgets which version of the repository's metadata its copies are, and the
+      metadata is read whole: the copies may be of another place;
+    - the trust snapshot of its publisher, which is kept where every publisher's is;
+    - the archives of packages, as always.
+  - **What the cache has of a repository that was not said is neither used nor deleted,**
+    but by cleaning the cache: see The cache.
+  - **One that is given by its shorthand** is found as one that was added by its shorthand
+    is, and is an entry that says so, with where it was found.
+    - One the cache says where it was last reached is there, and nothing is looked up to open
+      the tree. Where it is now is found when the tree next opens its store, by the tree's
+      security: looked up with `default`, and where it was last reached with `offline`.
+    - One the cache says nothing of is looked up when the tree is opened, opened to read too,
+      and what cannot be found fails the opening with what adding it would:
+      `no-such-repository`, `invalid-repository` or `trust-lookup`. With `offline` it is
+      `invalid-request`. For a tree that is made it is found before the tree is.
+    - One that has moved is said to have, as always. A tree that was opened to be changed
+      keeps where it is now in the cache, and a tree that was opened to read keeps nothing.
+    - An entry that says it was added by its shorthand is the same: the address it has is
+      where it was last found, until the cache says another.
+  - **A repository is said once,** by its publisher and name, and each is what an entry may
+    be: otherwise `invalid-repository` or `invalid-channel`, before a tree is opened or made.
+  - **A tree is not opened with a Treefile and these,** which is `invalid-request`: a
+    Treefile says the trust list, and it is written.
+  - **The trust list is not changed through a tree that was opened with them:** adding a
+    repository to it, changing one and taking one out are `invalid-request`.
+  - **A tree that is made** begins with the repositories it is said to begin with, or with
+    none, as under Making a tree. The repositories of what is opened are not what it begins
+    with: they are the repositories of the tree that making it gives, open.
+  - **What is installed says nothing of where it came from:** a package is recorded with its
+    header and what it has in the tree, and no repository. So one that came from a repository
+    that is not in the trust list is listed, verified, configured, frozen and removed as any
+    is, whatever repositories the tree is opened with. To update it, or to fetch its archive
+    again where the cache does not have it, a repository that has it is among those the tree
+    is opened with: otherwise it stays as it is, as a package that no repository lists does.
 - **What reaches outside the tree need not be said.** Without one, nothing is made to reach
   outside until something is asked that has to, so what only reads a tree needs no network and
   no resolver: what is installed, what there is to install, the trust list, the transactions,
@@ -2726,14 +2797,20 @@ has what is said above as calls of one thing, and it is where a tree is found, m
   implementation that was built without it says `invalid-request` then, and that one is to be
   given.
 - **Making a tree** makes it with a configuration and opens it to be changed. The repositories
-  that were said are its trust list: this is where `ops` gives a new tree the default ones.
-- **Whose the trust list is** goes by whether repositories are said.
-  - A program that says its repositories has the trust list made to be them each time the tree
-    is opened to be changed: what is missing is added, what differs is changed, and what is not
-    among them is removed. A tree that is opened to read is left as it is, and so is one with a
-    transaction open, until the next time.
-  - A program that says none, as `ops` does, leaves the list as it is. It is then changed only
-    by what is asked.
+  it is said to begin with are its trust list, and without them it has none: this is where
+  `ops` gives a new tree the default ones.
+  - **They are of making a tree and of nothing else.** A tree that is there does not begin:
+    opening one with any of them is `invalid-request`, opened to read or to be changed, and
+    nothing of it is changed. None at all asks nothing.
+  - A tree that is made or opened with a Treefile has the Treefile's, and not these.
+- **Whose the trust list is:** the tree's. Opening a tree never changes it.
+  - It is changed by what is asked: adding a repository, changing one and taking one out,
+    and a Treefile, which says all of it.
+  - A program that embeds Orbital and has repositories of its own for a tree does not keep
+    the trust list in step with them: it says them each time it opens the tree, as the
+    repositories of what is opened, and the list is neither read nor written. There is no
+    other way to say a tree's repositories when it is opened: nothing makes the trust list be
+    what a program says each time a tree is opened.
 - **Switching user** is of a tree that is opened to be changed, and comes before it is opened.
   - **A user on a tree that root owns:** the program is run again as
     `sudo PEL_NO_BANNER=true <the program> <the tree, as the program names one> <the arguments

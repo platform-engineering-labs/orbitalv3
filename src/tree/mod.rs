@@ -28,7 +28,7 @@ mod trust;
 #[cfg(unix)]
 mod verify;
 
-pub use cache::{Cleaned, METADATA_DIR, PACKAGES_DIR};
+pub use cache::{ADDRESS_FILE, Cleaned, METADATA_DIR, PACKAGES_DIR};
 #[cfg(unix)]
 pub use change::Packages;
 pub use config::{Security, TreeConfig};

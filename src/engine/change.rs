@@ -158,7 +158,7 @@ fn copies(tree: &Tree, entry: &TrustEntry) -> Result<Vec<Metadata>> {
 
 /// The trust list entries that are used, in the order they come.
 fn used(tree: &Tree) -> Result<Vec<TrustEntry>> {
-    let mut entries = tree.state()?.repositories()?;
+    let mut entries = tree.repositories()?;
     entries.retain(|entry| entry.enabled);
     Ok(entries)
 }
