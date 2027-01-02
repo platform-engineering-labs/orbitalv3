@@ -18,8 +18,13 @@ date, and the order within a section is not a promise. What has been decided and
    with no Dockerfile. The same description should also make containers easier to run: settings
    given when one starts, every package in it signed and checkable, and images that share the
    layers they have in common.
+4. **Be a one-stop toolkit for delivering software, for systems and for programs.** One set of
+   tools takes software from a build to wherever it runs: packaging it, signing it, publishing
+   it, installing it on a machine, and putting it in a container. A person uses it through
+   `ops`, and a program uses it through the libraries, so that a product can ship and update
+   itself with the same tools that ship a whole system.
 
-One rule holds across all three: **a package says what it needs, and brings no script to run.**
+One rule holds across all four: **a package says what it needs, and brings no script to run.**
 Everything a package does to a machine is an action, which Orbital carries out, can show before
 it does it, can verify afterwards and can undo. So much of what follows is new actions, where
 another package manager would leave it to a script in the package.
@@ -157,6 +162,29 @@ ooci the files.
 
 Treefiles and everything built on them are unstable while this is done: see
 [Stability](README.md#stability).
+
+## 4. A one-stop toolkit for delivering software
+
+Most of the pieces exist, each as a tool or a library of its own. What is wanted is that they
+work as one, and that nothing a delivery needs is missing from them.
+
+- **From a build to a package.** Built: `ops opkg build` makes a package from a directory and
+  an Opkgfile, and signs it. Not built: building from source, which is under the second goal.
+- **Publishing.** Built: a repository in a bucket, behind any server or in a directory, with
+  channels, and a publisher's keys and repositories found through its DNS.
+- **Installing, on a machine and in CI.** Built: `ops`, the setup script, and the
+  [setup-orbital](https://github.com/platform-engineering-labs/setup-orbital) action.
+- **Containers.** Partly: [ooci](https://github.com/platform-engineering-labs/ooci) builds,
+  publishes, signs and verifies images. Not built: Orbital building one from a Treefile, which
+  is the third goal.
+- **Programs that deliver themselves.** Partly: a program can use the libraries to install and
+  update packages, its own among them, without running `ops`. Not built: a ready-made way for a
+  program to update itself, and to say so to the person using it.
+- **One set of tools.** Partly: packages, keys, stores and images are each a library, in Rust
+  and in Go, that the others are built on. Open: how much of what is separate today, such as
+  publishing keys to DNS, is done through `ops`.
+- **What is delivered, and to where.** Not built: saying which version is on which machines,
+  and moving a release from one channel to the next as it proves itself.
 
 ## The library in other languages
 
