@@ -177,6 +177,9 @@ unregistered() {
     } | while IFS= read -r line; do
       case "$line" in
         *PATH*) ;;
+        # nor of a tree for another platform, which that registry has and
+        # the user's has not
+        *"was not made the current tree"*) ;;
         *) printf '%s\n' "$line" >&2 ;;
       esac
     done

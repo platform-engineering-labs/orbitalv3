@@ -63,7 +63,7 @@ pub(super) fn say_path(out: &Out) {
 /// runs, and the current tree is what is run by name. That is said, with
 /// how it is made current on purpose. Gives whether the tree is the
 /// current one.
-fn settle_current(
+pub(super) fn settle_current(
     out: &Out,
     registry: &mut Registry,
     name: &Name,
@@ -131,7 +131,8 @@ fn issues_text<'a>(
     }
 }
 
-/// DNS as a file says it, for the tests of `ops`, which reach no network:
+/// DNS as a file says it, to `tree init` and `tree upgrade`, for the tests
+/// of `ops`, which reach no network:
 /// the record sets of a zone, as JSON, each a `name`, a `ttl` and its
 /// `values`. A name the file does not have is absent. It is in a build
 /// that is made to be tested and in no other: a release has none of it.
@@ -175,8 +176,8 @@ mod standin {
     }
 }
 
-/// What reaches outside a tree that is made ready: DNS, and a repository
-/// where its address says.
+/// What reaches outside a tree that is made ready, or upgraded: DNS, and
+/// a repository where its address says.
 fn reach() -> Result<Box<dyn Remote>> {
     #[cfg(debug_assertions)]
     if let Some(file) = std::env::var_os(standin::VARIABLE) {
@@ -184,6 +185,18 @@ fn reach() -> Result<Box<dyn Remote>> {
         return Ok(Box::new(Online::with_lookup(zone)?));
     }
     Ok(Box::new(Online::new()?))
+}
+
+/// A tree that is opened, with DNS as a file says it where a test says one:
+/// otherwise as it was, reaching outside as a tree does.
+fn stood_in(open: Open) -> Open {
+    #[cfg(debug_assertions)]
+    if std::env::var_os(standin::VARIABLE).is_some()
+        && let Ok(remote) = reach()
+    {
+        return open.remote(remote);
+    }
+    open
 }
 
 /// What a tree that was made ready was given: the default repository, as
@@ -854,13 +867,13 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     // Where each repository that is given by its short name is, is looked
     // up before anything is staged, as it is for a tree that is made: one
     // that is not found stops the upgrade with the tree as it was.
-    let online = orbital::engine::Online::new()?;
+    let online = reach()?;
     let security = match cli.security {
         Some(crate::cli::SecurityArg::Offline) => orbital::tree::Security::Offline,
         Some(crate::cli::SecurityArg::Default) => orbital::tree::Security::Default,
         None => treefile.security.unwrap_or_default(),
     };
-    let (repositories, records) = repositories_of(&treefile, &online, security)?;
+    let (repositories, records) = repositories_of(&treefile, &*online, security)?;
     let mut staged = stage(&root, &repositories, |config| {
         config.security = treefile.security.unwrap_or(config.security);
         config.history = treefile.history.unwrap_or(config.history);
@@ -874,10 +887,10 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     // what the update needs is had before the tree is changed, and what
     // fails here leaves it as it was
     let progress = |open: orbital::engine::Open| match out.is_json() {
-        true => open,
-        false => open.progress(crate::progress::Shown::new(out)),
+        true => stood_in(open),
+        false => stood_in(open).progress(crate::progress::Shown::new(out)),
     };
-    if let Err(why) = staged.make_ready(progress, &online) {
+    if let Err(why) = staged.make_ready(progress, &*online) {
         staged.abandon().map_err(usage)?;
         return Err(usage(format!("{why}. The tree was not changed")));
     }
@@ -907,10 +920,11 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     if !missing.is_empty() {
         changes.extend(orbital.install(&missing)?.changes());
     }
+    let platform = orbital.tree().config().platform;
     drop(orbital);
     // the registry is of who asked: what sudo runs for them registers nothing
     if !on_behalf() {
-        super::packages::register(out, &root, name)?;
+        super::packages::register(out, &root, name, platform)?;
     }
 
     let kept = root.join(KEPT);

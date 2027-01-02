@@ -2955,7 +2955,7 @@ dependencies = [
 
 [[package]]
 name = "ops"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "base64 0.23.1",
  "charmed-lipgloss",
@@ -2977,7 +2977,7 @@ dependencies = [
 
 [[package]]
 name = "orbital"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "libc",
  "log",

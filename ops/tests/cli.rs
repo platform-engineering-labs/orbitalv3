@@ -2289,3 +2289,141 @@ fn a_tree_is_made_ready_or_not_at_all() {
     assert_eq!(inside("ready"), ["kept"]);
     assert_eq!(names(), ["program", "publisher", "ready"]);
 }
+
+/// `apply` and `tree upgrade` register the tree they make as `tree init`
+/// does: the first is the current tree, unless it is for another platform
+/// than the machine's, which is said.
+#[test]
+fn what_makes_a_tree_for_another_platform_does_not_make_it_current() {
+    use orbital::opki::{Certificate, Domain, dns};
+
+    let home = tempfile::tempdir().unwrap();
+    let at = |name: &str| home.path().join(name).to_str().unwrap().to_string();
+    let (near, far) = platforms();
+    let said = |name: &str| {
+        format!(
+            "note: tree {name} is for {}-{}, and this machine is {}-{}, so it was not made the current tree. To make it the current tree anyway, run `ops tree switch {name}`\n",
+            far.0, far.1, near.0, near.1
+        )
+    };
+    let path = "note: the current tree's bin directory is not on your PATH.";
+    let current = || -> Vec<String> {
+        json(&ops(home.path(), &["--json", "tree", "list"]))["trees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tree| tree["current"] == true)
+            .map(|tree| tree["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let names = || -> Vec<String> {
+        json(&ops(home.path(), &["--json", "tree", "list"]))["trees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tree| tree["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // a repository of a.example with nothing in it, and the publisher's
+    // records as a file
+    let address = format!("file://{}", at("repo/a.example/main"));
+    assert_eq!(ops(home.path(), &["repo", "init", &address]).code, 0);
+    let keys = concat!(env!("CARGO_MANIFEST_DIR"), "/../testdata/vectors/keys");
+    let certs: Vec<Certificate> = ["a-root", "a-issuer", "a-signer"]
+        .iter()
+        .map(|name| {
+            let pem = std::fs::read_to_string(format!("{keys}/{name}.cert.pem")).unwrap();
+            Certificate::from_pem(&pem).unwrap()
+        })
+        .collect();
+    let domain: Domain = "a.example".parse().unwrap();
+    let sets = dns::desired_records(&domain, &certs, 300, 255).unwrap();
+    std::fs::write(at("zone.json"), serde_json::to_vec(&sets).unwrap()).unwrap();
+    let treefile = |name: &str, (os, arch): (&str, &str)| {
+        std::fs::write(
+            at(name),
+            format!(
+                "amends \"orbital:/treefile.pkl\"\n\nos = \"{os}\"\narch = \"{arch}\"\n\nrepositories {{\n  new {{\n    address = \"{address}\"\n    channels {{ \"stable\" }}\n  }}\n}}\n"
+            ),
+        )
+        .unwrap();
+        at(name)
+    };
+    let (for_far, for_near) = (treefile("Far", far), treefile("Near", near));
+
+    // applied: the first tree there is, for another platform, is registered
+    // and no tree is current. What apply says to a program is of the
+    // change, and says nothing of the registry, as it did not.
+    let apply = |tree: &str, file: &str, json: bool| {
+        let tree = at(tree);
+        let mut args = vec!["--yes", "--tree", &tree, "apply", file, "--name"];
+        args.push(tree.rsplit('/').next().unwrap());
+        if json {
+            args.insert(0, "--json");
+        }
+        ops_with(home.path(), &[("OPS_TEST_DNS", &at("zone.json"))], &args)
+    };
+    let made = apply("applied-far", &for_far, false);
+    assert_eq!(made.code, 0, "{}", made.err);
+    assert!(made.err.contains(&said("applied-far")), "{}", made.err);
+    assert!(!made.err.contains(path), "{}", made.err);
+    assert!(current().is_empty());
+    let made = apply("applied-further", &for_far, true);
+    assert_eq!(made.code, 0, "{}", made.err);
+    assert!(json(&made).get("current").is_none());
+    assert!(current().is_empty());
+    // the first for this machine is the current one, as it was
+    let made = apply("applied-near", &for_near, false);
+    assert_eq!(made.code, 0, "{}", made.err);
+    assert!(made.err.contains(path), "{}", made.err);
+    assert!(!made.err.contains("was not made"), "{}", made.err);
+    assert_eq!(current(), ["applied-near"]);
+    assert_eq!(names(), ["applied-far", "applied-further", "applied-near"]);
+
+    // upgraded: a tree as the old orbital left one, for each platform, in a
+    // registry of its own
+    let other = home.path().join("other");
+    let upgrade = |name: &str, (os, arch): (&str, &str), file: &str| {
+        let old = other.join(name);
+        std::fs::create_dir_all(old.join(".ops")).unwrap();
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/v2/state-4096.db"),
+            old.join(".ops/state.db"),
+        )
+        .unwrap();
+        std::fs::write(
+            old.join(".ops/tree.pkl"),
+            format!("amends \"orbital:/tree.pkl\"\n\nos = \"{os}\"\narch = \"{arch}\"\n"),
+        )
+        .unwrap();
+        ops_with(
+            &other,
+            &[("OPS_TEST_DNS", &at("zone.json"))],
+            &[
+                "--yes",
+                "--tree",
+                old.to_str().unwrap(),
+                "tree",
+                "upgrade",
+                file,
+                "--name",
+                name,
+            ],
+        )
+    };
+    let listed = || json(&ops(&other, &["--json", "tree", "list"]))["trees"].clone();
+    let done = upgrade("old-far", far, &for_far);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.out.contains("Upgraded the tree at "), "{}", done.out);
+    assert!(done.err.contains(&said("old-far")), "{}", done.err);
+    assert!(!done.err.contains(path), "{}", done.err);
+    assert_eq!(listed()[0]["name"], "old-far");
+    assert_eq!(listed()[0]["current"], false);
+    let done = upgrade("old-near", near, &for_near);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.err.contains(path), "{}", done.err);
+    assert!(!done.err.contains("was not made"), "{}", done.err);
+    assert_eq!(listed()[1]["name"], "old-near");
+    assert_eq!(listed()[1]["current"], true);
+}

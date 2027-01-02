@@ -2958,13 +2958,18 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
   what is unlisted as two functions.
 - **What makes a tree** registers it under a name, and makes it the current tree where there is
   none.
-  - **`tree init` and `tree add` do not make current a tree that is for another platform**
-    than the machine's, `--empty` or not, and say so in one note, which names
-    `ops tree switch NAME`. The line for the `PATH` is not said of it. `tree init` says
-    whether the tree is the current one as `current`. `tree switch` is not changed: it warns
-    of a tree that has no `ops` in it, and of nothing else. `apply` and `tree upgrade`, which
-    make or register a tree too, still make it current where there is none, whatever it is
-    for.
+  - **Nothing that makes or registers a tree makes current one that is for another platform**
+    than the machine's: `tree init`, `--empty` or not, `tree add`, `apply` for a tree it
+    creates, and `tree upgrade`. Each says so in the same note, which names
+    `ops tree switch NAME`, and the line for the `PATH` is not said of it. `tree init` says
+    whether the tree is the current one as `current`. `apply` and `tree upgrade` say what
+    was changed, and nothing of the registry, so they have no such key. `tree switch` is not
+    changed: it warns of a tree that has no `ops` in it, and of nothing else.
+  - **`setup.sh` makes the tree it made current itself,** with `tree switch`, after `apply`:
+    so a tree it makes for another platform, which only a Treefile of the user's says, is
+    made current on purpose where the script has an `ops` it can run, as it was. Where the
+    script keeps the user's registry out of it, the note is not passed on, as the line for
+    the `PATH` is not.
 - **`tree init` makes a tree that is ready to use,** and `tree init --empty` one with nothing
   in it.
   - **Ready** is with the default repository and with `ops` itself installed from it. The
@@ -3011,8 +3016,8 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
     person, to the byte. Its JSON has the same keys as a tree that is made ready has, as
     every command's does, with `repository` and `installed` `null`.
   - **The tests of `ops` reach no network,** so a build that is made to be tested reads
-    `OPS_TEST_DNS`: a file of TXT record sets, as JSON, that `tree init` takes for DNS. A
-    release build has none of it, and there is no option for it.
+    `OPS_TEST_DNS`: a file of TXT record sets, as JSON, that `tree init` and `tree upgrade`
+    take for DNS. A release build has none of it, and there is no option for it.
 - **Signing keys** are the user's, in the user's key store, and never a tree's. An archive is
   signed with the key of the publisher its header names.
 - **What is built** takes what is in `dist` beside its Opkgfile, laid out as it is to be in a

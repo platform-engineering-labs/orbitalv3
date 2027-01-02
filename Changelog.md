@@ -3,7 +3,7 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
-## Unreleased
+## v0.20.0 - 2027-01-02
 
 Changed:
 
@@ -24,8 +24,8 @@ Changed:
   tree that is made ready: `current`, and `repository` and `installed`, which are `null`. A
   script that makes a tree to publish from, or to fill itself, wants `--empty`.
 - **A tree for another platform than the machine's is no longer made the current tree** by
-  `ops tree init`, with `--empty` or without, or by `ops tree add`, even where no tree is
-  current: it is registered, and a note says so and names `ops tree switch NAME`, in the
+  `ops tree init`, with `--empty` or without, by `ops tree add`, by `ops apply` where it
+  creates the tree, or by `ops tree upgrade`, even where no tree is current: it is registered, and a note says so and names `ops tree switch NAME`, in the
   place of the line for the `PATH`. Its programs are not ones the machine runs, and the
   current tree is what is run by name. `ops tree switch` is as it was.
 

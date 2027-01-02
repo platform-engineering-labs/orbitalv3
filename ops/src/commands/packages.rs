@@ -129,8 +129,15 @@ pub(super) fn no_conflict(cli: &Cli) -> Result<()> {
 
 /// Register a tree that was just created, under the name that was given or
 /// the first of `default`, `default-2`, … that is free, and make it current
-/// where no tree is. Failing to is said, and stops nothing: the tree is there.
-pub(super) fn register(out: &Out, root: &std::path::Path, name: Option<&str>) -> Result<()> {
+/// where no tree is and it is for this machine, as `tree init` does: one
+/// for another platform is registered and not made current, which is said.
+/// Failing to is said, and stops nothing: the tree is there.
+pub(super) fn register(
+    out: &Out,
+    root: &std::path::Path,
+    name: Option<&str>,
+    platform: Platform,
+) -> Result<()> {
     let mut registry = super::trees::registry()?;
     if registry.find(root)?.is_some() {
         return Ok(());
@@ -144,10 +151,7 @@ pub(super) fn register(out: &Out, root: &std::path::Path, name: Option<&str>) ->
         let candidate: orbital::Name = parse(&candidate)?;
         match registry.add(&candidate, root) {
             Ok(()) => {
-                if registry.current()?.is_none() {
-                    registry.switch(&candidate)?;
-                }
-                super::trees::say_path(out);
+                super::trees::settle_current(out, &mut registry, &candidate, platform)?;
                 return Ok(());
             }
             Err(orbital::Error::TreeExists(_)) => continue,
@@ -246,7 +250,8 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
             // A tree that was just created is registered, as `tree init` does.
             // The registry is the user's: what sudo runs registers nothing.
             if created && !on_behalf() {
-                register(out, orbital.path(), name.as_deref())?;
+                let platform = orbital.tree().config().platform;
+                register(out, orbital.path(), name.as_deref(), platform)?;
             }
             // what the repositories have is fetched before anything is planned
             refreshed(out, &mut orbital)?;
