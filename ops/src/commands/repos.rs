@@ -170,7 +170,7 @@ pub fn run(cli: &Cli, out: &Out) -> Result<()> {
     }
 }
 
-fn entry_json(entry: &TrustEntry) -> Value {
+pub(super) fn entry_json(entry: &TrustEntry) -> Value {
     json!({
         "repository": entry.repository().to_string(),
         "address": entry.address.to_string(),

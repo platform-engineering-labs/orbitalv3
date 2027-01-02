@@ -179,7 +179,7 @@ jobs:
         run: |
           ops="out/ops-${VERSION#v}-linux-x8664"
           chmod 755 "$ops"
-          "$ops" tree init release "$RUNNER_TEMP/tree"
+          "$ops" tree init release "$RUNNER_TEMP/tree" --empty
           "$ops" repo add "$REPOSITORY" --publish "$REPOSITORY_PUBLISH" --channel "$CHANNEL"
           "$ops" publish out/*.opkg --channel "$CHANNEL"
           "$ops" repo verify

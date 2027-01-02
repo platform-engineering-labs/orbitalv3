@@ -53,6 +53,8 @@ These are decided. Each is placed in a layer below.
    - **The default repositories are added when a tree is initialised.** Superseded
      2026-12-24: `ops tree init` makes a tree with no repository, and a tree is given its
      repositories by `ops apply` and a Treefile, which is how `setup.sh` makes one. See layer 9.
+     Changed again 2027-01-02: `ops tree init` gives a new tree the default repository and
+     installs `ops` in it, and `--empty` makes one with none.
 7. **Channels are layered again.** A repository is used with a list of channels, not a single one.
    A tree following `dev` and `stable` sees the packages of both, so the dependencies of a
    development build do not have to be published to the `dev` channel as well.
@@ -1128,7 +1130,9 @@ Work in opki and opki-go, not in orbital (change 4).
     after that the list is changed only by what the user asks. As built: `ops tree init`
     makes a tree with no repository, and `ops` has no default of its own. A tree's
     repositories are added with `ops repo add`, or are a Treefile's, which `ops apply` makes
-    the trust list be each time it is applied.
+    the trust list be each time it is applied. Changed 2027-01-02: `ops tree init` adds the
+    default repository, `platform.engineering/pel`, when it makes a tree, unless `--empty` is
+    said, and `ops` has the default in one place.
   - **The library has no repository of its own.** The defaults were to be `ops`'s, handed in
     when a tree is made. As built, the default is `setup.sh`'s, in the Treefile it gives a
     new tree.
@@ -1439,6 +1443,11 @@ for S3 uses what the machine has, or nothing.
     a repository after: it makes the tree with `ops apply` and a Treefile, which has the
     repositories. `ops tree init` still makes a tree with none, and what it should do is not
     decided.
+  - **Decided 2027-01-02** (the user's decision), and built. `ops tree init NAME PATH` makes
+    a tree that is ready: it has the default repository, `platform.engineering/pel` by its
+    short name on the channel `stable`, and `platform.engineering/orbital` installed, for the
+    tree's platform. `--empty` makes the tree with neither, as `tree init` did. It records no
+    intent, and is all or nothing: see "The command line" in Design.md.
 - **`setup.sh`** (decided 2026-12-21) is one of the release artifacts of `ops`. It:
   1. Fetches the signature records at `ops._sig._opki.<authority>`, with `curl` over
      DNS-over-HTTPS to a resolver that validates DNSSEC, and accepts the answer only when the
@@ -2330,6 +2339,17 @@ through it, and each says only what its file may read.
     `sh` or for the Ion shell, that is made for one Treefile and so has its properties as its
     own options, with what the Treefile says of each as its help. That would take the place
     of teaching one script every Treefile. Not designed.
+- **`ops tree init` and the setup script as one path** (to look at again, 2027-01-02, the
+  user's decision to leave them apart for now). Both make a tree with the default repository
+  and `ops` in it, and they do it two ways. `ops tree init` adds the repository and installs
+  the package, as `ops repo add` and `ops install` would, and records no intent. `setup.sh`
+  applies a Treefile that says the same repository and package, and the tree keeps it as its
+  intent. To look at again:
+  - **Whether `ops tree init` should make a tree exactly as the script does,** by applying
+    the same Treefile and recording its intent, so that the script could call
+    `ops tree init` and the two are one path.
+  - **What differs today as a result:** `ops apply` with no Treefile, on a tree the script
+    made, replays its Treefile; on a tree `ops tree init` made it says there is no intent.
 
 ## Still to decide
 

@@ -132,10 +132,23 @@ ops transaction reverse <id>     # undo what a transaction did
 environment variable.
 
 ```sh
-ops tree init work ~/work-tree   # create a tree and register it under a name
+ops tree init work ~/work-tree   # create a tree that is ready to use, and register it under a name
 ops tree list
 ops tree switch work             # make it the current tree: its bin directory is on your PATH
 ```
+
+`ops tree init` makes a tree that is ready to use: it has the repository
+`platform.engineering/pel`, on the channel `stable`, and the `orbital` package, which is `ops`
+itself, installed from it. That needs the network, and if any of it fails no tree is made. To
+make a tree with no repository and no package, which reaches nothing, say `--empty`:
+
+```sh
+ops tree init bare ~/bare-tree --empty
+```
+
+A tree made for another platform, with `--os` and `--arch`, gets that platform's `ops`, which
+this machine cannot run. So it is registered and is not made the current tree, with or without
+`--empty`: `ops tree switch NAME` makes it current if that is what you want.
 
 ### Repositories
 

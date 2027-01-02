@@ -9,11 +9,19 @@ use crate::{
 };
 use orbital::{
     Name, Platform,
-    engine::{Orbital, foundation::on_behalf},
-    tree::{CURRENT, Registry, TreeConfig, tree_of, user_dir},
+    engine::{Applied, Online, Open, Orbital, Proposal, RepositoryRecords, foundation::on_behalf},
+    repository::RepositoryName,
+    tree::{
+        CURRENT, DATA_DIR, Registry, Remote, Security, TreeConfig, TrustEntry, remove_files,
+        repository_records, tree_of, user_dir,
+    },
 };
 use serde_json::json;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 /// The user's registry. The first time it is asked for, it adopts the tree
 /// ops is in, where it is in one: that tree is in it, as `default`, and is
@@ -46,6 +54,35 @@ pub(super) fn say_path(out: &Out) {
             bin.display()
         ));
     }
+}
+
+/// Make a tree that was just registered the current one, where there is
+/// none and the tree is for this machine, and say the line for the `PATH`.
+/// A tree for another platform is never made current by being made or
+/// registered: its programs, `ops` among them, are not ones this machine
+/// runs, and the current tree is what is run by name. That is said, with
+/// how it is made current on purpose. Gives whether the tree is the
+/// current one.
+fn settle_current(
+    out: &Out,
+    registry: &mut Registry,
+    name: &Name,
+    platform: Platform,
+) -> Result<bool> {
+    let machine = Platform::current();
+    let foreign = machine != Some(platform);
+    if !foreign && registry.current()?.is_none() {
+        registry.switch(name)?;
+    }
+    let current = registry.current()?.is_some_and(|tree| tree.name == *name);
+    match foreign && !current {
+        true => out.notice(&format!(
+            "tree {name} is for {platform}, and this machine is {}, so it was not made the current tree. To make it the current tree anyway, run `ops tree switch {name}`",
+            machine.map_or_else(|| "not a platform Orbital supports".to_string(), |machine| machine.to_string()),
+        )),
+        false => say_path(out),
+    }
+    Ok(current)
 }
 
 /// A number of things, with the word for them.
@@ -94,11 +131,231 @@ fn issues_text<'a>(
     }
 }
 
+/// DNS as a file says it, for the tests of `ops`, which reach no network:
+/// the record sets of a zone, as JSON, each a `name`, a `ttl` and its
+/// `values`. A name the file does not have is absent. It is in a build
+/// that is made to be tested and in no other: a release has none of it.
+#[cfg(debug_assertions)]
+mod standin {
+    use orbital::opki::dns::{Lookup, TxtAnswer, TxtRrset};
+    use std::{collections::BTreeMap, future::Future, pin::Pin};
+
+    /// The variable that names the file.
+    pub const VARIABLE: &str = "OPS_TEST_DNS";
+
+    pub struct Zone(BTreeMap<String, TxtRrset>);
+
+    impl Zone {
+        pub fn read(file: &std::path::Path) -> crate::Result<Zone> {
+            let sets: Vec<TxtRrset> = serde_json::from_slice(&std::fs::read(file)?)
+                .map_err(|error| crate::Failure::Usage(format!("{VARIABLE}: {error}")))?;
+            Ok(Zone(
+                sets.into_iter()
+                    .map(|set| (set.name.clone(), set))
+                    .collect(),
+            ))
+        }
+    }
+
+    impl Lookup for Zone {
+        fn txt<'a>(
+            &'a self,
+            name: &'a str,
+        ) -> Pin<Box<dyn Future<Output = orbital::opki::Result<TxtAnswer>> + Send + 'a>> {
+            Box::pin(async move {
+                Ok(match self.0.get(name) {
+                    Some(set) => TxtAnswer::Records {
+                        values: set.values.clone(),
+                        ttl: set.ttl,
+                    },
+                    None => TxtAnswer::Absent { ttl: 300 },
+                })
+            })
+        }
+    }
+}
+
+/// What reaches outside a tree that is made ready: DNS, and a repository
+/// where its address says.
+fn reach() -> Result<Box<dyn Remote>> {
+    #[cfg(debug_assertions)]
+    if let Some(file) = std::env::var_os(standin::VARIABLE) {
+        let zone = standin::Zone::read(Path::new(&file))?;
+        return Ok(Box::new(Online::with_lookup(zone)?));
+    }
+    Ok(Box::new(Online::new()?))
+}
+
+/// What a tree that was made ready was given: the default repository, as
+/// the tree has it, and what installing `ops` in it did.
+struct Given {
+    entry: TrustEntry,
+    proposal: Proposal,
+    applied: Applied,
+}
+
+/// What a tree that is made ready is opened with: the default repository,
+/// found by its short name now, before anything is made or destroyed to
+/// make room, and what reaches it. With it are the records that were
+/// looked up, which the tree is given so that it does not look them up
+/// again.
+fn with_default(cli: &Cli, out: &Out, open: Open) -> Result<(Open, RepositoryRecords)> {
+    let name: RepositoryName = parse(cli::DEFAULT_REPOSITORY)?;
+    let offline = matches!(cli.security, Some(cli::SecurityArg::Offline));
+    if offline {
+        return Err(orbital::Error::InvalidRequest(
+            name.to_string(),
+            "the default repository is found by looking up where it is, which is not done with the security `offline`",
+        )
+        .into());
+    }
+    let remote = reach()?;
+    let found = repository_records(&*remote, &name.publisher)?;
+    let address = orbital::repository::find(&name, &found)?;
+    let entry = TrustEntry::named(address, [parse(cli::DEFAULT_CHANNEL)?].into());
+    let open = open
+        .remote(remote)
+        .managed_repositories(vec![entry])
+        .chooser(crate::prompt::Ask {
+            interactive: out.is_interactive(),
+        });
+    let open = match cli.security {
+        Some(cli::SecurityArg::Default) => open.security(Security::Default),
+        _ => open,
+    };
+    let open = match out.is_json() {
+        true => open,
+        false => open.progress(crate::progress::Shown::new(out)),
+    };
+    Ok((open, RepositoryRecords::from([(name.publisher, found)])))
+}
+
+/// Make ready a tree that was just made with the default repository:
+/// refresh it, and install `ops` in it, as `ops install` would, with
+/// nothing asked. No intent is recorded: no Treefile is applied.
+fn furnish(out: &Out, orbital: &mut Orbital) -> Result<Given> {
+    let report = orbital.refresh()?;
+    // a repository that cannot be read stops this, as it does not stop a
+    // refresh: there is nothing else to install from
+    if let Some((repository, error)) = report.failures().next() {
+        return Err(crate::Failure::Met {
+            code: pelz::Code::code(error),
+            message: format!("failed to refresh {repository}: {error}"),
+            hint: None,
+        });
+    }
+    let proposal = orbital.propose_install(&[parse(cli::DEFAULT_PACKAGE)?])?;
+    super::show_change(out, &proposal);
+    let applied = orbital.apply(&proposal)?;
+    let name: RepositoryName = parse(cli::DEFAULT_REPOSITORY)?;
+    let entry = orbital
+        .repositories()?
+        .into_iter()
+        .find(|entry| entry.repository() == name)
+        .ok_or_else(|| orbital::Error::NoSuchRepository(name.to_string()))?;
+    Ok(Given {
+        entry,
+        proposal,
+        applied,
+    })
+}
+
+/// The directories that making a tree at `path` would make: `path` and
+/// those above it that are not there, the lowest first.
+fn missing(path: &Path) -> Vec<PathBuf> {
+    path.ancestors()
+        .take_while(|at| !at.as_os_str().is_empty() && at.symlink_metadata().is_err())
+        .map(Path::to_path_buf)
+        .collect()
+}
+
+/// What is in a tree's directory beside the tree's own: `None` where it
+/// cannot be read.
+fn beside(root: &Path) -> Option<BTreeSet<OsString>> {
+    let mut names = BTreeSet::new();
+    for entry in std::fs::read_dir(root).ok()? {
+        let name = entry.ok()?.file_name();
+        if name != DATA_DIR {
+            names.insert(name);
+        }
+    }
+    Some(names)
+}
+
+/// Take away a tree that was just made and could not be made ready, and
+/// nothing that was there before it: the files of what was installed, the
+/// tree's own directory, whatever else has come to be in the tree's
+/// directory since it was made, which `held` is what it had then, and the
+/// directories that were made to put it in, `made`, where they are empty.
+/// A directory that was there before stays, empty or not.
+fn unmake(
+    orbital: Orbital,
+    held: Option<&BTreeSet<OsString>>,
+    made: &[PathBuf],
+) -> std::result::Result<(), orbital::Error> {
+    let root = orbital.path().to_path_buf();
+    {
+        let state = orbital.tree().state()?;
+        for package in state.installed()? {
+            if let Some(record) = state.get(&package.header().package_name())? {
+                remove_files(&root, &record.manifest, &mut |_| Ok(false))?;
+            }
+        }
+    }
+    let data = orbital.tree().data_dir();
+    // the tree's lock is given up before what it is in is deleted
+    drop(orbital);
+    std::fs::remove_dir_all(&data)?;
+    // what an operation that failed wrote is in no record
+    if let Some(held) = held {
+        for entry in std::fs::read_dir(&root)? {
+            let entry = entry?;
+            if held.contains(&entry.file_name()) {
+                continue;
+            }
+            match entry.file_type()?.is_dir() {
+                true => std::fs::remove_dir_all(entry.path())?,
+                false => std::fs::remove_file(entry.path())?,
+            }
+        }
+    }
+    for dir in made {
+        if std::fs::remove_dir(dir).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// What went wrong making a tree ready, with what `ops` says is to be
+/// done about it: the tree can be made with nothing in it.
+fn unmade(failure: crate::Failure, left: Option<&Path>) -> crate::Failure {
+    use crate::Failure;
+    let hint = match left {
+        None => "no tree was created: run it again with `--empty` to create a tree with no repository and no package, which needs no network".to_string(),
+        Some(root) => format!(
+            "what was created could not all be removed: delete what is left at {}, or run it again with `--empty` to create a tree with no repository and no package",
+            root.display()
+        ),
+    };
+    match failure {
+        Failure::Orbital(error) | Failure::Hinted(error, _) => Failure::Hinted(error, hint),
+        Failure::Usage(why) | Failure::Advised(why, _) => Failure::Advised(why, hint),
+        Failure::Met { code, message, .. } => Failure::Met {
+            code,
+            message,
+            hint: Some(hint),
+        },
+        other => other,
+    }
+}
+
 pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
     match command {
         cli::Tree::Init {
             name,
             path,
+            empty,
             os,
             arch,
             force,
@@ -144,6 +401,15 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 }
             }
             let mut open = Orbital::at(path).switch_user();
+            // A tree that is made ready has the default repository, which
+            // is found first: where it is not, nothing is made, and no tree
+            // is destroyed to make room.
+            let mut records = None;
+            if !*empty {
+                let (with, found) =
+                    with_default(cli, out, open).map_err(|failure| unmade(failure, None))?;
+                (open, records) = (with, Some(found));
+            }
             if *force {
                 // asked only where there is a tree to destroy
                 if open.ready() {
@@ -155,34 +421,101 @@ pub fn run(cli: &Cli, out: &Out, command: &cli::Tree) -> Result<()> {
                 }
                 open = open.force();
             }
-            let orbital = open.init(&config)?;
+            // what making the tree makes, for one that cannot be made ready
+            let made = match empty {
+                true => Vec::new(),
+                false => missing(path),
+            };
+            let mut orbital = open.init(&config)?;
             let root = orbital.path().to_path_buf();
-            drop(orbital);
+            let given = match records {
+                None => {
+                    drop(orbital);
+                    None
+                }
+                // all of it, or no tree: one that cannot be made ready is
+                // taken away, and the error is the one that was met
+                Some(records) => {
+                    let held = beside(&root);
+                    orbital.tree().set_repository_records(records);
+                    match furnish(out, &mut orbital) {
+                        Ok(given) => Some(given),
+                        Err(failure) => {
+                            crate::progress::settle();
+                            return Err(match unmake(orbital, held.as_ref(), &made) {
+                                Ok(()) => unmade(failure, None),
+                                Err(error) => {
+                                    out.warning(&format!(
+                                        "the tree at {} could not be removed: {error}",
+                                        root.display()
+                                    ));
+                                    unmade(failure, Some(&root))
+                                }
+                            });
+                        }
+                    }
+                }
+            };
+            // to a person, what installing did: a program has it with the rest
+            if let (Some(given), false) = (&given, out.is_json()) {
+                out.say(serde_json::Value::Null, |out| {
+                    super::applied_text(out, &given.applied)
+                });
+            }
             // the registry is of who asked: what sudo runs for them makes the
             // tree, and registers nothing
+            let mut current = false;
             if !on_behalf() {
                 let mut registry = registry()?;
                 // one that was there under the name, and was made over, is the same
                 if registry.find(&root)?.is_none() {
                     registry.add(&name, &root)?;
                 }
-                if registry.current()?.is_none() {
-                    registry.switch(&name)?;
-                }
-                say_path(out);
+                current = settle_current(out, &mut registry, &name, platform)?;
             }
-            out.did(
-                json!({"name": name.to_string(), "path": root.display().to_string(), "platform": platform.to_string()}),
-                |out| format!("Created tree {} at {} ({platform})",out.name(name.as_str()), root.display()),
-            );
+            // the same keys, whatever was made: one that was made empty has
+            // no repository, and nothing was installed in it
+            let mut value = json!({
+                "name": name.to_string(),
+                "path": root.display().to_string(),
+                "platform": platform.to_string(),
+                "current": current,
+                "repository": null,
+                "installed": null,
+            });
+            if let Some(given) = &given {
+                value["repository"] = super::repos::entry_json(&given.entry);
+                value["installed"] = super::applied_json(&given.proposal, &given.applied);
+            }
+            out.did(value, |out| {
+                format!(
+                    "Created tree {} at {} ({platform})",
+                    out.name(name.as_str()),
+                    root.display()
+                )
+            });
             Ok(())
         }
         cli::Tree::Add { name, path } => {
             let name: Name = parse(name)?;
             let mut registry = registry()?;
             registry.add(&name, path)?;
-            if registry.current()?.is_none() {
-                registry.switch(&name)?;
+            // a tree that cannot be read to say what it is for is taken to
+            // be for this machine, as it was
+            let platform = Orbital::at(path)
+                .open()
+                .ok()
+                .map(|orbital| orbital.tree().config().platform)
+                .or_else(Platform::current);
+            match platform {
+                Some(platform) => {
+                    settle_current(out, &mut registry, &name, platform)?;
+                }
+                None => {
+                    if registry.current()?.is_none() {
+                        registry.switch(&name)?;
+                    }
+                }
             }
             out.did(json!({"name": name.to_string()}), |out| {
                 format!("Registered tree {}", out.name(name.as_str()))

@@ -3,6 +3,32 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## Unreleased
+
+Changed:
+
+- **`ops tree init NAME PATH` now does more: it makes a tree that is ready to use.** The tree
+  is given the repository `platform.engineering/pel`, by its short name and on the channel
+  `stable`, and the package `platform.engineering/orbital`, which is `ops` itself, is
+  installed in it: the newest the repository has for the tree's platform, so `--os` and
+  `--arch` are honoured. It says what `ops install` says, and then what it always said;
+  with `--json` it is one value, which has `current`, `repository` and `installed` beside
+  `name`, `path` and `platform`. Nothing is asked, and no intent is recorded: it is a repository added and a
+  package installed, and no Treefile applied. It needs the network. If the repository cannot
+  be found or read, or the package cannot be installed, no tree is left and nothing is
+  registered, and the hint names `--empty`. The repository is found before anything is made,
+  so with `--force` a tree that is there is not destroyed for one that could not be found.
+- **`ops tree init NAME PATH --empty` is what `ops tree init NAME PATH` did:** a tree with no
+  repository and no package, which reaches nothing. For this machine's platform it says to a
+  person what it said, to the byte. Its JSON has three keys more than it had, the same as a
+  tree that is made ready: `current`, and `repository` and `installed`, which are `null`. A
+  script that makes a tree to publish from, or to fill itself, wants `--empty`.
+- **A tree for another platform than the machine's is no longer made the current tree** by
+  `ops tree init`, with `--empty` or without, or by `ops tree add`, even where no tree is
+  current: it is registered, and a note says so and names `ops tree switch NAME`, in the
+  place of the line for the `PATH`. Its programs are not ones the machine runs, and the
+  current tree is what is run by name. `ops tree switch` is as it was.
+
 ## v0.19.0 - 2027-01-02
 
 Changed:

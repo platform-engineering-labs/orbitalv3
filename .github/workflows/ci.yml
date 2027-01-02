@@ -92,7 +92,7 @@ jobs:
           cargo build -p ops
           docker run --rm --cpus 1.5 --memory 512m \
             -v "$PWD/target/debug/ops:/usr/local/bin/ops:ro" ubuntu:24.04 sh -euc '
-              ops tree init held /tree >/dev/null
+              ops tree init held /tree --empty >/dev/null
               ops --tree /tree cfg show sys
               test "$(ops --tree /tree cfg show sys.cores_limit)" = 1.5
               test "$(ops --tree /tree cfg show sys.cores_usable)" = 1
@@ -101,7 +101,7 @@ jobs:
               test "$(ops --tree /tree cfg show sys.cores)" -ge 2
             '
           # and on the machine itself, which is held to nothing
-          target/debug/ops tree init free "$RUNNER_TEMP/free" >/dev/null
+          target/debug/ops tree init free "$RUNNER_TEMP/free" --empty >/dev/null
           ! target/debug/ops --tree "$RUNNER_TEMP/free" cfg show sys.cores_limit
           test "$(target/debug/ops --tree "$RUNNER_TEMP/free" cfg show sys.cores)" -ge 1
 

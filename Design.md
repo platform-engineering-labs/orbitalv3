@@ -1121,6 +1121,11 @@ written as it is built.
   made.
   - **The user is told to put it on their `PATH`** where it is not there: when a tree is made,
     when one is made current, and by `setup.sh`. What is said is the line to add.
+    - **A tree for another platform than the machine's is not made current by being made or
+      registered,** whether or not a tree is current: what is run by name is the current
+      tree's, and its programs, `ops` among them, are not ones this machine runs. That is
+      said in the place of the line for the `PATH`, with how it is made current on purpose:
+      `tree switch`, which makes current whatever tree it is told, as it always did.
   - **A tree with no `ops` in it can be made current,** and that is said when it is: `ops` is
     then no longer run by its name, and is run by its path to make another tree current.
 - **A path is kept as the one path of its directory:** from the root, with symlinks followed. So
@@ -2952,7 +2957,62 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
   `repo add` takes it for the count the entry is to say. The library has pruning and deleting
   what is unlisted as two functions.
 - **What makes a tree** registers it under a name, and makes it the current tree where there is
-  none. A new tree has no repositories until one is added.
+  none.
+  - **`tree init` and `tree add` do not make current a tree that is for another platform**
+    than the machine's, `--empty` or not, and say so in one note, which names
+    `ops tree switch NAME`. The line for the `PATH` is not said of it. `tree init` says
+    whether the tree is the current one as `current`. `tree switch` is not changed: it warns
+    of a tree that has no `ops` in it, and of nothing else. `apply` and `tree upgrade`, which
+    make or register a tree too, still make it current where there is none, whatever it is
+    for.
+- **`tree init` makes a tree that is ready to use,** and `tree init --empty` one with nothing
+  in it.
+  - **Ready** is with the default repository and with `ops` itself installed from it. The
+    repository is `platform.engineering/pel`, added by its shorthand, so that it is found by
+    its publisher's records and the tree follows it, on the channel `stable`. The package is
+    `platform.engineering/orbital`, the newest the repository has for the tree's platform.
+    These three are what `setup.sh` gives the tree it makes, and `ops` says them in one place.
+  - **The tree's platform is the one `--os` and `--arch` say,** and the package is that
+    platform's: installing runs nothing, so a tree for another platform is made ready on
+    this machine as one for this machine is. The `ops` in it is not one this machine runs,
+    so the tree is not made the current one: see "What makes a tree" above.
+  - **No intent is recorded.** It is a repository added and a package installed, as
+    `repo add`, `refresh` and `install` would do, in one transaction that is reversed as any
+    is. It is not a Treefile applied: `setup.sh` applies one, and the tree it makes has that
+    as its intent. So `ops apply` with no Treefile has nothing to apply on a tree that
+    `tree init` made.
+  - **Nothing is asked:** the command was asked to do this. `--force` still asks before a
+    tree that is there is destroyed.
+  - **All of it, or no tree.** Where the repository is, is looked up before anything is made,
+    and before a tree that is there is destroyed for `--force`: one that is not found, or
+    the security `offline`, which looks nothing up, stops it with nothing touched. What fails
+    after that, the refresh or the install, has the tree taken away again, and nothing is
+    registered: a name is registered only for a tree that was made ready. A repository that
+    cannot be refreshed stops it, though it does not stop a `refresh`: the error is the one
+    the refresh kept, with its code.
+    - **What is taken away is what the command made, and no more:** the files of what was
+      installed, the tree's own directory, whatever else has come to be in the tree's
+      directory since the tree was made, and the directories that were made to put the tree
+      in, each only where it is empty. A directory that was there before stays, with what it
+      had.
+    - **With `--force`, the tree that was there is gone,** as was asked and confirmed: what
+      no package put in its directory stays, and the registry is as it was, so the name it
+      had is still its directory's, and the command run again makes the tree under it.
+    - **The error is the one that was met,** with its own code. Its hint is `ops`'s: that no
+      tree was created, and that `--empty` creates one and needs no network.
+  - **What is said** is what `install` says, the progress and the change, then the line
+    `tree init` always said, and the line for the `PATH` where it is said. With `--json` it is
+    one value: `name`, `path` and `platform`, as always, with `current`, whether the tree is
+    the current one, `repository`, which is the entry as `repo add` says one, and
+    `installed`, which is what `install` says.
+  - **`--empty` makes a tree with no repository and no package,** and reaches nothing: it
+    has no repositories until one is added. It is what `tree init` did before it made a tree
+    ready: for this machine's platform it makes the same files and says the same to a
+    person, to the byte. Its JSON has the same keys as a tree that is made ready has, as
+    every command's does, with `repository` and `installed` `null`.
+  - **The tests of `ops` reach no network,** so a build that is made to be tested reads
+    `OPS_TEST_DNS`: a file of TXT record sets, as JSON, that `tree init` takes for DNS. A
+    release build has none of it, and there is no option for it.
 - **Signing keys** are the user's, in the user's key store, and never a tree's. An archive is
   signed with the key of the publisher its header names.
 - **What is built** takes what is in `dist` beside its Opkgfile, laid out as it is to be in a

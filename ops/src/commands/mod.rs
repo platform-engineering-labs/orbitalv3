@@ -481,6 +481,19 @@ fn show(out: &Out, proposal: &Proposal) {
     out.say(proposal_json(proposal), |out| proposal_text(out, proposal));
 }
 
+/// Show a person the change a proposal is, before it is applied: a program
+/// is told it once, with what applying it did.
+fn show_change(out: &Out, proposal: &Proposal) {
+    if !out.is_json() {
+        crate::progress::settle();
+        // set off from what was said of getting ready, where anything was
+        if out.is_rich() && crate::progress::said() {
+            println!();
+        }
+        println!("{}", proposal_text(out, proposal));
+    }
+}
+
 /// Show a proposal, ask, and apply it.
 fn carry_out(cli: &Cli, out: &Out, orbital: &mut Orbital, proposal: &Proposal) -> Result<()> {
     if proposal.is_noop() {
@@ -493,14 +506,7 @@ fn carry_out(cli: &Cli, out: &Out, orbital: &mut Orbital, proposal: &Proposal) -
         say_configured(out);
         return Ok(());
     }
-    if !out.is_json() {
-        crate::progress::settle();
-        // set off from what was said of getting ready, where anything was
-        if out.is_rich() && crate::progress::said() {
-            println!();
-        }
-        println!("{}", proposal_text(out, proposal));
-    }
+    show_change(out, proposal);
     confirm(out, cli.yes, "Proceed?")?;
     let applied = orbital.apply(proposal)?;
     // What was applied stays applied where configuring fails: that is said
@@ -524,6 +530,14 @@ fn say_configured(out: &Out) {
 
 /// Say what was applied.
 fn done(out: &Out, proposal: &Proposal, applied: &Applied) {
+    out.say(applied_json(proposal, applied), |out| {
+        applied_text(out, applied)
+    });
+}
+
+/// What was applied, as a program reads it: the proposal, the transaction
+/// that did it, and what was marked.
+fn applied_json(proposal: &Proposal, applied: &Applied) -> Value {
     let mut value = proposal_json(proposal);
     value["transaction"] = match &applied.transaction {
         Some(id) => json!(id.to_string()),
@@ -534,7 +548,12 @@ fn done(out: &Out, proposal: &Proposal, applied: &Applied) {
         .iter()
         .map(|mark| json!({"package": mark.name.to_string(), "requested": mark.requested}))
         .collect();
-    out.say(value, |out| match (&applied.transaction, out.is_rich()) {
+    value
+}
+
+/// What was applied, as a person reads it.
+fn applied_text(out: &Out, applied: &Applied) -> String {
+    match (&applied.transaction, out.is_rich()) {
         (Some(id), true) => {
             let mut lines = result(out, &applied.changes());
             lines.push(String::new());
@@ -548,7 +567,7 @@ fn done(out: &Out, proposal: &Proposal, applied: &Applied) {
         (None, true) => format!("{} Done", out.mark(Mark::Ok)),
         (Some(id), false) => format!("{} transaction {id}", out.good("Done:")),
         (None, false) => out.good("Done"),
-    });
+    }
 }
 
 /// Parse what a command was given, or say what is wrong with it.

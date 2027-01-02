@@ -14,12 +14,19 @@ struct Ran {
 }
 
 fn ops(home: &Path, args: &[&str]) -> Ran {
+    ops_with(home, &[], args)
+}
+
+/// `ops`, with more in its environment.
+fn ops_with(home: &Path, more: &[(&str, &str)], args: &[&str]) -> Ran {
     let output = Command::new(env!("CARGO_BIN_EXE_ops"))
         .args(args)
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env_remove("OPS_TREE")
+        .env_remove("OPS_TEST_DNS")
         .env("NO_COLOR", "1")
+        .envs(more.iter().copied())
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
@@ -164,6 +171,25 @@ fn help_is_laid_out_under_headings_and_is_plain_to_a_pipe() {
     assert_eq!(help(&["repo", "add", "-h"], false), add);
 }
 
+/// Make a tree the current one on purpose: one that was made for another
+/// platform than the machine's is not made current by being made.
+fn switch(home: &Path, name: &str) {
+    let ran = ops(home, &["tree", "switch", name]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+}
+
+/// This machine's platform, and one it is not.
+fn platforms() -> ((&'static str, &'static str), (&'static str, &'static str)) {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    };
+    match std::env::consts::ARCH {
+        "aarch64" => ((os, "arm64"), ("linux", "x8664")),
+        _ => ((os, "x8664"), ("linux", "arm64")),
+    }
+}
+
 fn json(ran: &Ran) -> Value {
     serde_json::from_str(ran.out.trim()).unwrap_or_else(|_| panic!("not JSON: {}", ran.out))
 }
@@ -178,7 +204,7 @@ fn a_tree_is_made_listed_switched_to_and_destroyed() {
     let made = ops(
         home.path(),
         &[
-            "tree", "init", "one", one, "--os", "linux", "--arch", "arm64",
+            "tree", "init", "--empty", "one", one, "--os", "linux", "--arch", "arm64",
         ],
     );
     assert_eq!(made.code, 0, "{}", made.err);
@@ -187,14 +213,16 @@ fn a_tree_is_made_listed_switched_to_and_destroyed() {
         ops(
             home.path(),
             &[
-                "tree", "init", "two", two, "--os", "linux", "--arch", "arm64"
+                "tree", "init", "--empty", "two", two, "--os", "linux", "--arch", "arm64"
             ]
         )
         .code,
         0
     );
 
-    // the first that is made is the current one
+    // the first that is made is the current one, where it is for this
+    // machine: these are for one platform wherever the tests run
+    switch(home.path(), "one");
     let listed = json(&ops(home.path(), &["--json", "tree", "list"]));
     let trees = listed["trees"].as_array().unwrap();
     assert_eq!(trees.len(), 2);
@@ -289,6 +317,7 @@ fn a_tree_is_made_listed_switched_to_and_destroyed() {
             &[
                 "tree",
                 "init",
+                "--empty",
                 "third",
                 third.to_str().unwrap(),
                 "--os",
@@ -329,6 +358,7 @@ fn an_empty_tree_is_read() {
         &[
             "tree",
             "init",
+            "--empty",
             "main",
             root.to_str().unwrap(),
             "--os",
@@ -338,6 +368,7 @@ fn an_empty_tree_is_read() {
         ],
     );
     assert_eq!(made.code, 0, "{}", made.err);
+    switch(home.path(), "main");
 
     assert_eq!(
         json(&ops(home.path(), &["--json", "list"]))["installed"],
@@ -430,6 +461,7 @@ fn what_goes_wrong_is_said_with_its_code() {
         &[
             "tree",
             "init",
+            "--empty",
             "main",
             root.to_str().unwrap(),
             "--os",
@@ -438,6 +470,7 @@ fn what_goes_wrong_is_said_with_its_code() {
             "arm64",
         ],
     );
+    switch(home.path(), "main");
     // a name that is no name
     let bad = ops(home.path(), &["--json", "info", "Not A Name"]);
     assert_eq!(bad.code, 1);
@@ -449,6 +482,7 @@ fn what_goes_wrong_is_said_with_its_code() {
             "--json",
             "tree",
             "init",
+            "--empty",
             "x",
             root.join("x").to_str().unwrap(),
             "--os",
@@ -636,6 +670,7 @@ fn a_package_is_built_signed_and_published() {
             &[
                 "tree",
                 "init",
+                "--empty",
                 "main",
                 &at("tree"),
                 "--os",
@@ -647,6 +682,7 @@ fn a_package_is_built_signed_and_published() {
         .code,
         0
     );
+    switch(home.path(), "main");
     let address = format!("file://{}", at("repo/a.example/main"));
     assert_eq!(
         ops(home.path(), &["repo", "add", &address, "-c", "stable"]).code,
@@ -998,6 +1034,7 @@ fn a_tree_of_the_old_orbital_is_upgraded_or_left_as_it_was() {
             &[
                 "tree",
                 "init",
+                "--empty",
                 "new",
                 &at("new"),
                 "--os",
@@ -1140,6 +1177,7 @@ fn ops_acts_on_the_tree_it_is_in() {
             &[
                 "tree",
                 "init",
+                "--empty",
                 "one",
                 one.to_str().unwrap(),
                 "--os",
@@ -1157,6 +1195,7 @@ fn ops_acts_on_the_tree_it_is_in() {
             &[
                 "tree",
                 "init",
+                "--empty",
                 "two",
                 two.to_str().unwrap(),
                 "--os",
@@ -1727,4 +1766,526 @@ packages {{}}
     );
     write("\n  /// Whether to print JSON.\n  json: Boolean = false\n");
     assert_eq!(json(&apply(&[]))["error"]["code"], "usage");
+}
+
+/// `tree init --empty` is what `tree init` was: a tree with no repository
+/// and no package. For this machine's platform what it says to a person is
+/// what it said, to the byte, and so is what it makes. To a program it has
+/// the keys that a tree made ready has.
+#[test]
+fn an_empty_tree_is_made_as_a_tree_was_made() {
+    let home = tempfile::tempdir().unwrap();
+    let at = |name: &str| home.path().join(name).to_str().unwrap().to_string();
+    let ((os, arch), _) = platforms();
+    let note = format!(
+        "note: the current tree's bin directory is not on your PATH. Add this line to your shell profile:\n  export PATH=\"{}:$PATH\"\n",
+        home.path().join(".config/orbital/current/bin").display()
+    );
+    // nothing is reached: the records there are none of would stop one that
+    // is made ready, as would the security
+    let nothing = at("nothing.json");
+    std::fs::write(&nothing, "[]").unwrap();
+    let made = ops_with(
+        home.path(),
+        &[("OPS_TEST_DNS", &nothing)],
+        &[
+            "--security",
+            "offline",
+            "tree",
+            "init",
+            "main",
+            &at("main"),
+            "--empty",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.err);
+    let created = format!("Created tree main at {} ({os}-{arch})\n", at("main"));
+    assert_eq!(made.out, created);
+    assert_eq!(made.err, note);
+    // to a program, every key a tree that is made ready has, and no note
+    let made = ops(
+        home.path(),
+        &["--json", "tree", "init", "other", &at("other"), "--empty"],
+    );
+    assert_eq!(made.err, "");
+    assert_eq!(
+        json(&made),
+        serde_json::json!({
+            "name": "other",
+            "path": at("other"),
+            "platform": format!("{os}-{arch}"),
+            "current": false,
+            "repository": null,
+            "installed": null,
+        })
+    );
+    for tree in ["main", "other"] {
+        let tree = at(tree);
+        let said = |args: &[&str]| {
+            json(&ops(
+                home.path(),
+                &[&["--json", "--tree", &tree], args].concat(),
+            ))
+        };
+        assert_eq!(
+            said(&["repo", "list"])["repositories"],
+            serde_json::json!([])
+        );
+        assert_eq!(said(&["list"])["installed"], serde_json::json!([]));
+        assert_eq!(said(&["intent", "show"])["intent"], Value::Null);
+        let inside: Vec<_> = std::fs::read_dir(&tree)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(inside, [".ops"]);
+    }
+    // it is made over as it was: asked only where a tree is there
+    let over = &["tree", "init", "main", &at("main"), "--empty"];
+    assert_eq!(
+        json(&ops(home.path(), &[&["--json"], &over[..]].concat()))["error"]["code"],
+        "tree-exists"
+    );
+    assert_eq!(
+        ops(home.path(), &[&over[..], &["--force"]].concat()).code,
+        1
+    );
+    let forced = ops(home.path(), &[&["--yes"], &over[..], &["--force"]].concat());
+    assert_eq!(forced.out, created);
+    let listed = json(&ops(home.path(), &["--json", "tree", "list"]));
+    assert_eq!(listed["trees"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["trees"][0]["current"], true);
+}
+
+/// A tree for another platform than the machine's is registered and is not
+/// made the current tree, by `tree init` or by `tree add`: what is run by
+/// name is the current tree's, and its programs are not ones this machine
+/// runs. It is made current on purpose.
+#[test]
+fn a_tree_for_another_platform_is_not_made_current() {
+    let home = tempfile::tempdir().unwrap();
+    let at = |name: &str| home.path().join(name).to_str().unwrap().to_string();
+    let ((os, arch), (far_os, far_arch)) = platforms();
+    let said = |name: &str| {
+        format!(
+            "note: tree {name} is for {far_os}-{far_arch}, and this machine is {os}-{arch}, so it was not made the current tree. To make it the current tree anyway, run `ops tree switch {name}`\n"
+        )
+    };
+    let current = || -> Vec<String> {
+        json(&ops(home.path(), &["--json", "tree", "list"]))["trees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tree| tree["current"] == true)
+            .map(|tree| tree["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let far = &["--empty", "--os", far_os, "--arch", far_arch][..];
+    // the first tree there is, and no tree is current: the line for the
+    // PATH is not said of it
+    let made = ops(
+        home.path(),
+        &[&["tree", "init", "far", &at("far")], far].concat(),
+    );
+    assert_eq!(
+        made.out,
+        format!("Created tree far at {} ({far_os}-{far_arch})\n", at("far"))
+    );
+    assert_eq!(made.err, said("far"));
+    assert!(current().is_empty());
+    assert!(!home.path().join(".config/orbital/current").exists());
+    let made = json(&ops(
+        home.path(),
+        &[&["--json", "tree", "init", "further", &at("further")], far].concat(),
+    ));
+    assert_eq!(made["current"], false);
+    assert_eq!(made["platform"], format!("{far_os}-{far_arch}"));
+    // one that is registered is not made current either
+    assert_eq!(ops(home.path(), &["tree", "forget", "far"]).code, 0);
+    let added = ops(home.path(), &["tree", "add", "far", &at("far")]);
+    assert_eq!(added.out, "Registered tree far\n");
+    assert_eq!(added.err, said("far"));
+    assert!(current().is_empty());
+    // the first for this machine is
+    let made = json(&ops(
+        home.path(),
+        &["--json", "tree", "init", "near", &at("near"), "--empty"],
+    ));
+    assert_eq!(made["current"], true);
+    assert_eq!(current(), ["near"]);
+    // and with a current tree there, one for another platform says the same
+    let made = ops(
+        home.path(),
+        &[&["tree", "init", "third", &at("third")], far].concat(),
+    );
+    assert_eq!(made.err, said("third"));
+    // it is made current on purpose, and made over it stays so
+    switch(home.path(), "far");
+    assert_eq!(current(), ["far"]);
+    let over = json(&ops(
+        home.path(),
+        &[
+            &["--json", "--yes", "tree", "init", "far", &at("far")],
+            far,
+            &["--force"],
+        ]
+        .concat(),
+    ));
+    assert_eq!(over["current"], true);
+}
+
+/// `tree init` makes a tree that is ready: it has the default repository,
+/// by its short name, and `ops` itself installed from it. Or it makes
+/// nothing. The publisher here is the real one's name with keys of the
+/// test's own, its repository is in a directory, and its records in DNS
+/// are a file: the one thing `ops` is told that a user cannot tell it.
+#[test]
+fn a_tree_is_made_ready_or_not_at_all() {
+    use orbital::opki::{Algorithm, Domain, PrivateKey, SigningKey, ca, dns};
+
+    let home = tempfile::tempdir().unwrap();
+    let at = |name: &str| home.path().join(name).to_str().unwrap().to_string();
+    let ok = |ran: Ran| {
+        assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+        ran
+    };
+
+    // the publisher's keys: a root, what it issues with, and what signs
+    let domain: Domain = "platform.engineering".parse().unwrap();
+    let key = || PrivateKey::generate(Algorithm::Ed25519).unwrap();
+    let (root_key, issuer_key, signer_key) = (key(), key(), key());
+    let since = time::OffsetDateTime::now_utc() - time::Duration::days(1);
+    let named = |name: &str| ca::Params::named(name).not_before(since);
+    let root = ca::root(&domain, &root_key, named("root")).unwrap();
+    let issuer = ca::issuer(
+        &root,
+        &root_key,
+        &issuer_key.public_key_der(),
+        named("issuer"),
+    )
+    .unwrap();
+    let signer = ca::signer(
+        &issuer,
+        &issuer_key,
+        &signer_key.public_key_der(),
+        named("release"),
+    )
+    .unwrap();
+    std::fs::write(at("signer.cert.pem"), signer.to_pem()).unwrap();
+    std::fs::write(at("signer.key.pem"), signer_key.to_pkcs8_pem()).unwrap();
+    ok(ops(
+        home.path(),
+        &[
+            "keypair",
+            "import",
+            &at("signer.cert.pem"),
+            &at("signer.key.pem"),
+        ],
+    ));
+
+    // the package that is `ops`, for one platform, in its repository
+    std::fs::create_dir_all(home.path().join("pkg/dist/bin")).unwrap();
+    std::fs::write(home.path().join("pkg/dist/bin/ops"), "#!/bin/sh\n").unwrap();
+    std::fs::write(
+        home.path().join("pkg/Opkgfile"),
+        "amends \"orbital:/opkg.pkl\"\n\nimport \"pkl:semver\"\n\nname = \"orbital\"\nversion = semver.Version(\"1.0.0\")\npublisher = \"platform.engineering\"\n",
+    )
+    .unwrap();
+    let built = json(&ok(ops(
+        home.path(),
+        &[
+            "--json",
+            "opkg",
+            "build",
+            &at("pkg/Opkgfile"),
+            "--output-path",
+            &at("out"),
+            "--os",
+            "linux",
+            "--arch",
+            "arm64",
+            "--sign",
+        ],
+    )));
+    let (archive, id) = (
+        built["archive"].as_str().unwrap(),
+        built["package"].as_str().unwrap(),
+    );
+    let address = format!("file://{}", at("repo/platform.engineering/pel"));
+    ok(ops(home.path(), &["repo", "init", &address]));
+    let publisher = at("publisher");
+    ok(ops(
+        home.path(),
+        &[
+            "tree",
+            "init",
+            "publisher",
+            &publisher,
+            "--empty",
+            "--os",
+            "linux",
+            "--arch",
+            "arm64",
+        ],
+    ));
+    switch(home.path(), "publisher");
+    ok(ops(home.path(), &["repo", "add", &address, "-c", "stable"]));
+    ok(ops(home.path(), &["publish", archive, "-c", "stable"]));
+
+    // its records, as opki publishes them: its keys, and where its
+    // repository is
+    let zone = |name: &str, repository: Option<&str>| -> String {
+        let mut sets = dns::desired_records(
+            &domain,
+            &[root.clone(), issuer.clone(), signer.clone()],
+            300,
+            255,
+        )
+        .unwrap();
+        if let Some(uri) = repository {
+            let repo = dns::Repo::new("pel", uri).unwrap();
+            sets.push(dns::repo_records(&domain, &[repo], 300).unwrap());
+        }
+        std::fs::write(at(name), serde_json::to_vec(&sets).unwrap()).unwrap();
+        at(name)
+    };
+    let good = zone("good.json", Some(&address));
+    let init = |dns: Option<&str>, before: &[&str], name: &str, after: &[&str]| {
+        let path = at(name);
+        // a tree in a directory below is named for the whole of where it is
+        let name = name.replace('/', "-");
+        let args = [before, &["tree", "init", &name, &path], after].concat();
+        match dns {
+            Some(dns) => ops_with(home.path(), &[("OPS_TEST_DNS", dns)], &args),
+            None => ops(home.path(), &args),
+        }
+    };
+    let arm = &["--os", "linux", "--arch", "arm64"][..];
+    let names = || -> Vec<String> {
+        json(&ops(home.path(), &["--json", "tree", "list"]))["trees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tree| tree["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let of = |tree: &str, args: &[&str]| {
+        json(&ops(
+            home.path(),
+            &[&["--json", "--tree", &at(tree)], args].concat(),
+        ))
+    };
+
+    // made ready: what `ops install` says, and then what init always said
+    let made = ok(init(Some(&good), &[], "ready", arm));
+    let lines: Vec<&str> = made.out.lines().collect();
+    assert!(
+        lines[1].starts_with("install  platform.engineering/orbital  1.0.0_"),
+        "{}",
+        made.out
+    );
+    assert!(lines[1].ends_with("  requested"), "{}", made.out);
+    assert!(
+        made.out.contains("\nArchives to fetch: 1 ("),
+        "{}",
+        made.out
+    );
+    assert!(made.out.contains("\nDone: transaction "), "{}", made.out);
+    assert_eq!(
+        lines.last().unwrap(),
+        &format!("Created tree ready at {} (linux-arm64)", at("ready"))
+    );
+    for said in [
+        "refreshing platform.engineering/pel\n",
+        &format!("installed {id} (1/1)\n"),
+    ] {
+        assert!(made.err.contains(said), "{}", made.err);
+    }
+    // nothing was asked, and nothing is recorded as the tree's intent
+    assert!(!made.err.contains("Proceed"), "{}", made.err);
+    assert_eq!(of("ready", &["intent", "show"])["intent"], Value::Null);
+    let listed = of("ready", &["repo", "list"]);
+    let entry = &listed["repositories"][0];
+    assert_eq!(listed["repositories"].as_array().unwrap().len(), 1);
+    assert_eq!(entry["repository"], "platform.engineering/pel");
+    assert_eq!(entry["by_name"], true);
+    assert_eq!(entry["address"], address);
+    assert_eq!(entry["channels"], serde_json::json!(["stable"]));
+    let installed = of("ready", &["list"]);
+    assert_eq!(installed["installed"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        installed["installed"][0]["package"],
+        "platform.engineering/orbital"
+    );
+    assert_eq!(installed["installed"][0]["requested"], true);
+    assert!(home.path().join("ready/bin/ops").is_file());
+    assert_eq!(names(), ["publisher", "ready"]);
+
+    // to a program it is one value: what init always said, the repository
+    // as `repo add` says one, and what was installed as `install` says it
+    let made = ok(init(Some(&good), &["--json"], "program", arm));
+    assert_eq!(made.out.lines().count(), 1, "{}", made.out);
+    let said = json(&made);
+    assert_eq!(said["name"], "program");
+    assert_eq!(said["path"], at("program"));
+    assert_eq!(said["platform"], "linux-arm64");
+    assert!(said["current"].is_boolean(), "{said}");
+    assert_eq!(said.as_object().unwrap().len(), 6, "{said}");
+    assert_eq!(said["repository"], *entry);
+    assert_eq!(said["installed"]["operations"][0]["change"], "install");
+    assert_eq!(said["installed"]["operations"][0]["package"], id);
+    assert_eq!(said["installed"]["fetch"][0]["package"], id);
+    assert!(said["installed"]["transaction"].is_string(), "{said}");
+    assert_eq!(said["installed"]["marked"], serde_json::json!([]));
+    assert_eq!(names(), ["program", "publisher", "ready"]);
+
+    // Not at all. Each of these fails with the error it met and says that
+    // a tree can be made empty, and leaves no tree and no name.
+    let refused = |ran: Ran, name: &str, code: &str| -> Value {
+        assert_eq!(ran.code, 1, "{name}: {}{}", ran.out, ran.err);
+        let said = json(&ran);
+        assert_eq!(said["error"]["code"], code, "{name}: {said}");
+        let hint = said["error"]["hint"].as_str().unwrap();
+        assert!(
+            hint.starts_with("no tree was created: ") && hint.contains("`--empty`"),
+            "{name}: {hint}"
+        );
+        assert!(!home.path().join(name).join(".ops").exists(), "{name}");
+        assert_eq!(names(), ["program", "publisher", "ready"], "{name}");
+        said
+    };
+    // where the repository is, is not looked up
+    refused(
+        init(
+            Some(&good),
+            &["--json", "--security", "offline"],
+            "offline",
+            arm,
+        ),
+        "offline",
+        "invalid-request",
+    );
+    assert!(!home.path().join("offline").exists());
+    // the publisher has no record of it
+    let unlisted = zone("unlisted.json", None);
+    refused(
+        init(Some(&unlisted), &["--json"], "unlisted", arm),
+        "unlisted",
+        "no-such-repository",
+    );
+    assert!(!home.path().join("unlisted").exists());
+    // its record says a place where no repository is: by then the tree was
+    // made, and it is taken away
+    let nowhere = zone(
+        "nowhere.json",
+        Some(&format!(
+            "file://{}",
+            at("nowhere/platform.engineering/pel")
+        )),
+    );
+    let said = refused(
+        init(Some(&nowhere), &["--json"], "lost", arm),
+        "lost",
+        "no-such-repository",
+    );
+    assert!(
+        said["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("failed to refresh platform.engineering/pel: "),
+        "{said}"
+    );
+    assert!(!home.path().join("lost").exists());
+    // the repository has no `ops` for the tree's platform: by then the
+    // repository was added and refreshed. The directories that were made
+    // to put the tree in go with it.
+    let other = &["--os", "linux", "--arch", "x8664"][..];
+    refused(
+        init(Some(&good), &["--json"], "deep/er/tree", other),
+        "deep/er/tree",
+        "unsolvable",
+    );
+    assert!(!home.path().join("deep").exists());
+    // a directory that was there stays, with what it had and no more
+    std::fs::create_dir_all(home.path().join("theirs/bin")).unwrap();
+    std::fs::write(home.path().join("theirs/kept"), "mine\n").unwrap();
+    std::fs::create_dir(home.path().join("bare")).unwrap();
+    for name in ["theirs", "bare"] {
+        refused(
+            init(Some(&good), &["--json"], name, other),
+            name,
+            "unsolvable",
+        );
+    }
+    let inside = |name: &str| -> Vec<String> {
+        let mut inside: Vec<String> = std::fs::read_dir(home.path().join(name))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        inside.sort();
+        inside
+    };
+    assert_eq!(inside("theirs"), ["bin", "kept"]);
+    assert_eq!(inside("bare"), Vec::<String>::new());
+    // to a person the hint is under the error
+    let said = init(Some(&unlisted), &[], "unlisted", arm);
+    assert_eq!((said.code, said.out.as_str()), (1, ""), "{}", said.err);
+    assert!(said.err.starts_with("error: "), "{}", said.err);
+    assert!(
+        said.err.contains("\nhint: no tree was created: ") && said.err.contains("`--empty`"),
+        "{}",
+        said.err
+    );
+
+    // `--force` is what it was: the tree that is there is destroyed first,
+    // after asking. But the repository is found before that, so where it
+    // is not found the tree that is there is as it was
+    let asked = init(Some(&good), &[], "ready", &[arm, &["--force"]].concat());
+    assert_eq!(asked.code, 1);
+    assert!(asked.err.contains("--yes"), "{}", asked.err);
+    refused(
+        init(
+            Some(&unlisted),
+            &["--json", "--yes"],
+            "unfound",
+            &[arm, &["--force"]].concat(),
+        ),
+        "unfound",
+        "no-such-repository",
+    );
+    let kept = init(
+        Some(&unlisted),
+        &["--json", "--yes"],
+        "ready",
+        &[arm, &["--force"]].concat(),
+    );
+    assert_eq!(json(&kept)["error"]["code"], "no-such-repository");
+    assert!(home.path().join("ready/bin/ops").is_file());
+    assert_eq!(
+        of("ready", &["list"])["installed"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // and it is made over, ready
+    std::fs::write(home.path().join("ready/kept"), "mine\n").unwrap();
+    let over = ok(init(
+        Some(&good),
+        &["--json", "--yes"],
+        "ready",
+        &[arm, &["--force"]].concat(),
+    ));
+    assert_eq!(json(&over)["installed"]["operations"][0]["package"], id);
+    assert_eq!(inside("ready"), [".ops", "bin", "kept"]);
+    // one that is made over and cannot be made ready is gone, as it was
+    // asked to be: what no package put there stays, and so does its name
+    let gone = init(
+        Some(&good),
+        &["--json", "--yes"],
+        "ready",
+        &[other, &["--force"]].concat(),
+    );
+    assert_eq!(json(&gone)["error"]["code"], "unsolvable");
+    assert_eq!(inside("ready"), ["kept"]);
+    assert_eq!(names(), ["program", "publisher", "ready"]);
 }

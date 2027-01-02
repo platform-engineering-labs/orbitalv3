@@ -478,14 +478,39 @@ pub enum ValueType {
     Boolean,
 }
 
+/// What a tree that `ops tree init` makes is given, unless it is made empty:
+/// the repository, by its short name, the channel of it the tree takes, and
+/// the package that is installed, which is `ops` itself. They are what
+/// `setup.sh` gives the tree it makes, and are said here and nowhere else.
+pub const DEFAULT_REPOSITORY: &str = "platform.engineering/pel";
+pub const DEFAULT_CHANNEL: &str = "stable";
+pub const DEFAULT_PACKAGE: &str = "platform.engineering/orbital";
+
 #[derive(Debug, Subcommand)]
 pub enum Tree {
-    /// Create a new tree and register it.
+    /// Create a new tree that is ready to use, and register it.
+    ///
+    /// The tree is given the default repository, platform.engineering/pel on the channel
+    /// stable, and the package platform.engineering/orbital, which is `ops` itself, is
+    /// installed in it: the newest version the repository has for the tree's platform. The
+    /// repository is added by its short name, as `ops repo add platform.engineering/pel`
+    /// adds it, so it is found through its publisher's DNS records. Nothing is asked.
+    ///
+    /// This needs the network. If the repository cannot be found or read, or the package
+    /// cannot be installed, no tree is created and nothing is registered.
+    ///
+    /// With --empty the tree has no repository and no package, and nothing is reached.
+    ///
+    /// The first tree becomes the current tree, unless it is for another platform than this
+    /// machine's: make that one current with `ops tree switch`.
     Init {
         /// Name to register the tree under.
         name: String,
         /// Directory to create the tree in.
         path: PathBuf,
+        /// Create the tree with no repository and no package in it. Needs no network.
+        #[arg(long)]
+        empty: bool,
         /// Operating system the tree's packages are for [default: this machine's].
         #[arg(long, value_parser = TREE_OS)]
         os: Option<String>,
@@ -993,6 +1018,21 @@ mod tests {
                 name == "help" || command.find_subcommand(name).is_some(),
                 "{name} is in the help and is no command"
             );
+        }
+    }
+
+    /// The help of `tree init` is written out, and names what the tree is
+    /// given: it is held to what is given.
+    #[test]
+    fn the_help_of_tree_init_names_what_a_tree_is_given() {
+        let command = Cli::command();
+        let init = command
+            .find_subcommand("tree")
+            .and_then(|tree| tree.find_subcommand("init"))
+            .unwrap();
+        let help = init.get_long_about().unwrap().to_string();
+        for named in [DEFAULT_REPOSITORY, DEFAULT_CHANNEL, DEFAULT_PACKAGE] {
+            assert!(help.contains(named), "{named} is not in:\n{help}");
         }
     }
 }

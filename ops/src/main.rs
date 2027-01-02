@@ -27,6 +27,14 @@ pub enum Failure {
     Usage(String),
     /// The same, with what to do about it said apart.
     Advised(String, String),
+    /// An error of the engine that the engine kept, as a refresh keeps why
+    /// a repository could not be refreshed: it is said as that error is,
+    /// with its code, what it says, and what is to be done about it.
+    Met {
+        code: &'static str,
+        message: String,
+        hint: Option<String>,
+    },
     /// The user was asked, and said no.
     Declined,
     /// What a command looked for is not as it should be, and the command
@@ -51,6 +59,7 @@ impl Failure {
     pub fn code(&self) -> &'static str {
         match self {
             Failure::Orbital(error) | Failure::Hinted(error, _) => pelz::Code::code(error),
+            Failure::Met { code, .. } => code,
             Failure::Usage(_) | Failure::Advised(..) => "usage",
             Failure::Declined => "declined",
             Failure::Found => "found",
@@ -66,6 +75,7 @@ impl Failure {
         match self {
             Failure::Advised(_, hint) | Failure::Hinted(_, hint) => Some(hint.clone()),
             Failure::Orbital(error) => Failure::hint_of(error),
+            Failure::Met { hint, .. } => hint.clone(),
             _ => None,
         }
     }
@@ -119,6 +129,7 @@ impl std::fmt::Display for Failure {
         match self {
             Failure::Orbital(error) | Failure::Hinted(error, _) => error.fmt(f),
             Failure::Usage(why) | Failure::Advised(why, _) => f.write_str(why),
+            Failure::Met { message, .. } => f.write_str(message),
             Failure::Declined => f.write_str("cancelled: no changes were made"),
             Failure::Found => Ok(()),
         }
