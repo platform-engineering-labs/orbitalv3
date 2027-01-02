@@ -147,7 +147,7 @@ jobs:
       - name: The signing key is not left behind
         if: always()
         run: rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/orbital"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ops-${{ matrix.platform }}
           path: out/
@@ -165,7 +165,7 @@ jobs:
       contents: read
       id-token: write # to assume the AWS role through OIDC
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
@@ -205,7 +205,7 @@ jobs:
       OPS_PKG_CRT: ${{ secrets.OPS_PKG_CRT }}
       OPS_PKG_KEY: ${{ secrets.OPS_PKG_KEY }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
@@ -237,7 +237,7 @@ jobs:
       contents: write # to create the tag and the release
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
