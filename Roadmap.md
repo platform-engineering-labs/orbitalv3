@@ -5,39 +5,58 @@ date, and the order within a section is not a promise. What has been decided and
 [Design.md](Design.md) and the [changelog](Changelog.md); the working notes are in
 [docs/Plan.md](docs/Plan.md).
 
-Each item says where it stands: **not built**, **partly** (with what is there), or **open** (not
-yet decided how, or whether).
+## Goals
 
-## Now: container images
+1. **Take the place of Homebrew on Linux and macOS, and be exactly the same on each.** The same
+   commands, the same packages by the same names, and the same files to say what a machine has,
+   whichever of the two it is.
+2. **Be a system's package manager, and what a distribution is built on.** Not a tool beside the
+   system's own, as it is today, but able to be the system's own: everything a system package
+   has to say, and everything `apt`, `dnf` or `pacman` does on a machine.
+3. **Be a composition layer for containers.** You describe what goes into a container, its
+   packages and how they are configured, and Orbital builds the image from that description,
+   with no Dockerfile. The same description should also make containers easier to run: settings
+   given when one starts, every package in it signed and checkable, and images that share the
+   layers they have in common.
 
-Building an OCI image from a Treefile, with no container runtime and no root, and publishing it
-to a bucket that container tools pull from directly. The image side is
-[ooci](https://github.com/platform-engineering-labs/ooci); Orbital applies the Treefile and hands
-ooci the files.
-
-- **An image from a Treefile.** Not built. Open: whether the tree in an image sits under a prefix
-  or at `/`, and one layer for each package so that images share what they have in common.
-- **Configuring at start.** Partly: a tree is configured from its templates, and a Treefile's
-  `@Runtime` properties can be given then. Not built: a command that configures and then runs the
-  container's program.
-- **Users in an image.** Open: how users other than root are said, and how they are merged into a
-  base image's `/etc/passwd` and `/etc/group`. See "Users and groups" below, which is the same
-  question for a machine.
-
-Treefiles and everything built on them are unstable while this is done: see
-[Stability](README.md#stability).
-
-## Replacing a system package manager
-
-Today Orbital installs into a tree beside the system: `/opt/pel`, or a directory of your own. The
-aim is for it to be able to be the package manager of the system itself, which means a package
-has to be able to say everything a system package says, and `ops` has to do on a machine what
-`apt`, `dnf` or `pacman` does.
-
-One rule shapes all of it: **a package says what it needs, and brings no script to run.**
+One rule holds across all three: **a package says what it needs, and brings no script to run.**
 Everything a package does to a machine is an action, which Orbital carries out, can show before
-it does it, can verify afterwards and can undo. So most of what follows is new actions, where
+it does it, can verify afterwards and can undo. So much of what follows is new actions, where
 another package manager would leave it to a script in the package.
+
+Each item below says where it stands: **not built**, **partly** (with what is there), or
+**open** (not yet decided how, or whether).
+
+## 1. In the place of Homebrew, the same on Linux and macOS
+
+Orbital runs on Linux (x86-64 and ARM) and on macOS (Apple silicon), and a tree is made and used
+the same way on each.
+
+- **One way on both.** Partly: `ops` has the same commands and the same output on each, a
+  package has one name with a build for each platform, and a Treefile says a tree for either.
+  Open: what differs beneath, such as where a tree is by default and how `ops` becomes root, is
+  the same today and has to stay so as what is below is added.
+- **Enough packages.** Partly: the publisher's own tools, and a handful in
+  [opkg-contrib](https://github.com/platform-engineering-labs/opkg-contrib). Not built: the
+  thousands that make it a replacement, which is the building at scale under the second goal.
+- **Finding a package.** Not built: searching by name or by what a package says of itself.
+  `ops status` and `ops info` say what there is of one that is named.
+- **Without root.** Partly: a tree can be anywhere and belongs to whoever makes it, so one in a
+  home directory needs no root. The tree the setup script makes where nothing else is said, `/opt/pel`, is root's.
+- **A file that says what a machine has.** Partly: a Treefile, which is to a tree what a
+  Brewfile is and more, since it also says how packages are configured. Treefiles are
+  [unstable](README.md#stability) while the third goal is worked on.
+- **Applications.** Open: programs with a window, which on macOS are bundles in `/Applications`
+  and are installed another way than a command is.
+- **Services a person runs.** Not built: starting a database at login and stopping it. It is
+  the service action of the second goal, for a user and not the system.
+- **Cleaning up.** Partly: `ops cache` manages what was downloaded. Not built: removing what
+  was brought in by something that is gone, for a tree with no Treefile.
+- **Completion in a shell.** Not built.
+
+## 2. A system's package manager, and what a distribution is built on
+
+Today Orbital installs into a tree beside the system: `/opt/pel`, or a directory of your own.
 
 ### What a package can say
 
@@ -102,9 +121,9 @@ another package manager would leave it to a script in the package.
   machine has. Not built: credentials that Orbital keeps, a way to give one for a repository
   behind HTTPS, and the repository server.
 
-### What a distribution needs
+### What a distribution is built on
 
-A package manager replaces the system's only when there are packages for a whole system.
+A distribution is built on a package manager only when there are packages for a whole system.
 
 - **Building at scale.** Partly: a package is built from a directory and an Opkgfile, and
   [opkg-contrib](https://github.com/platform-engineering-labs/opkg-contrib) builds a handful.
@@ -118,6 +137,49 @@ A package manager replaces the system's only when there are packages for a whole
 - **Provenance.** Partly: every package is signed by its publisher, whose keys are in DNS. Not
   built: saying what a package was built from, and a list of what is in it.
 
-## Also wanted
+## 3. A composition layer for containers
 
-- **Where keys are kept.** Signing keys are in a file that is not encrypted.
+**This is what is being worked on now.** A Treefile already describes a set of packages and how
+they are configured. The aim is to build a container image from that same Treefile, without a
+Dockerfile, a container runtime or root, and to publish it to a bucket that container tools pull
+from directly. The image side is
+[ooci](https://github.com/platform-engineering-labs/ooci); Orbital applies the Treefile and hands
+ooci the files.
+
+- **An image from a Treefile.** Not built. Open: whether the tree in an image sits under a prefix
+  or at `/`, and one layer for each package so that images share what they have in common.
+- **Configuring at start.** Partly: a tree is configured from its templates, and a Treefile's
+  `@Runtime` properties can be given then. Not built: a command that configures and then runs the
+  container's program.
+- **Users in an image.** Open: how users other than root are said, and how they are merged into a
+  base image's `/etc/passwd` and `/etc/group`. See "Users and groups" under the second goal,
+  which is the same question for a machine.
+
+Treefiles and everything built on them are unstable while this is done: see
+[Stability](README.md#stability).
+
+## Security
+
+Orbital's trust is [opki](https://github.com/platform-engineering-labs/opki)'s: a publisher's
+keys are certificates in its DNS, which DNSSEC protects, and every package is signed with one of
+them. So what follows is opki's to build, and Orbital's to take up.
+
+- **Readiness for quantum computers.** Not built. Everything that signs today is classical:
+  Ed25519, ECDSA and RSA in opki, and DNSSEC beneath them. What is hashed is not at risk in the
+  same way: a package's files, and what is signed, are SHA-512.
+  - Wanted: publisher certificates and package signatures in a post-quantum algorithm (ML-DSA).
+    opki is made so that this is an addition and not a redesign: a signature names its
+    algorithm, a certificate's record may be in several parts, as one of that size has to be,
+    and a domain may have a post-quantum hierarchy beside its classical one and retire the
+    classical one by deleting its records.
+  - Open: when. Keys are found through DNS, so post-quantum certificates do not change what a
+    tree can rely on until DNSSEC is post-quantum too, and that is not yet a standard. A package
+    signed today stays verifiable only for as long as the classical signature on it can be
+    trusted, so the packages that are already published are part of the question.
+- **Key distribution on a blockchain.** Open, and to be explored: publishing and looking up a
+  publisher's certificates on a blockchain, as a way to find keys beside DNS. It would not take
+  the place of DNS. Which network is not decided, and nothing is built. What a certificate is,
+  how a key is named, what a signature is and how one is verified would stay as they are: only
+  where certificates are published and found would be added to.
+- **Where signing keys are kept.** Partly: a signing key is in a file that only its owner can
+  read. Not built: keeping it encrypted, or in the machine's keychain or a hardware key.
