@@ -1,73 +1,73 @@
 # Orbital
 
-The Orbital Package System: signed packages, repositories you can host in a bucket, and publisher
-keys distributed through DNS. Its command line is `ops`.
+The Orbital Package System: signed packages, static repositories you can host in any bucket,
+and publisher keys distributed through DNS. Its command-line tool is `ops`.
 
-> **Status:** the package manager is stable. Treefiles, and what is built on them, are not yet:
-> see [Stability](#stability).
+> **Status:** The package manager is stable. Treefiles and templating are still unstable; see
+> [Stability](#stability).
 
 ```sh
 curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
 ```
 
 ```sh
-ops install pkl          # install a package and what it depends on
-ops list                 # what is installed
-ops update               # bring everything up to date
+ops install pkl          # install a package and its dependencies
+ops list                 # list installed packages
+ops update               # update installed packages
 ```
 
 ## Why Orbital
 
-- **Every package is signed, and the signature is checked before anything is installed.** A
-  package is named with its publisher, `platform.engineering/pkl`, and the publisher is a domain.
-  Its keys are published in that domain's DNS, protected by DNSSEC, so there is no keyring to
-  distribute and no central authority to trust.
-- **A repository is just files.** Host one in an S3 or Google Cloud Storage bucket, behind any
-  HTTPS server, or in a directory. There is no server to run.
-- **Trees keep installations apart.** A tree is a directory that packages are installed into. Have
-  one for the machine in `/opt/pel`, one per project, or one per CI job, each with its own
-  repositories and packages.
-- **Changes are transactions.** Every install, removal and update is planned, shown, applied as a
-  whole, and can be reversed.
-- **A tree can be declared.** A Treefile lists a tree's repositories and packages, and
-  `ops apply` makes the tree match it. The same file sets up a laptop, a build machine and a
-  container.
-- **It is a library too.** Everything `ops` does is available to embed, in Rust and in
-  [Go](https://github.com/platform-engineering-labs/orbital-go), with the same behaviour and the
-  same file formats.
+- **Every package is signed and verified before installation.** Packages are namespaced by
+  their publisher domain (such as `platform.engineering/pkl`). Signing keys live in that
+  domain's DNS under DNSSEC, so there is no keyring to distribute and no central authority to
+  trust.
+- **Repositories are just static files.** Host a repository in AWS S3, Google Cloud Storage,
+  Azure Blob Storage, behind any HTTPS server, or in a local directory. There is no server to
+  run.
+- **Trees keep installations isolated.** A tree is a self-contained directory where packages
+  are installed. Keep one machine-wide tree in `/opt/pel`, one per project, or one per CI job,
+  each with its own repositories and packages.
+- **Changes are transactional.** Every install, update, and removal is planned, shown before
+  applying, executed as a single transaction, and reversible.
+- **Trees can be declared.** A Treefile lists a tree's repositories, packages, and settings,
+  and `ops apply` converges the tree to match it. The same file works on a laptop, in CI, or
+  in a container.
+- **It is a library first.** Everything `ops` does is available to embed in Rust and in
+  [Go](https://github.com/platform-engineering-labs/orbital-go), with identical behavior and
+  file formats.
 
 ## Stability
 
-Orbital is two things at different stages, and a release says which one it changes.
+Orbital has two parts at different maturity stages, and each release notes which part it
+touches.
 
-**The package manager is stable.** These will not change in a way that breaks what depends on
-them:
+**The package manager is stable.** These interfaces will not make breaking changes:
 
-- packages: installing, updating, removing, freezing, verifying and repairing them;
-- transactions and their history;
-- trees, and the tree database, which a newer `ops` upgrades in place;
-- repositories, in a bucket, behind HTTPS or in a directory, and their channels;
-- signing, and trust in a publisher through DNS;
-- building and publishing packages: the `.opkg` archive and the Opkgfile;
-- the setup script, and the commands, output and error codes of `ops` for all of the above.
+- package management: installing, updating, removing, freezing, verifying, and repairing;
+- transactions and transaction history;
+- trees and the tree database (newer versions of `ops` migrate existing databases in place);
+- repositories (in cloud buckets, over HTTPS, or in local directories) and channels;
+- signing and DNS-based publisher trust;
+- building and publishing packages (the `.opkg` archive format and `Opkgfile`);
+- the setup script, plus the CLI commands, output, and error codes for everything above.
 
-**Treefiles, and what is built on them, are unstable.** They will change, without a period in
-which both ways work, while container images are added to Orbital:
+**Treefiles and templating are unstable.** They may change without backwards compatibility
+while container image support is developed:
 
-- the Treefile: its schema, `ops apply` and `ops plan apply`, properties and what a tree remembers
-  of what it was applied with (`ops intent`);
-- what a tree is told and how it is configured: the `config` block, `ops cfg`, templates
-  (`.otpl` files and the `Template` action), `ops configure`, and properties given when a tree is
-  configured;
-- [setup-orbital](https://github.com/platform-engineering-labs/setup-orbital), which creates a
-  tree from a Treefile.
+- Treefiles: schema, `ops apply` and `ops plan apply`, properties, and recorded intent
+  (`ops intent`);
+- configuration and templates: the `config` block, `ops cfg`, `.otpl` templates and the
+  `Template` action, `ops configure`, and `@Runtime` properties;
+- [setup-orbital](https://github.com/platform-engineering-labs/setup-orbital), which sets up a
+  tree from a Treefile in CI.
 
-A tree made from a Treefile is an ordinary tree, and its packages are managed by the stable
-commands whatever happens to Treefiles. Where a release changes something unstable, the
-[changelog](Changelog.md) says so. Where Orbital is going, and what is not built yet, is in the
-[roadmap](Roadmap.md).
+A tree created from a Treefile is still an ordinary tree, so its packages can always be
+managed with the stable commands. Breaking changes to unstable features are called out in the
+[changelog](Changelog.md). Planned work is tracked in the [roadmap](Roadmap.md).
 
-**The library** is 0.x: its API may change between minor versions, in either part.
+**The libraries** are still 0.x: the Rust and Go library APIs may change between minor
+versions across both parts.
 
 ## Install
 
@@ -75,114 +75,114 @@ commands whatever happens to Treefiles. Where a release changes something unstab
 curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
 ```
 
-The script finds the newest `ops` for your machine in the publisher's DNS, downloads it, checks
-its SHA-512 against the published record, and creates a tree with `ops` installed in it. It asks
-where to create the tree and defaults to `/opt/pel`, using `sudo` if that location is not
-writable. It then prints the line to add to your shell profile so the tree's programs are on your
-`PATH`.
+The script looks up the latest `ops` release for your platform in the publisher's DNS,
+downloads it, verifies its SHA-512 digest against the DNS record, and creates a tree with
+`ops` installed in it. It prompts for the tree path (defaulting to `/opt/pel`, using `sudo`
+if needed) and prints the line to add to your shell profile so the tree's `bin` directory is
+on your `PATH`.
 
-To choose the location, or run it unattended:
+To choose a path or run unattended:
 
 ```sh
 curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --path ~/tools --yes
 ```
 
-It installs the newest `ops`. To install a version of it, name it as `ops install` would:
+To install a specific version instead of the latest, pass it the same way `ops install` does:
 
 ```sh
 curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.20.0
 ```
 
-Run it with `--help` for every option. Orbital runs on Linux (x86-64 and arm64) and macOS (arm64).
+Run the script with `--help` for all options. Orbital supports Linux (`x86-64` and `arm64`)
+and macOS (`arm64`).
 
-If the location already holds a tree made by Orbital 0.2, the script offers to upgrade it in
-place: every installed package is kept and updated where a newer one is published, and what the
-old version stored is left in `.ops-v2` inside the tree. `ops tree upgrade` does the same for a
-tree you name.
+If the target path already contains a tree created by Orbital 0.2, the script offers to
+upgrade it in place: installed packages are preserved and updated where newer builds exist,
+and the previous state is backed up to `.ops-v2` inside the tree. `ops tree upgrade` does the
+same for an existing tree.
 
-## Using ops
+## Using `ops`
 
 ### Packages
 
 ```sh
 ops install pkl opki             # by name
-ops install pkl@0.33.2           # a specific version
-ops install ./tool.opkg          # from a file, or a URL
-ops status pkl                   # the versions available, and which is installed
-ops info pkl                     # details of a package
-ops update                       # update everything, or name packages
+ops install pkl@0.33.2           # specific version
+ops install ./tool.opkg          # local file or URL
+ops status pkl                   # available versions and installed version
+ops info pkl                     # package details
+ops update                       # update everything, or specific packages
 ops remove pkl
-ops freeze pkl                   # hold a package at its version; ops thaw releases it
+ops freeze pkl                   # pin a package at its current version; ops thaw unpins it
 ```
 
-Before it changes anything, `ops` shows what it will do and asks. `ops plan install pkl` shows
-the plan without the option to apply it, and `--yes` skips the question.
+Before making changes, `ops` shows the plan and asks for confirmation. Use `ops plan install pkl`
+to preview without prompting, or pass `--yes` to skip confirmation.
 
 ### Transactions
 
 ```sh
 ops transaction list
 ops transaction show <id>
-ops transaction reverse <id>     # undo what a transaction did
+ops transaction reverse <id>     # undo a previous transaction
 ```
 
 ### Trees
 
-`ops` acts on the tree it is installed in. Name another with `--tree PATH` or the `OPS_TREE`
-environment variable.
+By default, `ops` operates on the tree it is installed in. Target another tree with
+`--tree PATH` or the `OPS_TREE` environment variable.
 
 ```sh
-ops tree init work ~/work-tree   # create a tree that is ready to use, and register it under a name
+ops tree init work ~/work-tree   # create a ready-to-use tree and register it by name
 ops tree list
-ops tree switch work             # make it the current tree: its bin directory is on your PATH
+ops tree switch work             # make it the active tree on your PATH
 ```
 
-`ops tree init` makes a tree that is ready to use: it has the repository
-`platform.engineering/pel`, on the channel `stable`, and the `orbital` package, which is `ops`
-itself, installed from it. That needs the network, and if any of it fails no tree is made. To
-make a tree with no repository and no package, which reaches nothing, say `--empty`:
+`ops tree init` creates a ready-to-use tree configured with the `platform.engineering/pel`
+repository (on the `stable` channel) and installs the `orbital` package (`ops`) into it. That
+requires network access; if any step fails, nothing is left behind. To create an offline tree
+with no repositories or packages, pass `--empty`:
 
 ```sh
 ops tree init bare ~/bare-tree --empty
 ```
 
-A tree made for another platform, with `--os` and `--arch`, gets that platform's `ops`, which
-this machine cannot run. So it is registered and is not made the current tree, with or without
-`--empty`: `ops tree switch NAME` makes it current if that is what you want.
+When you create a tree for a different platform using `--os` and `--arch`, it installs that
+platform's `ops` binary, which the host machine can't run. For that reason it is registered
+without becoming the active tree (whether or not `--empty` is passed); run
+`ops tree switch NAME` if you want to switch to it anyway.
 
 ### Repositories
 
-A tree installs from the repositories it has been given, and from the channels of each that it
-subscribes to.
+A tree installs packages from its configured repositories and the channels it subscribes to.
 
 ```sh
 ops repo add platform.engineering/pel --channel stable
 ops repo list
-ops repo contents                # the packages a repository has
+ops repo contents                # list packages in a repository
 ops refresh                      # fetch the latest package metadata
 ```
 
-`platform.engineering/pel` is the repository's short name, `publisher/name`. Where the repository
-is comes from the publisher's DNS records, validated with DNSSEC, and is looked up again each
-time the tree uses it, so that a tree follows a repository its publisher moves. A repository can
-still be added by its address, which is then used as given and never looked up, and is what to
-use for a repository whose publisher has no record of it:
+`platform.engineering/pel` is a short repository name (`publisher/name`). Orbital resolves its
+URL from the publisher's DNSSEC-validated DNS records on each use, so trees automatically
+follow if a publisher moves its repository. You can also add a repository by explicit URL
+(used as given, without DNS lookup) when a publisher doesn't publish DNS records for it:
 `ops repo add https://packages.example.com/repos/example.com/main --channel stable`.
 
 ### Treefiles
 
-> **Unstable:** Treefiles will change while container images are added. See
+> **Unstable:** Treefiles may change while container image support is developed. See
 > [Stability](#stability).
 
-A Treefile says everything a tree is. `ops apply` creates the tree if it does not exist, sets its
-repositories, and installs and removes packages until the tree holds exactly what is listed.
+A Treefile declares a tree's desired state. `ops apply` creates the tree if needed, configures
+its repositories, and installs or removes packages until the tree matches the file.
 
 ```pkl
 amends "orbital:/treefile.pkl"
 
 repositories {
   new {
-    name = "platform.engineering/pel"   // or address = "https://…/platform.engineering/pel"
+    name = "platform.engineering/pel"   // or address = "https://.../platform.engineering/pel"
     channels { "stable" }
   }
 }
@@ -197,29 +197,29 @@ packages {
 ops --tree ./tools apply Treefile
 ```
 
-What the Treefile says is recorded as the tree's **intent**, so `ops --tree ./tools apply` alone
-makes the tree exactly that again. More can be laid over it, and nothing is removed:
+The applied Treefile is saved as the tree's **intent**, so running `ops --tree ./tools apply`
+with no file reapplies that same state. Additional Treefiles can be layered on top without
+removing existing entries:
 
 ```sh
-ops --tree ./tools apply --layer Extra        # add what Extra says, and replace what both say
-ops --tree ./tools intent show                # the intent, as one Treefile
-ops --tree ./tools intent clear               # forget it: the tree itself is left as it is
+ops --tree ./tools apply --layer Extra        # merge Extra on top of existing intent
+ops --tree ./tools intent show                # print the combined intent as a single Treefile
+ops --tree ./tools intent clear               # clear recorded intent without changing the tree
 ```
 
-A Treefile can also declare properties, which become options of `ops apply`: see
-`ops apply --help`. The tree remembers what they were given, and `ops apply --name value` with
-no Treefile evaluates the tree's Treefiles again with the new value.
+A Treefile can also declare properties, which automatically become CLI flags for `ops apply`
+(see `ops apply --help`). The tree remembers the values you pass, so running
+`ops apply --name value` later re-evaluates the recorded Treefiles with the updated value.
 
-The setup script takes one too, to bootstrap a machine in a single step. With `--layer` the
-Treefile is laid over what the tree has, so an installer of your own can wrap the script and
-be run again and again:
+The setup script also accepts a Treefile to bootstrap a machine in one step. Combine it with
+`--layer` to overlay your own Treefile on an existing tree repeatedly:
 
 ```sh
 curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --path ./tools --treefile Treefile --yes
 curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --treefile Mine --layer --yes
 ```
 
-What follows a `--` is given to `ops apply` as it is, for the Treefile's properties:
+Anything after `--` is forwarded directly to `ops apply` for Treefile properties:
 
 ```sh
 curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --treefile Mine --yes -- --channel beta
@@ -227,10 +227,10 @@ curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --treefile
 
 ### Configuring
 
-> **Unstable:** templates and configuring will change while container images are added. See
-> [Stability](#stability).
+> **Unstable:** Templates and `ops configure` may change while container image support is
+> developed. See [Stability](#stability).
 
-A package can carry templates: files named `.otpl`, with Pkl between `<%` and `%>`.
+Packages can include `.otpl` template files using embedded Pkl between `<%` and `%>`:
 
 ```
 listen <%= cfg.app.port %>;
@@ -240,34 +240,35 @@ server_name <%= host %>;
 <% } %>
 ```
 
-`ops apply` puts a package's files in the tree. `ops configure` then writes what its templates
-produce, from what the tree was told (`cfg`), the package (`pkg`), the tree (`tree`) and the
-machine (`sys`):
+`ops apply` installs package files into the tree; `ops configure` renders their templates
+using the tree's settings (`cfg`), package metadata (`pkg`), tree metadata (`tree`), and host
+facts (`sys`):
 
 ```sh
-ops cfg set app.port 8443          # or say it in the Treefile's config block
-ops plan configure                 # what would be written
-ops configure                      # write it
-ops apply Treefile --configure     # both, in one step
+ops cfg set app.port 8443          # or set it in the Treefile's config block
+ops plan configure                 # preview what would be written
+ops configure                      # render and write template outputs
+ops apply Treefile --configure     # apply and configure in one step
 ```
 
-Configuring reads no repository and needs no network, so a tree can be built on one machine and
-configured on another. `ops cfg show sys` shows what a template sees of the machine.
+Configuring never touches repositories or the network, so a tree can be assembled on one
+machine and configured on another. Run `ops cfg show sys` to see the host facts exposed to
+templates.
 
-A Treefile property marked `@Runtime` can be given when configuring, and changes only the tree's
-settings and templates:
+Treefile properties marked `@Runtime` can be passed to `ops configure`, updating only
+settings and rendered templates:
 
 ```sh
 ops configure --port 9000
 ```
 
-A Treefile can also carry templates of its own, to replace a package's or add to them: see the
-`templates` block in `schema/treefile.pkl`.
+A Treefile can also define its own templates to override a package's templates or add new ones
+(see the `templates` block in `schema/treefile.pkl`).
 
 ## GitHub Actions
 
-[setup-orbital](https://github.com/platform-engineering-labs/setup-orbital) creates a tree from a
-Treefile and puts its programs on `PATH` for the rest of the job:
+[setup-orbital](https://github.com/platform-engineering-labs/setup-orbital) creates a tree from
+a Treefile and adds its `bin` directory to `PATH` for the rest of the job:
 
 ```yaml
 - uses: platform-engineering-labs/setup-orbital@v0
@@ -289,7 +290,8 @@ Treefile and puts its programs on `PATH` for the rest of the job:
 
 ## Publishing packages
 
-A package is described by an Opkgfile and built from a directory laid out as it will be installed:
+A package is defined by an `Opkgfile` and built from a staging directory laid out as it should
+appear in the tree:
 
 ```pkl
 amends "orbital:/opkg.pkl"
@@ -300,21 +302,21 @@ name = "tool"
 version = semver.Version(read("env:VERSION"))
 publisher = "example.com"
 license = "Apache-2.0"
-summary = "tool - what it does in a line"
+summary = "tool - what it does in one line"
 description = "A longer description"
 ```
 
 ```sh
 # dist/bin/tool becomes bin/tool in the tree
 VERSION=1.2.3 ops opkg build Opkgfile --sign
-ops opkg verify tool@1.2.3_*.opkg       # intact, and signed by its publisher
+ops opkg verify tool@1.2.3_*.opkg       # verify integrity and publisher signature
 ```
 
-Signing uses your publisher's key, imported once with `ops keypair import CERTIFICATE KEY`. The
-certificates that let others verify it are published in your domain's DNS with
-[opki](https://github.com/platform-engineering-labs/opki), which also creates the keys.
+Signing uses your publisher key, imported once with `ops keypair import CERTIFICATE KEY`.
+Create keys and publish their verification certificates to your domain's DNS with
+[opki](https://github.com/platform-engineering-labs/opki).
 
-A repository is created once, then published to:
+Initialize a repository once, then publish packages to it:
 
 ```sh
 ops repo init s3://my-bucket/repos/example.com/main
@@ -323,24 +325,24 @@ ops repo add https://my-bucket.example.com/repos/example.com/main \
 ops publish tool@1.2.3_*.opkg --channel stable
 ```
 
-Channels let a package be published to `dev` first and added to `stable` later, with
-`ops channel add`. `ops yank` withdraws a package for good.
+Channels let you publish a build to `dev` first and promote it to `stable` later with
+`ops channel add`. `ops yank` permanently withdraws a build from all channels.
 
 ## Embedding Orbital
 
-The library does everything the command line does. A tree is opened to read unless asked
-otherwise, and every change is a proposal that can be inspected before it is applied.
+The library exposes everything `ops` does. Trees open read-only by default, and every change
+produces a proposal you can inspect before applying.
 
 ```rust
 use orbital::engine::{InstallTarget, Orbital};
 
-// read a tree
+// open a tree read-only
 let orbital = Orbital::at("/opt/pel").open()?;
 for package in orbital.installed()? {
     println!("{}", package.id());
 }
 
-// change one: refreshed, proposed, shown, and then applied
+// refresh, plan, inspect, and apply changes
 let mut orbital = Orbital::at("/opt/pel").writable().switch_user().open()?;
 orbital.refresh()?;
 let targets: Vec<InstallTarget> = vec!["platform.engineering/pkl".parse()?];
@@ -351,14 +353,15 @@ for operation in proposal.operations() {
 orbital.apply(&proposal)?;
 ```
 
-For a program that manages its own installation, such as one that updates itself or installs
-its own plugins, the engine answers the questions directly, so the program needs no version
-arithmetic and no knowledge of builds:
+For applications that manage their own installation (self-updates or plugin management), the
+engine answers those questions directly without manual version arithmetic:
 
 ```rust
-let orbital = Orbital::of_program().open()?;      // the tree this program is installed in
+use orbital::engine::{Orbital, Query};
 
-// which package am I, and is there a newer release of me?
+let orbital = Orbital::of_program().open()?;      // the tree this binary is installed in
+
+// find which package owns this binary and check for a newer release
 if let Some(me) = orbital.own_package()? {
     let releases = orbital.releases(&me.clone().into())?;
     if let Some(newer) = releases.update() {
@@ -366,81 +369,81 @@ if let Some(me) = orbital.own_package()? {
     }
 }
 
-// packages by what their headers say they are
+// query installed packages by header metadata
 let plugins = Query::new().metadata("display", "kind", &["plugin"]);
 for package in orbital.installed_matching(&plugins)? {
     println!("{}", package.id());
 }
 ```
 
-An update never moves a package to an older version; to go back, install the version by name.
-After any change, `applied.changes()` says what happened to each package: the version it had and
-the version it has.
+Updates never downgrade a package; to roll back to an older version, install that version
+explicitly. After applying a proposal, `applied.changes()` reports the previous and new
+version for every affected package.
 
 ```toml
 [dependencies]
 orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.20.0", features = ["dns"] }
 ```
 
-The Go library, [orbital-go](https://github.com/platform-engineering-labs/orbital-go), has the
-same version: from v0.14.0 the two are released together, and one number is the same behaviour
-in both, held to the same test vectors.
+Building requires a C compiler and CMake (for the cryptography dependency).
 
-Building needs a C compiler and CMake, for the cryptography library.
-
-Features choose what is compiled. All are on by default except `s3`, `gcs`, `azure` and `dns`.
-With none, the crate is the data model alone and does no I/O.
+Cargo features control what gets compiled. Everything is enabled by default except `s3`,
+`gcs`, `azure`, and `dns`. With `--no-default-features`, the crate provides only the core data
+model with no I/O.
 
 | Feature | Adds |
 |---|---|
-| `archive` | Reading, building and signing `.opkg` archives |
-| `pkl` | Opkgfiles, evaluated in process: no `pkl` has to be installed |
+| `archive` | Reading, building, and signing `.opkg` archives |
+| `pkl` | In-process Pkl evaluation for Opkgfiles, Treefiles, and templates (no `pkl` binary required) |
 | `solve` | Dependency resolution |
-| `repository` | Repositories in a directory: metadata, channels, fetch and publish |
-| `https` | Reading a repository over HTTPS |
-| `s3` | A repository in an S3 bucket. Off by default: it brings the AWS client |
-| `gcs` | A repository in a Google Cloud Storage bucket (`gs://`). Off by default: it brings Google's client |
-| `azure` | A repository in an Azure Blob Storage container (`az://account/container`). Off by default: it brings Microsoft's client |
-| `tree` | Trees: what is installed, trust, the cache, transactions |
-| `engine` | The embedding API shown above |
-| `dns` | Looking publishers up in DNS. Off by default: it brings a resolver |
+| `repository` | Local directory repositories: metadata, channels, fetch, and publish |
+| `https` | Reading repositories over HTTPS |
+| `s3` | AWS S3 repositories (`s3://`). Off by default; pulls in the AWS SDK |
+| `gcs` | Google Cloud Storage repositories (`gs://`). Off by default; pulls in the GCS client |
+| `azure` | Azure Blob Storage repositories (`az://account/container`). Off by default; pulls in the Azure SDK |
+| `tree` | Trees: installed state, trust, cache, and transactions |
+| `engine` | The high-level embedding API shown above |
+| `dns` | DNSSEC publisher lookup. Off by default; pulls in the DNS resolver |
 
-What a repository is kept in is a store of [ostore](https://github.com/platform-engineering-labs/ostore),
-which `orbital::ostore` re-exports: how a directory, a server and each kind of bucket behave is in
-its Design.md, and `Design.md` here says what a repository does with one.
+Repositories store objects through [ostore](https://github.com/platform-engineering-labs/ostore),
+which is re-exported as `orbital::ostore`. Storage backend semantics are documented in
+`ostore`'s `Design.md`, while [Design.md](Design.md) here specifies how Orbital uses them.
 
-A program can supply its own way of reaching the outside world (how a publisher's keys are looked
-up, where repositories are stored, how a file is fetched) and keep the standard ones for the
-rest. `orbital::engine` documents this.
+Callers can also plug in custom implementations for external I/O (publisher trust lookup,
+repository backends, and archive fetching) while keeping the defaults for everything else; see
+the `orbital::engine` docs for details.
 
-The Go library, [orbital-go](https://github.com/platform-engineering-labs/orbital-go), has the
-same API in Go's shape. Both are held to the same rules and the same test vectors. A Go program
-that gives its tree's configuration as a value builds as pure Go, with no cgo and no Pkl.
+The Go library, [orbital-go](https://github.com/platform-engineering-labs/orbital-go), provides
+the same API in idiomatic Go. Starting with `v0.14.0`, both libraries share version numbers,
+behavior, and test vectors. Programs that embed `orbital-go` without evaluating Pkl files or
+importing cloud store backends compile as pure Go (`CGO_ENABLED=0`) with no cgo, no Pkl, and
+no cloud SDKs.
 
 ## How it works
 
-- **Names.** A package is `publisher/name`. Two publishers can each have a package of the same
-  name; where a short name is unambiguous, `ops` accepts it.
-- **Versions.** A version is a semantic version plus the time it was built,
-  `1.2.3_20261221T093000Z`. Asking for `1.2.3` matches any build of that release.
-- **Archives.** A package is one `.opkg` file: a manifest and the compressed contents of each
-  file. The manifest accounts for every byte, and every file is checked against its size and
-  digest when it is read.
-- **Signatures.** A package carries two signatures from its publisher, one over its header and
-  one over the whole manifest. They are verified against certificates the publisher's domain
-  publishes in DNS.
-- **Repositories.** A repository is a metadata database per platform, plus the archives. Metadata
-  is itself verified: an entry whose signature does not check out is never offered for install.
+- **Names.** Packages are named `publisher/name`, so two publishers can use the same package
+  name without colliding. When a short name is unambiguous, `ops` accepts it.
+- **Versions.** Every build version combines a semantic version with a UTC build timestamp,
+  such as `1.2.3_20261221T093000Z`. Requesting `1.2.3` matches any build of that release.
+- **Archives.** Each package is a single `.opkg` file containing a manifest and compressed file
+  payloads. Every byte is accounted for in the manifest, and every file's size and digest are
+  checked on read.
+- **Signatures.** Packages carry two publisher signatures: one over the header and one over the
+  full manifest, verified against certificates published in the publisher's DNS.
+- **Repositories.** Each repository holds a per-platform SQLite metadata database alongside the
+  `.opkg` archives. Metadata entries are verified on refresh; any entry with an invalid
+  signature is ignored and never offered for installation.
 
-[Design.md](Design.md) is the full specification, written tightly enough that the Rust and Go
-implementations behave the same. [docs/Plan.md](docs/Plan.md) records how the work is organised
-and what is left, and [Changelog.md](Changelog.md) what each release changed.
+[Design.md](Design.md) is the full specification shared by the Rust and Go implementations.
+[docs/Plan.md](docs/Plan.md) holds the working plan and open items, and
+[Changelog.md](Changelog.md) lists changes by release.
 
 Orbital builds on [osat](https://github.com/platform-engineering-labs/osat) for dependency
 resolution and [opki](https://github.com/platform-engineering-labs/opki) for signing and
-verification. It is a rewrite of the
-[original Orbital](https://github.com/platform-engineering-labs/orbital), and does not read that
-version's trees or repositories.
+verification. It is a ground-up rewrite of the
+[original Orbital](https://github.com/platform-engineering-labs/orbital) and does not use its
+tree or repository formats directly (though `ops tree upgrade` and the setup script can upgrade
+Orbital 0.2 trees in place).
 
 ## Development
 
@@ -453,9 +456,9 @@ cargo test -p ops
 cargo test --no-default-features
 ```
 
-The test vectors in [testdata/vectors](testdata/vectors) are generated from the same cases the
-tests run. After changing a case, regenerate them and copy them to orbital-go, whose interop
-workflow fails until the two copies match:
+The test vectors in [testdata/vectors](testdata/vectors) are generated directly from the test
+cases. After changing a case, regenerate them and copy the updated files into `orbital-go`
+(whose interop workflow fails if the two copies diverge):
 
 ```sh
 cargo test -- --ignored regenerate_vectors
