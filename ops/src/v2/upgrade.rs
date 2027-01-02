@@ -3,6 +3,9 @@
 //! What the tree is to be is made beside what it is, and put in its place
 //! when it is ready:
 //!
+//! 0. **Found.** Where each repository that is given by its short name is
+//!    is looked up, before anything is staged: one that is not found stops
+//!    the upgrade with the tree as it was.
 //! 1. **Staged.** The old state is read, and each package made one this
 //!    orbital records. A tree's own directory is made at `.ops-upgrade/.ops`
 //!    in the tree, with the tree's platform, the repositories that were
@@ -26,8 +29,8 @@ use super::{
 };
 use orbital::{
     Arch, Os, Platform,
-    engine::{Open, Orbital, foundation::obtain},
-    tree::{Remote, TransactionId, TreeConfig, TrustEntry},
+    engine::{Open, Orbital, RepositoryRecords, Treefile, foundation::obtain},
+    tree::{Remote, Security, TransactionId, TreeConfig, TrustEntry},
 };
 use std::path::{Path, PathBuf};
 
@@ -139,6 +142,29 @@ pub struct Staged {
     pub notes: Vec<String>,
     /// How many packages are recorded.
     pub packages: usize,
+    /// The records that were looked up to find the repositories that were
+    /// given by their short names: what is staged is given them when it is
+    /// made ready, and does not look them up again.
+    pub records: RepositoryRecords,
+}
+
+/// The repositories a Treefile says the tree is to have, each with where it
+/// is, and the records that were looked up to find those it gives by their
+/// short names: as a tree that is made from the Treefile finds them. This
+/// is done before anything is staged, and reads and changes nothing of the
+/// tree.
+///
+/// # Errors
+///
+/// What adding a repository by its short name gives: `no-such-repository`,
+/// `invalid-repository` and `trust-lookup`, and `invalid-request` where
+/// the security is `offline`.
+pub fn repositories_of(
+    file: &Treefile,
+    remote: &dyn Remote,
+    security: Security,
+) -> orbital::Result<(Vec<TrustEntry>, RepositoryRecords)> {
+    file.found_entries(remote, security)
 }
 
 /// Stage the upgrade of the tree at `root`: see the module.
@@ -209,6 +235,7 @@ pub fn stage(
         _lock: lock,
         notes,
         packages: packages.len(),
+        records: RepositoryRecords::new(),
     })
 }
 
@@ -243,6 +270,8 @@ impl Staged {
         let mut staged = open(Orbital::at(self.tree()).writable())
             .open()
             .map_err(said)?;
+        // where its repositories are was looked up before it was staged
+        staged.tree().set_repository_records(self.records.clone());
         let report = staged.refresh().map_err(said)?;
         if let Some((repository, error)) = report.failures().next() {
             return Err(format!("failed to refresh {repository}: {error}"));
@@ -407,6 +436,161 @@ mod tests {
         );
         let contents = orbital.contents(&"a.example/lib".parse().unwrap()).unwrap();
         assert!(contents.at(&"bin/lib".parse().unwrap()).is_some());
+    }
+
+    /// What is outside, as far as finding a repository by its short name
+    /// goes: a publisher's records, and how often they were looked up.
+    #[derive(Default)]
+    struct Records {
+        records: Vec<(&'static str, &'static str)>,
+        down: bool,
+        lookups: std::cell::Cell<usize>,
+    }
+
+    impl orbital::tree::TrustLookup for Records {
+        fn trust(
+            &self,
+            _: &orbital::opki::Domain,
+            _: Option<&orbital::opki::DomainTrust>,
+        ) -> orbital::Result<orbital::opki::DomainTrust> {
+            Err(std::io::Error::other("no trust is looked up here").into())
+        }
+
+        fn chain(
+            &self,
+            _: &orbital::opki::Domain,
+            _: &orbital::opki::KeyId,
+        ) -> orbital::Result<orbital::opki::DomainTrust> {
+            Err(std::io::Error::other("no trust is looked up here").into())
+        }
+
+        fn repositories(
+            &self,
+            _: &orbital::opki::Domain,
+        ) -> orbital::Result<Vec<orbital::opki::dns::Repo>> {
+            self.lookups.set(self.lookups.get() + 1);
+            if self.down {
+                return Err(std::io::Error::other("the name servers cannot be reached").into());
+            }
+            Ok(self
+                .records
+                .iter()
+                .map(|(name, uri)| orbital::opki::dns::Repo {
+                    name: name.to_string(),
+                    uri: uri.to_string(),
+                })
+                .collect())
+        }
+    }
+
+    impl orbital::tree::Backends for Records {
+        fn source(&self, _: &TrustEntry) -> orbital::Result<Box<dyn orbital::ostore::Source + '_>> {
+            Err(std::io::Error::other("no store is opened here").into())
+        }
+
+        fn store(&self, _: &TrustEntry) -> orbital::Result<Box<dyn orbital::ostore::Store + '_>> {
+            Err(std::io::Error::other("no store is opened here").into())
+        }
+    }
+
+    impl orbital::tree::Fetcher for Records {
+        fn fetch(&self, url: &str, _: &mut dyn std::io::Write) -> orbital::Result<()> {
+            Err(orbital::Error::NoSuchPackage(url.to_string()))
+        }
+    }
+
+    /// A Treefile that gives `a.example/main` by its short name.
+    fn by_name() -> Treefile {
+        Treefile::from_value(serde_json::json!({
+            "repositories": [{"name": "a.example/main", "channels": ["stable"]}],
+            "packages": [],
+        }))
+        .unwrap()
+    }
+
+    const FOUND_AT: &str = "https://new.example/ops/a.example/main";
+
+    #[test]
+    fn a_tree_is_upgraded_with_a_repository_given_by_its_short_name() {
+        let old = old_tree();
+        let root = old.path();
+        let outside = Records {
+            records: vec![
+                ("other", "https://new.example/ops/a.example/other"),
+                ("main", FOUND_AT),
+            ],
+            ..Default::default()
+        };
+        // where it is is found before anything is staged
+        let (repositories, records) =
+            repositories_of(&by_name(), &outside, Security::Default).unwrap();
+        assert_eq!(repositories.len(), 1);
+        assert!(repositories[0].shorthand);
+        assert_eq!(repositories[0].address.to_string(), FOUND_AT);
+        assert_eq!(found(root), Found::Old);
+        assert!(!root.join(STAGING).exists());
+
+        let mut staged = stage(root, &repositories, |_| {}).unwrap();
+        staged.records = records;
+        // what is staged is given the records, and looks nothing up again
+        {
+            let open = Orbital::at(staged.tree()).writable().open().unwrap();
+            open.tree().set_repository_records(staged.records.clone());
+            let held = open.repositories().unwrap().remove(0);
+            let now = open.tree().located(&outside, &held).unwrap();
+            assert_eq!(now.address.to_string(), FOUND_AT);
+        }
+        assert_eq!(outside.lookups.get(), 1);
+
+        staged.adopt().unwrap();
+        // the tree has the repository as one that was added by its name,
+        // with where it was found, and no intent
+        let orbital = Orbital::at(root).open().unwrap();
+        let repositories = orbital.repositories().unwrap();
+        assert_eq!(repositories.len(), 1);
+        assert!(repositories[0].shorthand);
+        assert_eq!(repositories[0].repository().to_string(), "a.example/main");
+        assert_eq!(repositories[0].address.to_string(), FOUND_AT);
+        assert!(orbital.intent().unwrap().is_none());
+        assert_eq!(orbital.installed().unwrap().len(), 28);
+    }
+
+    #[test]
+    fn a_repository_that_is_not_found_leaves_the_old_tree_as_it_was() {
+        let old = old_tree();
+        let root = old.path();
+        let before = std::fs::read(root.join(DATA).join("state.db")).unwrap();
+        let refused = |outside: Records, security: Security, code: &str| {
+            let error = repositories_of(&by_name(), &outside, security).unwrap_err();
+            assert_eq!(pelz::Code::code(&error), code);
+            // nothing was staged, and nothing of the tree was touched
+            assert_eq!(found(root), Found::Old);
+            assert!(!root.join(STAGING).exists());
+            assert!(!root.join(KEPT).exists());
+            assert_eq!(
+                std::fs::read(root.join(DATA).join("state.db")).unwrap(),
+                before
+            );
+            outside.lookups.get()
+        };
+        let none = Records::default();
+        assert_eq!(refused(none, Security::Default, "no-such-repository"), 1);
+        let theirs = Records {
+            records: vec![("main", "https://new.example/ops/b.example/main")],
+            ..Default::default()
+        };
+        assert_eq!(refused(theirs, Security::Default, "invalid-repository"), 1);
+        let down = Records {
+            down: true,
+            ..Default::default()
+        };
+        assert_eq!(refused(down, Security::Default, "trust-lookup"), 1);
+        // and where nothing is looked up, nothing is
+        let offline = Records {
+            records: vec![("main", FOUND_AT)],
+            ..Default::default()
+        };
+        assert_eq!(refused(offline, Security::Offline, "invalid-request"), 0);
     }
 
     #[test]

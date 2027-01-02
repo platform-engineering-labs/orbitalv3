@@ -90,7 +90,7 @@ curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --path ~/t
 It installs the newest `ops`. To install a version of it, name it as `ops install` would:
 
 ```sh
-curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.17.1
+curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.18.0
 ```
 
 Run it with `--help` for every option. Orbital runs on Linux (x86-64 and arm64) and macOS (arm64).
@@ -152,8 +152,9 @@ ops refresh                      # fetch the latest package metadata
 `platform.engineering/pel` is the repository's short name, `publisher/name`. Where the repository
 is comes from the publisher's DNS records, validated with DNSSEC, and is looked up again each
 time the tree uses it, so that a tree follows a repository its publisher moves. A repository can
-still be added by its address, which is then used as given and never looked up:
-`ops repo add https://hub.platform.engineering/ops/platform.engineering/pel --channel stable`.
+still be added by its address, which is then used as given and never looked up, and is what to
+use for a repository whose publisher has no record of it:
+`ops repo add https://packages.example.com/repos/example.com/main --channel stable`.
 
 ### Treefiles
 
@@ -261,7 +262,7 @@ Treefile and puts its programs on `PATH` for the rest of the job:
     treefile: |
       repositories {
         new {
-          address = "https://hub.platform.engineering/ops/platform.engineering/pel"
+          name = "platform.engineering/pel"
           channels { "stable" }
         }
       }
@@ -365,7 +366,7 @@ the version it has.
 
 ```toml
 [dependencies]
-orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.17.1", features = ["dns"] }
+orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.18.0", features = ["dns"] }
 ```
 
 The Go library, [orbital-go](https://github.com/platform-engineering-labs/orbital-go), has the

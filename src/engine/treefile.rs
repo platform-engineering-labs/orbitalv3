@@ -20,6 +20,10 @@ use std::{
     path::Path,
 };
 
+/// The records publishers have of where their repositories are, as they
+/// were looked up: by publisher.
+pub type RepositoryRecords = BTreeMap<opki::Domain, Vec<opki::dns::Repo>>;
+
 /// The name a Treefile has.
 pub const FILE_NAME: &str = "Treefile";
 
@@ -1217,6 +1221,72 @@ impl Treefile {
             held.sort();
         }
         Ok(())
+    }
+
+    /// The entries of a trust list that this says: those it gives by
+    /// where they are, and then those it gives by their short names, each
+    /// as one that was added by its short name is, with where it is.
+    ///
+    /// - One that the tree has by its short name already, among `held`, is
+    ///   where the tree last found it: nothing is looked up for it, and
+    ///   where it is now is found when the tree next reaches it.
+    /// - Any other is found now, by `find`, which looks up its publisher's
+    ///   records: as adding one by its short name does.
+    ///
+    /// # Errors
+    ///
+    /// What `find` gives, and [`Error::InvalidRequest`] where one is to be
+    /// found and `security` is `offline`, which looks nothing up.
+    pub fn entries(
+        &self,
+        held: &[TrustEntry],
+        security: Security,
+        find: &mut dyn FnMut(&RepositoryName) -> Result<Address>,
+    ) -> Result<Vec<TrustEntry>> {
+        let mut entries = self.repositories.clone();
+        for named in &self.named {
+            let has = held
+                .iter()
+                .find(|entry| entry.shorthand && entry.repository() == named.name);
+            let address = match has {
+                Some(entry) => entry.address.clone(),
+                None if security == Security::Offline => {
+                    return Err(Error::InvalidRequest(
+                        named.name.to_string(),
+                        "a repository is added by its short name by looking up where it is, which is not \
+                         done with the security `offline`: give its address instead",
+                    ));
+                }
+                None => find(&named.name)?,
+            };
+            entries.push(named.at(address));
+        }
+        Ok(entries)
+    }
+
+    /// The entries of a trust list that this says, for a tree that is not
+    /// there yet: as [`Treefile::entries`], with each repository that is
+    /// given by its short name found through `remote`. With them are the
+    /// records that were looked up, each publisher's once, which the tree
+    /// is given when it is made: [`Tree::set_repository_records`].
+    ///
+    /// [`Tree::set_repository_records`]: crate::tree::Tree::set_repository_records
+    pub fn found_entries(
+        &self,
+        remote: &dyn crate::tree::Remote,
+        security: Security,
+    ) -> Result<(Vec<TrustEntry>, RepositoryRecords)> {
+        let mut records = RepositoryRecords::new();
+        let entries = self.entries(&[], security, &mut |name: &RepositoryName| {
+            let publisher = &name.publisher;
+            if !records.contains_key(publisher) {
+                let looked_up = crate::tree::repository_records(remote, publisher)?;
+                records.insert(publisher.clone(), looked_up);
+            }
+            let records = records.get(publisher).map_or(&[][..], Vec::as_slice);
+            crate::repository::find(name, records)
+        })?;
+        Ok((entries, records))
     }
 
     /// A Treefile that says nothing.

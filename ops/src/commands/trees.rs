@@ -441,7 +441,7 @@ fn as_root(cli: &Cli, root: &std::path::Path) -> crate::Failure {
 
 /// Make a tree of the old orbital one of this orbital: see `v2::upgrade`.
 fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> Result<()> {
-    use crate::v2::upgrade::{Found, KEPT, found, stage};
+    use crate::v2::upgrade::{Found, KEPT, found, repositories_of, stage};
     use orbital::engine::InstallTarget;
     use std::os::unix::fs::MetadataExt;
     let usage = crate::Failure::Usage;
@@ -504,13 +504,7 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
     let outcome = orbital::engine::work_out(None, &[], &asked, &now)?;
     let treefile = outcome.intent.said.clone();
     treefile.validate()?;
-    if let Some(named) = treefile.named.first() {
-        return Err(usage(format!(
-            "the Treefile gives repository {} by its short name: to upgrade a tree, give each repository by its address",
-            named.name
-        )));
-    }
-    if treefile.repositories.is_empty() {
+    if treefile.repositories.is_empty() && treefile.named.is_empty() {
         return Err(usage(
             "the Treefile lists no repositories: the tree's packages are updated from them, so at least one is required".to_string(),
         ));
@@ -524,18 +518,28 @@ fn upgrade(cli: &Cli, out: &Out, file: &std::path::Path, name: Option<&str>) -> 
         ),
     )?;
 
-    let staged = stage(&root, &treefile.repositories, |config| {
+    // Where each repository that is given by its short name is, is looked
+    // up before anything is staged, as it is for a tree that is made: one
+    // that is not found stops the upgrade with the tree as it was.
+    let online = orbital::engine::Online::new()?;
+    let security = match cli.security {
+        Some(crate::cli::SecurityArg::Offline) => orbital::tree::Security::Offline,
+        Some(crate::cli::SecurityArg::Default) => orbital::tree::Security::Default,
+        None => treefile.security.unwrap_or_default(),
+    };
+    let (repositories, records) = repositories_of(&treefile, &online, security)?;
+    let mut staged = stage(&root, &repositories, |config| {
         config.security = treefile.security.unwrap_or(config.security);
         config.history = treefile.history.unwrap_or(config.history);
     })
     .map_err(usage)?;
+    staged.records = records;
     let (adopted, notes) = (staged.packages, staged.notes.clone());
     for note in &notes {
         out.notice(note);
     }
     // what the update needs is had before the tree is changed, and what
     // fails here leaves it as it was
-    let online = orbital::engine::Online::new()?;
     let progress = |open: orbital::engine::Open| match out.is_json() {
         true => open,
         false => open.progress(crate::progress::Shown::new(out)),

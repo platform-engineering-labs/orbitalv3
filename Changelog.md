@@ -3,7 +3,7 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
-## Unreleased
+## v0.18.0 - 2027-01-02
 
 Added:
 
@@ -54,6 +54,19 @@ Added:
   - `ops tree upgrade` takes each repository by its address still.
   - In the library: `Treefile::named` and `engine::NamedRepository`. `Treefile::repositories`
     are those that are given by where they are.
+- **`setup.sh` installs from `platform.engineering/pel` by its short name.** The Treefile it
+  writes where none is given says the repository by `name`, and by `address` where `--repo`
+  or `OPS_REPOSITORY` gives one with `://` in it, which is as it was.
+  - The `ops` it downloads has to be one that takes a repository by its short name in a
+    Treefile: v0.17.1 and earlier do not. Asking it for such a version, as in
+    `orbital@0.17.1`, needs an address given with `--repo`.
+- **`ops tree upgrade` takes a repository that is given by its short name.** Where it is is
+  found before anything is staged, as it is for a tree that is made, and one that is not
+  found stops the upgrade with the tree as it was: `no-such-repository`,
+  `invalid-repository` or `trust-lookup`.
+  - In the library: `Treefile::entries` and `Treefile::found_entries`,
+    `tree::repository_records`, `Tree::set_repository_records` and
+    `engine::RepositoryRecords`.
 
 ## v0.17.1 - 2027-01-01
 

@@ -484,7 +484,7 @@ impl Open {
         }
         // where what is given by its short name is, before anything changes
         let security = said.unwrap_or(over.security.unwrap_or(held.security));
-        let found = entries_of(over, &state.repositories()?, security, &mut |name| {
+        let found = over.entries(&state.repositories()?, security, &mut |name| {
             orbital.tree.resolve(&Lazy(&orbital.remote), name)
         })?;
         orbital.tree.set_config(&TreeConfig {
@@ -527,25 +527,17 @@ impl Open {
             };
             // where what is given by its short name is, before a tree is made
             let security = self.security.unwrap_or(config.security);
-            let mut records = std::collections::BTreeMap::new();
             let remote = match self.remote.take() {
                 Some(remote) => OnceCell::from(remote),
                 None => OnceCell::new(),
             };
-            let found = entries_of(file, &[], security, &mut |name: &RepositoryName| {
-                let publisher = &name.publisher;
-                if !records.contains_key(publisher) {
-                    let looked_up = crate::tree::records_of(&Lazy(&remote), publisher)?;
-                    records.insert(publisher.clone(), looked_up);
-                }
-                let records = records.get(publisher).map_or(&[][..], Vec::as_slice);
-                crate::repository::find(name, records)
-            });
+            let found = file.found_entries(&Lazy(&remote), security);
             // what reaches outside, and was made to, is the tree's from here
             self.remote = remote.into_inner();
-            self.repositories = Some(found?);
+            let (found, records) = found?;
+            self.repositories = Some(found);
             let orbital = self.init(&config)?;
-            orbital.tree.located.seed(records);
+            orbital.tree.set_repository_records(records);
             return Ok(orbital);
         }
         self.repositories = None;
@@ -567,7 +559,7 @@ impl Open {
         let config = file.config(held.platform)?;
         // where what is given by its short name is, before anything changes
         let security = said.unwrap_or(config.security);
-        let found = entries_of(file, &state.repositories()?, security, &mut |name| {
+        let found = file.entries(&state.repositories()?, security, &mut |name| {
             orbital.tree.resolve(&Lazy(&orbital.remote), name)
         })?;
         orbital.tree.set_config(&config)?;
@@ -681,47 +673,6 @@ pub fn sudo_command(sudo: &Path, program: &Path, arguments: &[OsString]) -> Comm
         .arg(program)
         .args(arguments);
     command
-}
-
-/// The entries of a trust list that `file` says: those it gives by where
-/// they are, and then those it gives by their short names, each as one that
-/// was added by its short name is, with where it is.
-///
-/// - One that the tree has by its short name already, among `held`, is
-///   where the tree last found it: nothing is looked up for it, and where
-///   it is now is found when the tree next reaches it.
-/// - Any other is found now, by `find`, which looks up its publisher's
-///   records: as adding one by its short name does.
-///
-/// # Errors
-///
-/// What `find` gives, and [`Error::InvalidRequest`] where one is to be
-/// found and the security is `offline`, which looks nothing up.
-fn entries_of(
-    file: &Treefile,
-    held: &[TrustEntry],
-    security: crate::tree::Security,
-    find: &mut dyn FnMut(&RepositoryName) -> Result<crate::repository::Address>,
-) -> Result<Vec<TrustEntry>> {
-    let mut entries = file.repositories.clone();
-    for named in &file.named {
-        let has = held
-            .iter()
-            .find(|entry| entry.shorthand && entry.repository() == named.name);
-        let address = match has {
-            Some(entry) => entry.address.clone(),
-            None if security == crate::tree::Security::Offline => {
-                return Err(Error::InvalidRequest(
-                    named.name.to_string(),
-                    "a repository is added by its short name by looking up where it is, which is not \
-                     done with the security `offline`: give its address instead",
-                ));
-            }
-            None => find(&named.name)?,
-        };
-        entries.push(named.at(address));
-    }
-    Ok(entries)
 }
 
 /// Make the trust list be `declared`, whole or not at all: see

@@ -278,6 +278,52 @@ fn the_program_is_found_checked_and_a_tree_is_made_with_it() {
     assert_eq!(std::fs::read(old.join(".ops/state.db")).unwrap(), state);
     assert!(!old.join(".ops-v2").exists() && !old.join(".ops-upgrade").exists());
 
+    // The repository is given by its short name, where what is said has no
+    // :// in it, and the Treefile the script writes says it by `name`. One
+    // that is no short name is refused as one, with nothing looked up and
+    // no tree made: by `address` it would be refused as no URI.
+    let named = at("named");
+    let by = |repository: &str| {
+        setup(
+            home.path(),
+            &url("good.json"),
+            &[
+                "--yes",
+                "--path",
+                named.to_str().unwrap(),
+                "--repo",
+                repository,
+            ],
+        )
+    };
+    let ran = by("main");
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(ran.err.contains("short name"), "{}", ran.err);
+    assert!(!ran.err.contains("is not a URI"), "{}", ran.err);
+    assert!(!named.exists());
+    // One that is a short name is looked up before a tree is made: the
+    // name that stands in for a publisher here has no records, so no tree
+    // is made, where by its address one was made before the publisher was
+    // looked up.
+    let ran = by("a.example/main");
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(ran.err.contains("a.example"), "{}", ran.err);
+    assert!(!named.exists());
+    // and by its address it is as it was: the tree is made, with it
+    let ran = by(&format!(
+        "file://{}/repo/a.example/main",
+        home.path().display()
+    ));
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(named.join(".ops").is_dir(), "{}", ran.err);
+    let listed = Command::new(program)
+        .args(["--json", "--tree", named.to_str().unwrap(), "repo", "list"])
+        .env("HOME", home.path())
+        .output()
+        .unwrap();
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    assert!(listed.contains("\"by_name\":false"), "{listed}");
+
     // and what is neither kind of tree is left alone
     let neither = at("neither");
     std::fs::create_dir_all(neither.join(".ops")).unwrap();

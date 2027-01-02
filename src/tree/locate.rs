@@ -18,7 +18,7 @@ use std::{cell::RefCell, collections::BTreeMap, ffi::OsString, path::PathBuf};
 /// [`Error::TrustLookup`] where they could not be looked up, and
 /// [`Error::InvalidRequest`] where what reaches outside does not look them
 /// up.
-pub(crate) fn records_of(remote: &dyn Remote, publisher: &Domain) -> Result<Vec<Repo>> {
+pub fn repository_records(remote: &dyn Remote, publisher: &Domain) -> Result<Vec<Repo>> {
     let found = remote
         .repositories(publisher)
         .map_err(|error| match error {
@@ -33,12 +33,12 @@ pub(crate) fn records_of(remote: &dyn Remote, publisher: &Domain) -> Result<Vec<
     Ok(found)
 }
 
-#[cfg(feature = "engine")]
-impl Located {
-    /// Take records that were looked up before there was a tree, so that
-    /// the tree does not look them up again.
-    pub(crate) fn seed(&self, records: BTreeMap<Domain, Vec<Repo>>) {
-        self.records.borrow_mut().extend(records);
+impl Tree {
+    /// Give the tree records that were looked up before there was a tree,
+    /// as [`repository_records`] looks them up, so that it does not look
+    /// them up again while it is open.
+    pub fn set_repository_records(&self, records: BTreeMap<Domain, Vec<Repo>>) {
+        self.located.records.borrow_mut().extend(records);
     }
 }
 
@@ -68,7 +68,7 @@ impl Tree {
         let publisher = &repository.publisher;
         let mut records = self.located.records.borrow_mut();
         if !records.contains_key(publisher) {
-            records.insert(publisher.clone(), records_of(remote, publisher)?);
+            records.insert(publisher.clone(), repository_records(remote, publisher)?);
         }
         find(
             repository,

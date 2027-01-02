@@ -2,7 +2,7 @@
 # setup.sh: install `ops`, the Orbital Package System, into a tree.
 #
 #   curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh
-#   sh setup.sh [--yes] [--name NAME] [--path PATH] [--repo ADDRESS] [--channel CHANNEL]
+#   sh setup.sh [--yes] [--name NAME] [--path PATH] [--repo REPOSITORY] [--channel CHANNEL]
 #               [--treefile FILE] [--layer] [--no-register] [REQUEST]
 #               [-- PROPERTY...]
 #
@@ -12,6 +12,12 @@
 #
 # What follows a -- is given to `ops apply` with your Treefile as it is: the
 # options that are your Treefile's properties, as in `-- --channel beta`.
+#
+# The repository `ops` is installed from is platform.engineering/pel, by its
+# short name: where it is is found by its publisher's records in DNS, which
+# `ops` looks up and validates, then and each time the tree uses it. --repo
+# and OPS_REPOSITORY say another, by its short name, publisher/name, or by
+# its address, which is what has :// in it and is used as it is given.
 #
 # What it does:
 #   1. Looks up the publisher's signature records for `ops` in DNS, over HTTPS,
@@ -23,8 +29,9 @@
 #   3. Downloads that binary from the URL in the record.
 #   4. Checks its SHA-512 against the record and stops if they differ.
 #   5. Creates a tree (asking where) with `ops apply` and a Treefile. Without
-#      one of your own, the Treefile is the publisher's repository and the
-#      `ops` package of that version; with --treefile or OPS_TREEFILE the tree
+#      one of your own, the Treefile is the publisher's repository, by its
+#      short name unless an address was given, and the `ops` package of that
+#      version; with --treefile or OPS_TREEFILE the tree
 #      is made to match yours, and has `ops` in it only if yours lists it. The
 #      downloaded binary is only used to do this. With --layer your Treefile
 #      is laid over what the tree has instead: what it lists is added, and
@@ -55,8 +62,10 @@ RESOLVERS="${OPS_SETUP_RESOLVERS:-https://cloudflare-dns.com/dns-query https://d
 # of the publisher above where it names none, and with @VERSION the version
 # of it, which is then the version of ops that is downloaded too.
 REQUEST="${OPS_REQUEST:-orbital}"
-# The repository and channel it is installed from.
-REPOSITORY="${OPS_REPOSITORY:-https://hub.platform.engineering/ops/platform.engineering/pel}"
+# The repository and channel it is installed from. The repository is said by
+# its short name, publisher/name, which `ops` finds by its publisher's
+# records in DNS, or by its address, which has :// in it.
+REPOSITORY="${OPS_REPOSITORY:-platform.engineering/pel}"
 CHANNEL="${OPS_CHANNEL:-stable}"
 NAME="default"
 TREE=""
@@ -193,7 +202,11 @@ Options:
   -y, --yes          Do not prompt; use the default tree path
       --name NAME    Name to register the tree under [default: default]
       --path PATH    Directory to create the tree in [default: /opt/pel]
-      --repo ADDRESS Repository to install ops from
+      --repo REPOSITORY
+                     Repository to install ops from: its short name,
+                     publisher/name, which is looked up in the publisher's
+                     DNS records, or its address, a URI ending in
+                     publisher/name [default: platform.engineering/pel]
       --channel NAME Channel to install from [default: stable]
       --treefile FILE
                      Make the tree match this Treefile instead of installing
@@ -206,8 +219,8 @@ Options:
                      as on a build machine
   -h, --help         Print this help
 
-Without --treefile, a new tree gets the publisher's repository and the ops
-package. An existing tree keeps what it has, and ops is installed or updated.
+Without --treefile, a new tree gets the publisher's repository, by its short
+name unless --repo gives an address, and the ops package. An existing tree keeps what it has, and ops is installed or updated.
 
 Environment:
   OPS_TREEFILE         A Treefile: a path, or the Treefile's text
@@ -244,6 +257,13 @@ done
   die "what follows the -- is for a Treefile's properties, and no Treefile was given" "give one with --treefile FILE, or in OPS_TREEFILE"
 [ -z "$LAYER" ] || [ -n "$TREEFILE" ] ||
   die "--layer needs a Treefile to lay over the tree" "give one with --treefile FILE, or in OPS_TREEFILE"
+
+# The repository is given by where it is, where what was given has :// in
+# it, and otherwise by its short name: which of the two the Treefile says.
+case "$REPOSITORY" in
+  *://*) REPOSITORY_BY="address" ;;
+  *) REPOSITORY_BY="name" ;;
+esac
 
 # The request: a package, with its publisher or without, and after an @ the
 # version of it. The version of ops that is downloaded is the release it
@@ -458,7 +478,7 @@ amends "orbital:/treefile.pkl"
 
 repositories {
   new {
-    address = "$REPOSITORY"
+    $REPOSITORY_BY = "$REPOSITORY"
     channels { "$CHANNEL" }
   }
 }

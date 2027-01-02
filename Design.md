@@ -2889,6 +2889,12 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
 - **A tree of Orbital 0.2 is upgraded where it is,** with `tree upgrade` and a Treefile.
   - It keeps every package it has. Its repositories are made the Treefile's, and those it
     had are not carried over: a repository of the old format is at another address.
+  - A repository the Treefile gives by its shorthand is found as it is for a tree that is
+    made from the Treefile, by the same lookup, before anything is staged or changed: one
+    that is not found stops the upgrade with what adding it would give, and the tree is as
+    it was. Its entry is one that was added by its shorthand, and the records that were
+    looked up are not looked up again to make the upgrade ready. No intent is recorded, as
+    none is for any upgrade.
   - Each package is recorded as this orbital records one, with every file read where it is
     in the tree: what is recorded is the digest and the size of what is there. Every package
     is recorded as asked for.
@@ -2939,6 +2945,13 @@ program it fetches is published as a file on its own, with its signature in the 
 where a script can find it and check it. `ops bootstrap` publishes such a program. It is for
 `ops`, and for any other program that has to be had the same way.
 
+- **What `setup.sh` makes a tree from,** where it is given no Treefile, is a Treefile of its
+  own: the repository `ops` is installed from, and the package. The repository is
+  `platform.engineering/pel`, by its shorthand, unless another is said. What is said with
+  `://` in it is an address and is written as the repository's `address`, and anything else
+  is a shorthand and is written as its `name`. So the program that is fetched looks the
+  publisher's records up to make the tree, as it looks up the publisher's trust, and a tree
+  that is made this way follows the repository where its publisher moves it.
 - **Where a program is put.** Under a place that is said, at `<platform>/<name>@<version>`:
   `linux-arm64/ops@1.4.0`. A release adds a program beside the ones that are there, and nothing
   that is published is ever written over: what a signature points at does not change under it.

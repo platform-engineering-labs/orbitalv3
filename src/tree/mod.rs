@@ -41,8 +41,7 @@ pub use keys::{
     Existing, KEYS_APPLICATION_ID, KEYS_FILE, KEYS_SCHEMA, KEYS_VERSION, KeyInfo, KeyStore,
     StoredKey,
 };
-#[cfg(feature = "engine")]
-pub(crate) use locate::records_of;
+pub use locate::repository_records;
 pub use open::{Access, CACHE_DIR, LOCK_FILE, STATE_FILE, Tree, become_owner, may_write};
 pub use progress::{Event, Progress};
 pub use refresh::{
