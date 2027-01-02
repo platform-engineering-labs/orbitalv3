@@ -6365,6 +6365,7 @@ mod short_names {
 
 /// The repositories of a tree that are given for what is opened: see
 /// "Orbital on a tree" in `Design.md`.
+#[cfg(all(feature = "engine", unix))]
 mod given {
     use super::*;
     use orbital::{
