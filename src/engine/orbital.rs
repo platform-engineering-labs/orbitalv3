@@ -6,7 +6,7 @@ use super::{
         Applied, Catalog, Proposal, apply, propose_exactly, propose_from, propose_reversal,
         propose_with, retry,
     },
-    fetch::{fetch, validate},
+    fetch::{fetch, verify_archive},
     files::{Brought, InstallTarget, bring, bring_file},
     intent::{Asked, Change, Intent, Outcome, work_out},
     names::{
@@ -1522,9 +1522,9 @@ impl Orbital {
         )
     }
 
-    /// Check an archive that is in no tree: see [`validate`].
-    pub fn validate(&self, path: &Path) -> Result<Id> {
-        validate(&Lazy(&self.remote), path, (self.clock)())
+    /// Verify an archive that is in no tree: see [`verify_archive`].
+    pub fn verify_archive(&self, path: &Path) -> Result<Id> {
+        verify_archive(&Lazy(&self.remote), path, (self.clock)())
     }
 
     // --- a repository of the trust list ---

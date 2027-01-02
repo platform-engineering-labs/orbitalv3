@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 /// The Orbital Package System.
 #[derive(Debug, Parser)]
-#[command(name = "ops", after_help = EXIT_STATUS)]
+#[command(name = "ops")]
 pub struct Cli {
     /// Path of the tree to operate on [default: the tree ops is installed in, or the current tree].
     #[arg(
@@ -844,7 +844,7 @@ pub enum Opkg {
         output: PathBuf,
     },
     /// Verify an archive's integrity and its publisher's signature.
-    Validate {
+    Verify {
         /// Path to the .opkg archive.
         archive: PathBuf,
     },
@@ -874,11 +874,15 @@ pub enum Keypair {
     },
 }
 
-/// How `ops` ends, as its help says it.
-const EXIT_STATUS: &str = "Exit status:
-  0  the command succeeded
-  1  the command failed
-  2  a confirmation prompt was declined, or the command line was not valid";
+/// How `ops` ends, as its help says it: each status, and what it says.
+const EXIT_STATUS: &[(&str, &str)] = &[
+    ("0", "the command succeeded"),
+    ("1", "the command failed"),
+    (
+        "2",
+        "a confirmation prompt was declined, or the command line was not valid",
+    ),
+];
 
 // What an operating system and an architecture may be: a tree is of one, and
 // a package may also be for all.
@@ -927,42 +931,38 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("Other", &["version", "help"]),
 ];
 
-/// `ops`, with a help that lists its commands in their groups.
+/// What the help of `ops` itself has that the help of its commands does
+/// not: its commands in their groups, and how it ends.
+pub const HELP: crate::help::Root<'static> = crate::help::Root {
+    groups: GROUPS,
+    closing: &[("Exit status", EXIT_STATUS)],
+};
+
+/// How what clap says itself is styled: an error of the command line, the
+/// usage under it, and where to look for more. Help is not clap's: it is
+/// rendered in `help.rs`, and this agrees with it. What is typed as it is, a
+/// command or an option, is bold, as a name is; what stands for something to
+/// be given is faint, and so is a heading; `error:` is red and bold, as a
+/// failure is; what was typed and is not known is yellow, and what may have
+/// been meant is green. Nothing is said by color alone, and with `NO_COLOR`
+/// set there is none.
+fn theme() -> clap::builder::Styles {
+    use clap::builder::styling::{AnsiColor, Style};
+    clap::builder::Styles::styled()
+        .header(Style::new().dimmed())
+        .usage(Style::new().dimmed())
+        .literal(Style::new().bold())
+        .placeholder(Style::new().dimmed())
+        .error(AnsiColor::Red.on_default().bold())
+        .valid(AnsiColor::Green.on_default())
+        .invalid(AnsiColor::Yellow.on_default())
+}
+
+/// `ops`, as clap has it from what is declared here. Its help is given to
+/// it once it is whole: see [`crate::help::given`].
 pub fn command() -> clap::Command {
     use clap::CommandFactory;
-    use std::fmt::Write;
-    let command = Cli::command();
-    let (header, literal) = {
-        let styles = command.get_styles();
-        (*styles.get_header(), *styles.get_literal())
-    };
-    let width = GROUPS
-        .iter()
-        .flat_map(|(_, names)| names.iter())
-        .map(|name| name.len())
-        .max()
-        .unwrap_or(0);
-    let mut listed = String::new();
-    for (title, names) in GROUPS {
-        let _ = writeln!(listed, "{header}{title}:{header:#}");
-        for name in *names {
-            let about = match command.find_subcommand(name) {
-                Some(found) => found.get_about().map(|about| about.to_string()),
-                // clap's own, which is not there until the command is built
-                None => Some("Print this message or the help of a command".to_string()),
-            };
-            let pad = " ".repeat(width - name.len());
-            let _ = writeln!(
-                listed,
-                "  {literal}{name}{literal:#}{pad}  {}",
-                about.unwrap_or_default()
-            );
-        }
-        listed.push('\n');
-    }
-    command.help_template(format!(
-        "{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{listed}{header}Options:{header:#}\n{{options}}{{after-help}}"
-    ))
+    Cli::command().styles(theme())
 }
 
 #[cfg(test)]

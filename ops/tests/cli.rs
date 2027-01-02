@@ -51,6 +51,119 @@ fn tree_config(ran: &Ran) -> Value {
     })
 }
 
+/// Help is laid out by `ops`, and to a pipe nothing styles it: with
+/// `NO_COLOR` or without.
+#[test]
+fn help_is_laid_out_under_headings_and_is_plain_to_a_pipe() {
+    let home = tempfile::tempdir().unwrap();
+    let help = |args: &[&str], no_color: bool| -> String {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ops"));
+        command
+            .args(args)
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join(".config"))
+            .env_remove("OPS_TREE")
+            .env_remove("NO_COLOR")
+            .stdin(std::process::Stdio::null());
+        if no_color {
+            command.env("NO_COLOR", "1");
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{args:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let headings = |help: &str, headings: &[&str]| {
+        for heading in headings {
+            assert!(
+                help.lines().any(|line| line == *heading),
+                "no {heading} in:\n{help}"
+            );
+        }
+    };
+    for args in [
+        &["--help"][..],
+        &["repo", "--help"],
+        &["repo", "add", "--help"],
+    ] {
+        let said = help(args, false);
+        assert!(!said.contains('\u{1b}'), "{said}");
+        // with NO_COLOR it is the same, and with no terminal it is 80 wide
+        assert_eq!(said, help(args, true));
+        assert!(
+            said.lines().all(|line| line.chars().count() <= 80),
+            "{said}"
+        );
+    }
+    let root = help(&["--help"], false);
+    headings(
+        &root,
+        &[
+            "USAGE",
+            "MANAGE THE CURRENT TREE",
+            "OTHER",
+            "OPTIONS",
+            "EXIT STATUS",
+        ],
+    );
+    // its commands come first, and its options are one section that ends
+    // with `--help`
+    let at = |heading: &str| root.lines().position(|line| line == heading).unwrap();
+    assert!(at("USAGE") < at("MANAGE THE CURRENT TREE"), "{root}");
+    assert!(at("OTHER") < at("OPTIONS"), "{root}");
+    assert!(at("OPTIONS") < at("EXIT STATUS"), "{root}");
+    assert!(!root.contains("GLOBAL OPTIONS"), "{root}");
+    assert!(
+        root.contains("\n  -h, --help              Print help\n\nEXIT STATUS\n"),
+        "{root}"
+    );
+    assert!(
+        root.contains("\nUSAGE\n  ops [OPTIONS] <COMMAND>\n"),
+        "{root}"
+    );
+    assert!(
+        root.contains("\n  repo          Manage repositories\n"),
+        "{root}"
+    );
+    assert!(root.contains("\n  0   the command succeeded\n"), "{root}");
+    let repo = help(&["repo", "--help"], false);
+    headings(&repo, &["USAGE", "OPTIONS", "GLOBAL OPTIONS", "COMMANDS"]);
+    assert!(
+        repo.contains("\n  ops repo [OPTIONS] <COMMAND>\n"),
+        "{repo}"
+    );
+    assert!(
+        repo.contains("\n  add        Add a repository to the tree\n"),
+        "{repo}"
+    );
+    let add = help(&["repo", "add", "--help"], false);
+    headings(&add, &["USAGE", "ARGUMENTS", "OPTIONS", "GLOBAL OPTIONS"]);
+    assert!(
+        add.contains("\n  ops repo add [OPTIONS] --channel <CHANNEL> <ADDRESS>\n"),
+        "{add}"
+    );
+    // a short name is always in the same place, and what else there is to
+    // know of an option is under what it does
+    assert!(
+        add.contains("\n  -c, --channel <CHANNEL>     Channels to install from\n"),
+        "{add}"
+    );
+    assert!(
+        add.contains("\n      --tree <PATH>           Path of the tree to operate on\n"),
+        "{add}"
+    );
+    assert!(
+        add.contains("\n                              env: OPS_TREE\n"),
+        "{add}"
+    );
+    assert!(
+        add.contains("\n                              values: default, offline\n"),
+        "{add}"
+    );
+    // asked of `help`, it is the same
+    assert_eq!(help(&["help", "repo", "add"], false), add);
+    assert_eq!(help(&["repo", "add", "-h"], false), add);
+}
+
 fn json(ran: &Ran) -> Value {
     serde_json::from_str(ran.out.trim()).unwrap_or_else(|_| panic!("not JSON: {}", ran.out))
 }
@@ -1214,16 +1327,28 @@ packages {{}}
 
     // they are listed in the help of the command, for this Treefile
     let help = ops(home.path(), &["apply", treefile, "--help"]).out;
-    assert!(help.contains("Treefile Properties:"), "{help}");
+    assert!(help.contains("\nTREEFILE PROPERTIES\n"), "{help}");
     assert!(help.contains("--release-channel <VALUE>"), "{help}");
-    assert!(
-        help.contains("How many transactions can be reversed. [default: 5]"),
+    // what a property is for, and under it what it is when it is not given
+    let history: Vec<&str> = help
+        .lines()
+        .skip_while(|line| !line.contains("--history <INT>"))
+        .take(2)
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        history,
+        [
+            "--history <INT>             How many transactions can be reversed.",
+            "default: 5"
+        ],
         "{help}"
     );
     assert!(help.contains("--offline[=<BOOL>]"), "{help}");
     // and not in the help of a command with no Treefile to read
     let none = ops(home.path(), &["apply", "nowhere/Treefile", "--help"]).out;
-    assert!(!none.contains("Treefile Properties:"), "{none}");
+    assert!(!none.contains("TREEFILE PROPERTIES"), "{none}");
+    assert!(none.contains("\nOPTIONS\n"), "{none}");
 
     // with nothing given, its defaults
     let made = apply(&[]);

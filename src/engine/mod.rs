@@ -88,7 +88,7 @@ pub use crate::tree::{
 ///   becomes.
 /// - **Reading:** [`status`](foundation::status) and its kin.
 /// - **Without installing:** [`fetch`](foundation::fetch) and
-///   [`validate`](foundation::validate), and [`bring`](foundation::bring)
+///   [`verify_archive`](foundation::verify_archive), and [`bring`](foundation::bring)
 ///   for a package that is given as a file.
 /// - **The process:** how the program is run again under `sudo`.
 pub mod foundation {
@@ -97,7 +97,7 @@ pub mod foundation {
         Catalog, apply, pool, propose, propose_exactly, propose_from, propose_reversal,
         propose_with, retry,
     };
-    pub use super::fetch::{fetch, validate};
+    pub use super::fetch::{fetch, verify_archive};
     pub use super::files::{Brought, bring, bring_file, is_file};
     #[cfg(unix)]
     pub use super::names::{

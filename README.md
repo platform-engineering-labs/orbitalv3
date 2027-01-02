@@ -90,7 +90,7 @@ curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --path ~/t
 It installs the newest `ops`. To install a version of it, name it as `ops install` would:
 
 ```sh
-curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.18.0
+curl -fsSL https://hub.platform.engineering/get/orbital.sh | sh -s -- --yes orbital@0.19.0
 ```
 
 Run it with `--help` for every option. Orbital runs on Linux (x86-64 and arm64) and macOS (arm64).
@@ -294,7 +294,7 @@ description = "A longer description"
 ```sh
 # dist/bin/tool becomes bin/tool in the tree
 VERSION=1.2.3 ops opkg build Opkgfile --sign
-ops opkg validate tool@1.2.3_*.opkg     # intact, and signed by its publisher
+ops opkg verify tool@1.2.3_*.opkg       # intact, and signed by its publisher
 ```
 
 Signing uses your publisher's key, imported once with `ops keypair import CERTIFICATE KEY`. The
@@ -366,7 +366,7 @@ the version it has.
 
 ```toml
 [dependencies]
-orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.18.0", features = ["dns"] }
+orbital = { git = "https://github.com/platform-engineering-labs/orbitalv3", tag = "v0.19.0", features = ["dns"] }
 ```
 
 The Go library, [orbital-go](https://github.com/platform-engineering-labs/orbital-go), has the

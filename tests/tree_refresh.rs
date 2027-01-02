@@ -3942,16 +3942,16 @@ packages {{
 
         // an archive that is in no tree is checked against its publisher
         assert_eq!(
-            orbital.validate(&got[0]).unwrap().name().to_string(),
+            orbital.verify_archive(&got[0]).unwrap().name().to_string(),
             "a.example/mac"
         );
         assert_eq!(
-            orbital.validate(&forged).unwrap_err().code(),
+            orbital.verify_archive(&forged).unwrap_err().code(),
             "no-valid-signature"
         );
         assert_eq!(
             orbital
-                .validate(&dir.path().join("none.opkg"))
+                .verify_archive(&dir.path().join("none.opkg"))
                 .unwrap_err()
                 .code(),
             "io"

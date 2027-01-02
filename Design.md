@@ -2816,6 +2816,26 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
       failed or is removed, yellow what is to be noticed, cyan what is new, and faint what is
       of less weight. Each has a mark or a word too, and with `NO_COLOR` set the layout is the
       same without it.
+    - **Help is laid out by `ops`, as a table is,** and not by what reads the command line:
+      `--help` and `-h` say the same, on every command, and so does `ops help`. First what
+      the command does, at whatever length it is said; then `USAGE`, `ARGUMENTS`, `OPTIONS`,
+      the options under a heading of their own, and `COMMANDS`. On `ops` itself the commands
+      come first, under what each is for, then its options as one section, and `EXIT STATUS`
+      last.
+      - A heading is in capitals and faint. A row is two spaces in, with three between what
+        is named and what it does, which is wrapped beside the name and never under it. A
+        short option is always in the same place, so that long ones line up.
+      - What is typed as it is, a command or `--channel`, is bold, as a name is. What stands
+        for something to be given, `<CHANNEL>`, is faint.
+      - What else there is to know of an option is faint, each on a line of its own under
+        what it does: `default: `, `env: `, `values: `. What its help says in brackets,
+        `[default: the tree's]`, is said there too, once.
+      - It is as wide as the terminal, and no wider than 100; 80 where there is none. To a
+        pipe, or with `NO_COLOR`, the text and the layout are the same and nothing styles
+        them: help is not what a program reads.
+      - An error of the command line is still said by what reads it, `error: `, the usage and
+        where to look, styled to agree: bold for what is typed, faint for what is given, and
+        red for `error:`.
 - **What is asked.** A command that changes a tree's packages shows what it would do and asks
   before it does it. So does one that deletes what cannot be had back: destroying a tree,
   emptying a repository, yanking a package.
@@ -2989,7 +3009,7 @@ The commands:
 | the cache | `cache clean`, `clear` |
 | a tree's repositories | `repo add`, `remove`, `list`, `contents` |
 | a repository | `repo init`, `clean`, `verify`, `repair`, and `publish`, `yank`, `channel add`, `channel remove` |
-| archives | `opkg build`, `sign`, `info`, `contents`, `extract`, `validate` |
+| archives | `opkg build`, `sign`, `info`, `contents`, `extract`, `verify` |
 | signing keys | `keypair import`, `list`, `remove` |
 | programs fetched before there is an `ops` | `bootstrap publish`, `list`, `remove` |
 | the program itself | `version`: which `ops` this is. It is a command, and no flag of every command |

@@ -1,6 +1,6 @@
 [package]
 name = "ops"
-version = "0.18.0"
+version = "0.19.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "The command line of Orbital: a developer-friendly packaging system"
@@ -35,6 +35,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 libc = "0.2"
 tempfile = "3.27.0"
+# How wide the terminal is, for help.
+terminal_size = "0.4.4"
 time = { version = "0.3.55", features = ["formatting"] }
 
 [dev-dependencies]

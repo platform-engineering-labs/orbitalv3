@@ -12,7 +12,7 @@ use orbital::{
     BuildTime, Platform,
     archive::Archive,
     build::{Builder, Defaults, Undeclared},
-    engine::{Online, foundation::validate},
+    engine::{Online, foundation::verify_archive},
     opkgfile,
     opki::{Certificate, Domain, PrivateKey},
     tree::{Existing, KeyStore, user_dir},
@@ -173,8 +173,8 @@ pub fn opkg(_: &Cli, out: &Out, command: &cli::Opkg) -> Result<()> {
             });
             Ok(())
         }
-        cli::Opkg::Validate { archive } => {
-            let id = validate(&Online::new()?, archive, OffsetDateTime::now_utc())?;
+        cli::Opkg::Verify { archive } => {
+            let id = verify_archive(&Online::new()?, archive, OffsetDateTime::now_utc())?;
             out.did(json!({"valid": id.to_string()}), |out| {
                 match out.is_rich() {
                     true => format!("{id} is intact and signed by its publisher"),

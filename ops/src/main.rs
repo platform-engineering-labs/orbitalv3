@@ -6,6 +6,7 @@
 
 mod cli;
 mod commands;
+mod help;
 mod out;
 mod progress;
 mod prompt;
@@ -155,6 +156,8 @@ fn main() -> ExitCode {
     // it is read before the command line is.
     let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let (command, conflict) = properties::with_options(cli::command(), &arguments);
+    // Help is rendered once the command is whole, so that it has them too.
+    let command = help::given(command, &out::Out::new(false), help::width(), &cli::HELP);
     let matches = command.get_matches_from(&arguments);
     let mut cli = match cli::Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,

@@ -3,6 +3,30 @@
 Notable changes to orbital, newest first. Versions follow [semantic versioning](https://semver.org);
 while the version is 0.x, a minor release may change the API.
 
+## v0.19.0 - 2027-01-02
+
+Changed:
+
+- **`ops opkg validate` is `ops opkg verify`,** as a tree and a repository are verified:
+  `ops tree verify`, `ops repo verify`. The old name is gone.
+- **The setup script says the line to add to your `PATH`,** as `ops tree switch` does, where
+  the current tree's programs are not on it: `export PATH="…/orbital/current/bin:$PATH"`. It
+  said where the tree's own `bin` was, which is not what goes on a `PATH`: the current tree is
+  reached through one place, whichever tree it is. Where it is on the `PATH` already, nothing
+  is said.
+- **In the library, what verifies an archive is `verify_archive`:** `engine::foundation::verify_archive`
+  and `Orbital::verify_archive`, which were `validate`. What is still `validate` says whether a
+  thing is well formed, a header, a requirement or a Treefile, and asks nothing of a publisher.
+- **`--help` is laid out as the rest of what `ops` says is,** on every command: what the
+  command does, then `USAGE`, `ARGUMENTS`, `OPTIONS`, `GLOBAL OPTIONS` and `COMMANDS`, each a
+  heading in capitals over rows that are two spaces in, with what a thing does wrapped beside
+  its name. What is typed as it is is bold and what stands for something to be given is faint.
+  An option's default, its environment variable and the values it may have are each on a line
+  of their own under what it does (`default: 0`, `env: OPS_TREE`, `values: default, offline`),
+  and no longer in brackets at its end. It is as wide as the terminal, up to 100. `-h` and
+  `--help` say the same, and to a pipe or with `NO_COLOR` the text is the same with nothing
+  styling it. An error of the command line is styled to agree, and nothing in it is cyan.
+
 ## v0.18.0 - 2027-01-02
 
 Added:

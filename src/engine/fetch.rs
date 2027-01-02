@@ -52,7 +52,7 @@ fn verified(
 /// [`Error::Io`] and [`Error::InvalidArchive`] for what cannot be read as a
 /// package; [`Error::TrustLookup`]; [`Error::NoSignature`] and
 /// [`Error::NoValidSignature`]; and what checking its contents gives.
-pub fn validate(remote: &dyn Remote, path: &Path, now: OffsetDateTime) -> Result<Id> {
+pub fn verify_archive(remote: &dyn Remote, path: &Path, now: OffsetDateTime) -> Result<Id> {
     let publisher = Archive::open(File::open(path).map_err(io_at(path))?)?
         .manifest()
         .header()

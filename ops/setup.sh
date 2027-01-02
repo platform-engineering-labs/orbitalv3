@@ -590,11 +590,8 @@ if [ -n "$REGISTER" ] && [ "$(id -u)" -ne 0 ]; then
       fi
     done
   fi
-  # ops prints the PATH line here when it is needed
-  # as a note is said here, where a person reads it
-  if [ -n "$CURRENT" ]; then
-    grep -v '^Switched' "$WORK/switch.err" | sed "s/^note: /$CYAN$M_NOTE note$OFF /" >&2 || true
-  fi
+  # What `ops tree switch` says of the PATH is not passed on: it is said
+  # once, at the end, whichever way the tree came to be the current one.
 fi
 
 say ""
@@ -608,7 +605,21 @@ IN=""
 [ -z "$RICH" ] || IN="  "
 if [ -n "$CURRENT" ]; then
   say "$IN${DIM}It is now your current tree.$OFF"
-  say "$IN${DIM}Its programs are in $TREE/bin.$OFF"
+  # As `ops tree switch` says it: the current tree's programs are reached
+  # through one place, whichever tree is the current one, and that place is
+  # what goes on the PATH. Nothing is said where it is there already.
+  bin="${XDG_CONFIG_HOME:-$HOME/.config}/orbital/current/bin"
+  case ":$PATH:" in
+    *":$bin:"*) ;;
+    *)
+      if [ -n "$RICH" ]; then
+        say "$CYAN$M_NOTE note$OFF the current tree's bin directory is not on your PATH. Add this line to your shell profile:"
+      else
+        say "note: the current tree's bin directory is not on your PATH. Add this line to your shell profile:"
+      fi
+      say "  export PATH=\"$bin:\$PATH\""
+      ;;
+  esac
 elif [ -z "$REGISTER" ] || [ "$(id -u)" -eq 0 ]; then
   say "$IN${DIM}Its programs are in $TREE/bin.$OFF"
 else
