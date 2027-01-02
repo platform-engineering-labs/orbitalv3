@@ -158,6 +158,20 @@ ooci the files.
 Treefiles and everything built on them are unstable while this is done: see
 [Stability](README.md#stability).
 
+## The library in other languages
+
+Orbital is a library first, and `ops` is a program that uses it. A program in another language
+should be able to do what `ops` does without running `ops`: install packages, make and change
+trees, read repositories, and verify what it is given.
+
+- **Rust.** Built: this repository, which holds the rules and the test vectors that every
+  implementation is held to.
+- **Go.** Built: [orbital-go](https://github.com/platform-engineering-labs/orbital-go), which
+  follows the Rust library release for release.
+- **Swift.** Not built. Wanted: the library for Swift, so that an application for macOS or iOS
+  can use Orbital directly. Open: whether it is a third implementation held to the same vectors,
+  as Go's is, or Swift over the Rust library.
+
 ## Security
 
 Orbital's trust is [opki](https://github.com/platform-engineering-labs/opki)'s: a publisher's
