@@ -7,157 +7,124 @@ while the version is 0.x, a minor release may change the API.
 
 Changed:
 
-- **`ops tree init NAME PATH` now does more: it makes a tree that is ready to use.** The tree
-  is given the repository `platform.engineering/pel`, by its short name and on the channel
-  `stable`, and the package `platform.engineering/orbital`, which is `ops` itself, is
-  installed in it: the newest the repository has for the tree's platform, so `--os` and
-  `--arch` are honoured. It says what `ops install` says, and then what it always said;
-  with `--json` it is one value, which has `current`, `repository` and `installed` beside
-  `name`, `path` and `platform`. Nothing is asked, and no intent is recorded: it is a repository added and a
-  package installed, and no Treefile applied. It needs the network. If the repository cannot
-  be found or read, or the package cannot be installed, no tree is left and nothing is
-  registered, and the hint names `--empty`. The repository is found before anything is made,
-  so with `--force` a tree that is there is not destroyed for one that could not be found.
-- **`ops tree init NAME PATH --empty` is what `ops tree init NAME PATH` did:** a tree with no
-  repository and no package, which reaches nothing. For this machine's platform it says to a
-  person what it said, to the byte. Its JSON has three keys more than it had, the same as a
-  tree that is made ready: `current`, and `repository` and `installed`, which are `null`. A
-  script that makes a tree to publish from, or to fill itself, wants `--empty`.
-- **A tree for another platform than the machine's is no longer made the current tree** by
-  `ops tree init`, with `--empty` or without, by `ops tree add`, by `ops apply` where it
-  creates the tree, or by `ops tree upgrade`, even where no tree is current: it is registered, and a note says so and names `ops tree switch NAME`, in the
-  place of the line for the `PATH`. Its programs are not ones the machine runs, and the
-  current tree is what is run by name. `ops tree switch` is as it was.
+- **`ops tree init NAME PATH` now creates a ready-to-use tree.** It configures the
+  `platform.engineering/pel` repository by short name on the `stable` channel and installs
+  the latest `platform.engineering/orbital` (`ops`) package for the tree's platform
+  (honoring `--os` and `--arch`). Output shows the install progress followed by the tree
+  creation summary; `--json` outputs a single object with `current`, `repository`, and
+  `installed` alongside `name`, `path`, and `platform`. It runs non-interactively and records
+  no intent (it is equivalent to adding a repository and installing a package, not applying a
+  Treefile). Network access is required; if lookup, refresh, or installation fails, nothing
+  is left on disk or registered, and the error hint suggests `--empty`. With `--force`, the
+  repository is resolved before any existing tree is destroyed.
+- **`ops tree init NAME PATH --empty` preserves the previous offline behavior:** an empty
+  tree with no repositories or packages and no network calls. Human output for the host
+  platform is byte-for-byte unchanged; JSON output includes the same keys as a ready-to-use
+  tree, with `repository` and `installed` set to `null`. Scripts that create a tree to
+  publish from or populate manually should pass `--empty`.
+- **Cross-platform trees are no longer made the active tree automatically.** `ops tree init`
+  (with or without `--empty`), `ops tree add`, `ops apply` (when creating a tree), and
+  `ops tree upgrade` register a foreign-platform tree without setting it as current even when
+  no tree is active yet, printing a note mentioning `ops tree switch NAME` instead of a
+  `PATH` export line. `ops tree switch` behavior is unchanged.
 
 ## v0.19.0 - 2027-01-02
 
 Changed:
 
-- **`ops opkg validate` is `ops opkg verify`,** as a tree and a repository are verified:
-  `ops tree verify`, `ops repo verify`. The old name is gone.
-- **The setup script says the line to add to your `PATH`,** as `ops tree switch` does, where
-  the current tree's programs are not on it: `export PATH="…/orbital/current/bin:$PATH"`. It
-  said where the tree's own `bin` was, which is not what goes on a `PATH`: the current tree is
-  reached through one place, whichever tree it is. Where it is on the `PATH` already, nothing
-  is said.
-- **In the library, what verifies an archive is `verify_archive`:** `engine::foundation::verify_archive`
-  and `Orbital::verify_archive`, which were `validate`. What is still `validate` says whether a
-  thing is well formed, a header, a requirement or a Treefile, and asks nothing of a publisher.
-- **`--help` is laid out as the rest of what `ops` says is,** on every command: what the
-  command does, then `USAGE`, `ARGUMENTS`, `OPTIONS`, `GLOBAL OPTIONS` and `COMMANDS`, each a
-  heading in capitals over rows that are two spaces in, with what a thing does wrapped beside
-  its name. What is typed as it is is bold and what stands for something to be given is faint.
-  An option's default, its environment variable and the values it may have are each on a line
-  of their own under what it does (`default: 0`, `env: OPS_TREE`, `values: default, offline`),
-  and no longer in brackets at its end. It is as wide as the terminal, up to 100. `-h` and
-  `--help` say the same, and to a pipe or with `NO_COLOR` the text is the same with nothing
-  styling it. An error of the command line is styled to agree, and nothing in it is cyan.
+- **Renamed `ops opkg validate` to `ops opkg verify`** for consistency with `ops tree verify`
+  and `ops repo verify`. The old subcommand name has been removed.
+- **Fixed the `PATH` line printed by `setup.sh`:** it now prints
+  `export PATH=".../orbital/current/bin:$PATH"` (matching `ops tree switch`) instead of the
+  individual tree's `bin` directory, and prints nothing if it is already on `PATH`.
+- **Renamed archive verification in the library to `verify_archive`**
+  (`engine::foundation::verify_archive` and `Orbital::verify_archive`, previously `validate`).
+  `validate` methods now strictly mean structural validation (headers, requirements,
+  Treefiles) without checking publisher trust.
+- **Custom `--help` layout across all `ops` commands:** every command renders its description
+  followed by uppercase section headings (`USAGE`, `ARGUMENTS`, `OPTIONS`, `GLOBAL OPTIONS`,
+  `COMMANDS`) with aligned two-space indented rows and wrapped descriptions. Literal tokens
+  are bold, placeholders are faint, and option metadata (`default:`, `env:`, `values:`)
+  appears on dedicated lines under each option instead of trailing brackets. Output adapts to
+  terminal width up to 100 columns; `-h` and `--help` match, and piped or `NO_COLOR` output
+  keeps the exact same layout without ANSI styling. CLI parse errors are styled to match.
 
 ## v0.18.0 - 2027-01-02
 
 Added:
 
-- **A repository is added to a tree by its short name:**
-  `ops repo add platform.engineering/pel --channel stable`. Where it is is found by the records
-  its publisher has in DNS, which opki looks up and DNSSEC validates. Adding one by its address
-  is as it was.
-  - **The short name is what the tree keeps, and where the repository is is found again each
-    time** its store is opened: to refresh it, to fetch an archive, to list everything it has,
-    to fetch a package without installing it, and to change it. A publisher's records are
-    looked up once while a tree is open. One that was added by its address is never looked up.
-  - **A repository that its publisher moves is followed.** The tree says so once, as a warning
-    and to what listens (`a.example/main is now at …, it was at …`), keeps the new address,
-    and reads the repository's metadata whole from the new place. Nothing about verifying
-    changes: what is read is verified against the publisher's keys wherever it came from.
-  - **With `--security offline` nothing is looked up,** and the repository is where it was
-    last found. One is not added by its short name with it: that is `invalid-request`.
-  - **Records that cannot be looked up are `trust-lookup`,** as a publisher's trust that
-    cannot be is. A record that is gone is `no-such-repository`, and one that has come to say
-    another repository is `invalid-repository`. At a refresh that repository is not refreshed
-    and the others are, and its entry and what the tree has of it stay.
-  - **`ops repo list` says how each repository was added:** a column `added by`, `name` or
-    `address`, and in `--json` the field `by_name`. Of one that was added by its short name
-    the address is where it was last found.
-- In the library: `TrustLookup::repositories`, which what looks up trust gives to say where
-  a publisher's repositories are, and which `Online` has; `Tree::resolve` and `Tree::located`;
-  `TrustEntry::named`; `Orbital::resolve_repository`; and the event `Event::Moved`.
-  - What implements `TrustLookup` itself and does not say `repositories` finds no repository
-    by its short name: that is `invalid-request`. What wraps another `TrustLookup` is to hand
-    `repositories` on to it.
-- **A Treefile gives a repository by its short name:**
-  `repositories { new { name = "platform.engineering/pel"; channels { "stable" } } }`. A
-  repository is given by its `address` or by its `name`, one of the two, and every Treefile
-  there is means what it meant.
-  - **Applying it adds the repository as `ops repo add` by its short name does,** by the same
-    lookup. One that is not found fails the apply before anything is changed, and before a
-    tree is made: `no-such-repository`, `invalid-repository` or `trust-lookup`. With
-    `--security offline` one the tree does not have by its name already is `invalid-request`,
-    and one it has is where it was last found.
-  - **The tree's intent keeps the name,** and not where the repository was found: a
-    repository that moves does not make the same Treefile a change, `ops intent show` writes
-    `name` back, and applying the intent again finds the repository afresh.
-  - **A layer gives a repository as it gives it,** by its name or by where it is, whichever
-    way it was given before. In one Treefile a repository is listed once: by its address and
-    again by its name is `invalid-treefile`.
-  - **`ops plan apply` says of each repository that is given by its name where it is now,**
-    looked up with nothing changed, or that it could not be.
-  - `ops tree upgrade` takes each repository by its address still.
-  - In the library: `Treefile::named` and `engine::NamedRepository`. `Treefile::repositories`
-    are those that are given by where they are.
-- **`setup.sh` installs from `platform.engineering/pel` by its short name.** The Treefile it
-  writes where none is given says the repository by `name`, and by `address` where `--repo`
-  or `OPS_REPOSITORY` gives one with `://` in it, which is as it was.
-  - The `ops` it downloads has to be one that takes a repository by its short name in a
-    Treefile: v0.17.1 and earlier do not. Asking it for such a version, as in
-    `orbital@0.17.1`, needs an address given with `--repo`.
-- **`ops tree upgrade` takes a repository that is given by its short name.** Where it is is
-  found before anything is staged, as it is for a tree that is made, and one that is not
-  found stops the upgrade with the tree as it was: `no-such-repository`,
-  `invalid-repository` or `trust-lookup`.
-  - In the library: `Treefile::entries` and `Treefile::found_entries`,
-    `tree::repository_records`, `Tree::set_repository_records` and
+- **Add repositories by short name (`publisher/name`):**
+  `ops repo add platform.engineering/pel --channel stable` resolves the repository address
+  from the publisher's DNSSEC-validated DNS records via `opki`. Adding by explicit URL still
+  works as before.
+  - **Dynamic resolution on use:** short-named repositories are re-resolved from DNS whenever
+    their store is opened (refresh, fetch, list, publish, etc.), cached once per open tree
+    session. Explicit URL repositories are never looked up.
+  - **Automatic tracking when a publisher moves a repository:** Orbital logs a warning and
+    emits an event (`a.example/main is now at ..., it was at ...`), updates the cached
+    address, and re-fetches metadata from the new location while verifying signatures against
+    the publisher's keys as usual.
+  - **Offline behavior:** under `--security offline`, no DNS lookups are performed and cached
+    addresses are used. Adding a new short-named repository offline fails with
+    `invalid-request`.
+  - **Error handling:** DNS lookup failures return `trust-lookup`, missing records return
+    `no-such-repository`, and mismatched records return `invalid-repository`. During
+    `ops refresh`, a failing repository is skipped without aborting other repositories.
+  - **`ops repo list`** now displays an `added by` column (`name` or `address`) and includes
+    `by_name` in `--json` output, showing the last resolved address for short-named entries.
+- Library additions: `TrustLookup::repositories` (implemented by `Online`), `Tree::resolve`,
+  `Tree::located`, `TrustEntry::named`, `Orbital::resolve_repository`, and `Event::Moved`.
+  Custom `TrustLookup` implementations that do not override `repositories` return
+  `invalid-request` for short-named lookups; wrappers should forward `repositories`.
+- **Short-named repositories in Treefiles:**
+  `repositories { new { name = "platform.engineering/pel"; channels { "stable" } } }`. Each
+  repository entry takes either `name` or `address` (listing the same repository both ways in
+  one Treefile fails with `invalid-treefile`).
+  - `ops apply` resolves short names before modifying or creating a tree, failing fast with
+    `no-such-repository`, `invalid-repository`, or `trust-lookup` (or `invalid-request` if
+    new under `--security offline`).
+  - Recorded intent stores the short `name` rather than the resolved URL, so a moved
+    repository does not trigger a spurious diff and `ops intent show` preserves `name`.
+  - Layered Treefiles can specify a repository by either `name` or `address`.
+  - `ops plan apply` resolves and displays each short-named repository's current address
+    without changing the tree.
+  - Library additions: `Treefile::named` and `engine::NamedRepository`
+    (`Treefile::repositories` continues to hold explicit-address entries).
+- **`setup.sh` now defaults to `platform.engineering/pel` by short name** (falling back to an
+  explicit `address` when `--repo` or `OPS_REPOSITORY` contains `://`). Installing `v0.17.1`
+  or earlier via `setup.sh` requires passing an explicit URL with `--repo`.
+- **`ops tree upgrade` supports short-named repositories in Treefiles:** addresses are
+  resolved before staging so lookup failures leave the original tree untouched.
+  - Library additions: `Treefile::entries`, `Treefile::found_entries`,
+    `tree::repository_records`, `Tree::set_repository_records`, and
     `engine::RepositoryRecords`.
 
 ## v0.17.1 - 2027-01-01
 
 Changed:
 
-- **ostore is v0.1.1**, which puts five things right in the stores beneath a repository.
-  Credentials that are named and cannot be got are an error when a repository is opened: the
-  repository was read as anybody may read it before, so a private one was said not to be
-  there. A listing that fails part of the way is an error and not a short list. Metadata that
-  is written on a condition to a bucket that is gone is an error, where it was taken for
-  another publisher and tried again. An error from reading says which object it was and how
-  much had been read.
-- **The store's part of a repository's address is read by ostore**, with `ostore::locate`:
-  the scheme, the host, the bucket, the storage account and the container, and that a URI has
-  no user, query or fragment in it. `repository::Address` keeps what is a repository's: that
-  an address is a URI, that it ends in `publisher/reponame`, that an `az://` address has a
-  container before them, and that `ops://` cannot be used yet.
-  - What was refused is refused with the code it had: `invalid-repository`.
-  - Some messages are now ostore's: an `s3://`, `gs://` or `az://` address with a user, a
-    query, a fragment or a space says one thing for all of them, and one with no bucket or no
-    storage account says so, where it said `has no host`.
-- **An `az://` address that could never have been opened is refused when it is given.** A
-  storage account or a container that Azure does not let be named so, as `az://My-Account/…`
-  or a container of two letters, is `invalid-repository` when the address is read, and the
-  error says what is wrong with the name. Such an address was taken before: it was added to a
-  tree, its publisher's trust was looked up, and only then did opening the store fail, as
-  `invalid-store`.
-- **`testdata/vectors/addresses.json` has 43 cases, where it had 53.** The 17 that are gone
-  were of the store's part alone, and ostore's `urls.json` has each of them. The 7 that are
-  new are of what an address adds to a store's URL: a path alone, an empty part before the
-  name, `file:///` and `file://`, an `az://` address with no publisher, and one with a
-  storage account and one with a container that cannot be named so.
-- **`Design.md` says what a repository does with a store, and no more of stores.** How a
-  directory, a server and each kind of bucket behave is in ostore's Design.md, which the
-  section Stores now points to. A failure of a store has ostore's code, as it has had since
-  v0.17.0, and the document says so, where it said `access-denied` and `io`.
+- **Upgraded `ostore` to `v0.1.1`**, fixing five storage edge cases: unusable explicit
+  credentials now fail on open instead of falling back to anonymous access, interrupted
+  listings return an error instead of truncated results, conditional writes against a missing
+  bucket return an error instead of retrying as a conflict, and read errors report the object
+  key and bytes read.
+- **Delegated store URL validation to `ostore::locate`:** `repository::Address` now relies on
+  `ostore` for scheme, host, bucket, Azure account/container, and disallowed URI component
+  checks while enforcing Orbital's own rules (URI required, trailing `publisher/reponame`,
+  Azure container segment, `ops://` not yet supported). Invalid addresses still return
+  `invalid-repository`, with clearer `ostore` error messages.
+- **Early validation of Azure account and container names:** invalid `az://` names (such as
+  uppercase account names or two-letter containers) now fail immediately at address parsing
+  with `invalid-repository` instead of later when opening the store.
+- **Trimmed `testdata/vectors/addresses.json` from 53 to 43 cases:** removed 17 store-only
+  cases now covered by `ostore`'s `urls.json` and added 7 Orbital-specific address cases.
+- **Updated `Design.md` (`Stores` section)** to defer store semantics and error codes to
+  `ostore`'s `Design.md` and document only how repositories use stores.
 
 Fixed:
 
-- **`file:///` and `file://` as an address are `invalid-repository`.** Reading either as an
-  address crashed the program.
+- **`file:///` and `file://` now return `invalid-repository`** instead of panicking during
+  address parsing.
 
 ## v0.17.0 - 2026-12-31
 

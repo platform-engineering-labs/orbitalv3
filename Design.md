@@ -1,9 +1,9 @@
 # Design
 
-The rules of Orbital, tightly enough that the Go implementation,
-[orbital-go](https://github.com/platform-engineering-labs/orbital-go), behaves the same. The test
-vectors in `testdata/vectors` pin them. This document grows a layer at a time; [docs/Plan.md](docs/Plan.md)
-lists the layers.
+The behavioral specification for Orbital, written tightly enough that the Go implementation
+([orbital-go](https://github.com/platform-engineering-labs/orbital-go)) produces identical
+results. Shared test vectors in `testdata/vectors` enforce agreement between the two.
+[docs/Plan.md](docs/Plan.md) records the implementation layers and design history.
 
 ## Model
 
@@ -317,7 +317,8 @@ Every failure has a code, shared with the Go implementation.
 | `no-such-file` | a file was asked for at a path where the package has none |
 | `invalid-source` | what a package is to be built from, or extracted to, cannot be used |
 | `invalid-opkgfile` | an Opkgfile evaluated, and is not the shape of one |
-| `pkl` | an Opkgfile could not be evaluated |
+| `invalid-template` | a template is malformed (for example, an unclosed tag) |
+| `pkl` | an Opkgfile, Treefile, or template could not be evaluated |
 | `io` | reading or writing failed |
 | `not-installed` | a package that is to be removed or updated is not installed |
 | `frozen` | a package that is to be removed is frozen |
@@ -782,8 +783,8 @@ it is kept in is a store, and stores are
 - **A repository's root** is where its URI says, and the URI ends in `/<publisher>/<reponame>`.
   The root holds an empty file, `.ops`, which says that a repository is there. Where there is
   none, there is no repository: reading or publishing is `no-such-repository`.
-- **Initialising a repository** makes its root and the `.ops` file, in a store that has nothing
-  in it. Nothing is deleted to make one: see Changing a repository.
+- **Initializing a repository** creates its root and the `.ops` marker file in an empty store.
+  Nothing is deleted to create one (see "Changing a repository").
 - **A repository is kept by platform.** Under its root there is a directory for each platform it
   has packages for, named as the platform is written: `linux-arm64`, `all-all`. In it are:
   - `metadata.db.zst`: the metadata of that platform, compressed with zstd.
@@ -2941,8 +2942,9 @@ engine does not: what it is asked is parsed, done by the engine, and said back.
 - **`install` with a version installs that version,** in the place of the build that is there,
   whether it is newer or older: `ops install name@1.2.0` is how a package is taken back to
   `1.2.0`. `update` takes no version.
-- **`plan`** says what a change would do and does nothing: of installing, removing, updating,
-  applying a Treefile and reversing a transaction. It opens the tree to read.
+- **`plan`** previews what a change would do without modifying the tree: installing,
+  removing, updating, applying a Treefile, configuring templates, or reversing a transaction.
+  It opens the tree read-only.
 - **A repository is made by where it is to be,** with `repo init` and an address, which needs no
   tree: a repository is somebody's before it is any tree's. It is made by its name too, for one
   of a tree's, where the tree's entry says it is published to.
@@ -3066,15 +3068,16 @@ where a script can find it and check it. `ops bootstrap` publishes such a progra
 
 The commands:
 
-| | |
+| Area | Commands |
 |---|---|
-| a tree's packages | `install`, `remove`, `update`, `apply`, `plan`, `fetch`, `freeze`, `thaw`, `list`, `status`, `info`, `contents`, `refresh` |
+| packages | `install`, `remove`, `update`, `apply`, `plan`, `fetch`, `freeze`, `thaw`, `list`, `status`, `info`, `contents`, `refresh` |
+| configuration & intent | `configure`, `cfg show`, `cfg set`, `cfg unset`, `intent show`, `intent clear` |
 | trees | `tree init`, `add`, `list`, `switch`, `forget`, `destroy`, `verify`, `repair`, `upgrade` |
 | transactions | `transaction list`, `show`, `retry`, `abandon`, `reverse` |
-| the cache | `cache clean`, `clear` |
-| a tree's repositories | `repo add`, `remove`, `list`, `contents` |
-| a repository | `repo init`, `clean`, `verify`, `repair`, and `publish`, `yank`, `channel add`, `channel remove` |
+| cache | `cache clean`, `clear` |
+| tree repositories | `repo add`, `set`, `remove`, `list`, `contents` |
+| repository management | `repo init`, `clean`, `verify`, `repair`, and `publish`, `yank`, `channel add`, `channel remove` |
 | archives | `opkg build`, `sign`, `info`, `contents`, `extract`, `verify` |
 | signing keys | `keypair import`, `list`, `remove` |
-| programs fetched before there is an `ops` | `bootstrap publish`, `list`, `remove` |
-| the program itself | `version`: which `ops` this is. It is a command, and no flag of every command |
+| bootstrap binaries | `bootstrap publish`, `list`, `remove` |
+| CLI version | `version` (a subcommand, not a global flag) |

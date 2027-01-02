@@ -50,7 +50,7 @@ These are decided. Each is placed in a layer below.
      shorthand or in full, its priority, its channels, a publish URI, a prune count and an enabled
      flag.
    - **Keys are fetched automatically through opki.** Nobody imports certificates by hand.
-   - **The default repositories are added when a tree is initialised.** Superseded
+   - **The default repositories are added when a tree is initialized.** Superseded
      2026-12-24: `ops tree init` makes a tree with no repository, and a tree is given its
      repositories by `ops apply` and a Treefile, which is how `setup.sh` makes one. See layer 9.
      Changed again 2027-01-02: `ops tree init` gives a new tree the default repository and
@@ -67,7 +67,7 @@ The work goes bottom-up in layers. A layer is finished before the next one start
 current layer is planned in detail. Each layer goes through the same steps, which are the steps opki
 and osat already followed:
 
-1. Write the rules for the layer: formats and behaviour, as crate documentation or a section of a
+1. Write the rules for the layer: formats and behavior, as crate documentation or a section of a
    design document.
 2. Implement it in Rust with tests.
 3. Freeze its test vectors under `testdata/vectors/`.
@@ -148,7 +148,7 @@ These are decided.
   - Test-vector harnesses: three copies in Rust and three in Go.
   - CLI scaffolding: clap styles, tracing setup and Pkl loading are copied from one Rust
     binary to the next. Five Go binaries share the same five lines of fang setup.
-  - AWS configuration loading: at least six copies with three different behaviours. `us-west-2` is
+  - AWS configuration loading: at least six copies with three different behaviors. `us-west-2` is
     hard-coded as the default region in four places.
   - Go path helpers: `pelx/filepath` and `orbital/x/filepath` are the same file, and formae has a
     third version.
@@ -219,7 +219,7 @@ workflow passing. pelz v0.2.0 followed on 2026-12-24, on `pklr` 8.0.0; pelz-go i
 
 Done on 2026-12-21 and pushed, with CI passing in all four repositories.
 
-- **opki:** the command line takes its help colours, logging, output, prompts, file writes, duration
+- **opki:** the command line takes its help colors, logging, output, prompts, file writes, duration
   parsing and Pkl loading from pelz, behind the `cli` feature. The vector tests and the CLI tests'
   sandbox use pelz as a dev-dependency. The library itself is untouched.
 - **osat:** the vector test uses the harness, as a dev-dependency.
@@ -563,7 +563,7 @@ Work in opki and opki-go, not in orbital (change 4).
   `Design.md` now says, under Solving. Variables are per `publisher/name@version`.
 - **Built in Rust and in Go** (2026-12-22): the pool, the jobs `install`, `remove`, `update`
   and `upgrade`, the two policies, what a solution is, and the reasons when there is none. 67
-  cases in `solve.json`, each with a result worked out by hand, among them every behaviour
+  cases in `solve.json`, each with a result worked out by hand, among them every behavior
   Solver.md lists as wrong in the Go code. The two were also run on 60,000 made-up requests,
   a quarter of them with a solution and a third without, and gave the same for every one.
 - **Decided 2026-12-22,** where Solver.md left it open:
@@ -686,7 +686,7 @@ Work in opki and opki-go, not in orbital (change 4).
 - **Vectors:** metadata files written by each side and read by the other; publish, prune and yank
   sequences; what a given list of channels makes visible.
 - **Built in Rust** (2026-12-22), all of it but `ops://`: the metadata, with 37 cases in `metadata.json`; the
-  store, in a directory and in memory; and a repository in a store: initialising, publishing,
+  store, in a directory and in memory; and a repository in a store: initializing, publishing,
   channels, yanking, pruning, `repair`, `gc`, `check`, refreshing and fetching, with tests of two
   publishers at once. Reading over HTTPS, with `ureq` and rustls. A server
   is verified against the machine's certificates, and against the list that comes with the
@@ -775,7 +775,7 @@ Work in opki and opki-go, not in orbital (change 4).
     files the metadata does not list, which harm no reader, and which `gc` deletes.
   - **Tested** against a bucket of our own, in CI, with the role the other libraries' workflows
     use, extended to it.
-- **A repository is initialised** (decided 2026-12-22): its path is made, and if there is one
+- **A repository is initialized** (decided 2026-12-22): its path is made, and if there is one
   there already it is emptied, of every platform. The Go orbital deletes at most 200 objects
   of an S3 repository when it does this, which is put right.
   - **What says a repository is there** is an empty file at its root, `.ops`. The publisher and
@@ -1874,7 +1874,7 @@ not started.
 
 Built in Rust and in Go together, and not released when this was written. Both are to be
 released as v0.14.0, and **from here the two repositories carry the same version**, so that
-the same number is the same behaviour and the same vectors: orbital-go passes over 0.13.
+the same number is the same behavior and the same vectors: orbital-go passes over 0.13.
 
 - **A Treefile takes properties** (decided with the user, modelled on formae's forma). They
   are the members of a class named `Props` in a Treefile that extends the schema.
@@ -1976,7 +1976,7 @@ in Rust and in Go together. The rules are in `Design.md`, under Treefiles.
   there, with no Treefile, it installs `ops` by hand, which is no part of the intent: it
   could lay its own Treefile over the intent with `--layer`, and is not to.
 
-### Templates and the configure phase: decided 2026-12-30, not built
+### Templates and the configure phase: decided 2026-12-30, built in v0.16.0
 
 Worked out with the user before any of it is built, from the spike of 2026-12-28 and from
 what zps did, whose source was read for it. Until it is built `Design.md` says what is, and
@@ -2139,98 +2139,60 @@ this says what is to be.
 
 ## Pkl in one place
 
-**Changed 2026-12-24** (orbital-go v0.7.0): what a program embeds has no Pkl in it. In Go,
-`tree` and `engine` imported `schema`, so every program that used them was built with libpkl
-and cgo, though it evaluated nothing. Now they evaluate no Pkl and import nothing that does:
-a tree is opened with its configuration given, or with a loader that reads it, and the new
-package `treefile` is where a Treefile and a `tree.pkl` are evaluated. `treefile`, `opkgfile`
-and `schema` are built with libpkl as before. A job builds and tests the rest with no libpkl,
-no tags and no cgo, and fails where Pkl is among what `tree` or `engine` is built with. It was
-tried with a program that imports the engine alone, built with cgo off, on a tree with `ops`
-in it. Rust needs no such change: `pklr` is Rust, and is behind a feature. What follows is as
-it was written, and holds for the packages that evaluate Pkl.
+**Changed 2026-12-24** (`orbital-go` `v0.7.0`): programs that embed Orbital do not pull in
+Pkl. Previously in Go, `tree` and `engine` imported `schema`, forcing every consumer to build
+with `libpkl` and cgo even when evaluating no Pkl files. Now `tree` and `engine` have no Pkl
+dependencies: trees open directly from their database (with `treefile`, `template`,
+`opkgfile`, and `schema` isolated as the only `libpkl`-backed packages). CI enforces this with
+a `CGO_ENABLED=0` build/test job (`without-pkl`). Rust does not have this issue since `pklr`
+is pure Rust behind the `pkl` feature.
 
-Decided 2026-12-22. Each implementation uses Pkl in one module, `schema`, which has the Pkl
-modules and evaluates a file against them. Reading an Opkgfile and reading a `tree.pkl` both go
-through it, and each says only what its file may read.
+Original decision (2026-12-22, still true for the Pkl-evaluating packages): each
+implementation centralizes Pkl evaluation in a single `schema` module that embeds the schemas
+and restricts file/network access:
 
-- **In Rust** the module is the crate's own, and the evaluator is `pklr`.
-- **In Go** the package is the only one that imports `pkl-go`, and **orbital-go is built with
-  libpkl and no other way:** with the tags `libpkl` and `libpkl_static`, cgo, and libpkl where
-  `pkg-config` finds it. Without the tags the package does not compile, and says why. It no
-  longer runs a `pkl` command where there is no library. Every job of orbital-go's CI has
-  libpkl, from the cache or built, and runs on `linux-x8664`, `linux-arm64` and
-  `darwin-arm64`.
-- So opening a tree is the same in both: `Tree::open` and `tree.Open` read `tree.pkl`
-  themselves.
+- **Rust:** `schema` is an internal module backed by `pklr`.
+- **Go:** `schema` is the only package importing `pkl-go`, built statically against `libpkl`
+  (`-tags libpkl,libpkl_static` with cgo and `pkg-config`). It fails to compile without those
+  tags rather than shelling out to a `pkl` binary. CI builds and caches `libpkl` for
+  `linux-x8664`, `linux-arm64`, and `darwin-arm64`.
 
 ## TODO once every layer is done
 
-- **Credentials, authentication and where keys are kept: the major one** (put off
-  2026-12-23). It is one design, and is not made yet. Until it is, a repository and a
-  package at a URL are reached with what the machine has and no more. What it has to answer:
-  - how a private repository is read and published to, over HTTPS and in a bucket: what a
-    credential is, where it is kept, and how one is found for a repository;
-  - how somebody is authenticated, to a repository server, `ops://`, when there is one, and
-    what a login is and keeps;
-  - what a web server's "forbidden" means to a reader that gave no credential (issue 3,
-    2026-12-23). Today it is taken for "not there", since what serves a bucket says it of an
-    object that is missing to a reader that may not list. So a private repository that is
-    read without a credential is `no-such-repository`, and not `access-denied`;
-  - where a signing key is kept. Today that is `~/.config/orbital/signing.db`, not encrypted;
-  - what a user has for any of these once the program is root, on a tree that root owns;
-  - what is already in place and may change with it: a trust list entry names a credential
-    to fetch with and one to publish with, a Treefile's repository does too, a URI with a
-    user in it is refused, and layer 5 takes a credential it is given for HTTPS and S3.
+- **Credentials, authentication, and signing key storage (major item, deferred 2026-12-23).**
+  Currently repositories and package URLs rely solely on ambient machine credentials. The
+  design needs to cover:
+  - reading and publishing to private repositories over HTTPS and in cloud buckets (credential
+    format, storage location, and lookup per repository);
+  - authenticating to a future `ops://` repository server (login flow and token storage);
+  - distinguishing HTTP 403 "forbidden" without credentials from missing objects (currently
+    treated as `no-such-repository` because buckets without list permissions return 403 for
+    missing keys);
+  - encrypting or securing signing keys (currently stored unencrypted in
+    `~/.config/orbital/signing.db`);
+  - how user credentials interact with `sudo` when modifying root-owned trees;
+  - reconciling existing hooks (trust list entries and Treefiles already carry fetch/publish
+    credential names, URIs with embedded credentials are refused, and `ostore` accepts
+    explicit credentials).
 
-- **A review of how this meshes with containers, once templates are done** (asked for by
-  the user, 2026-12-30): a look for rough edges, and a design of how properties are handed
-  to a container that was built from a Treefile when it is started. The image is to be
-  built from the Treefile, and how it is built is not the question yet: what `docker run`
-  is to look like is, and it is to be as seamless as can be.
-  - **A container that is started is configured, and nothing is applied to it** (the
-    user's decision, 2026-12-30). What was first thought of, giving the Treefile's
-    properties again and evaluating it again, would make the tree what the intent then
-    says, packages and all, which a container is not to do when it starts.
-  - **Properties are how a container is told** (the user's decision, 2026-12-30, in the
-    place of what was thought of the same day: that properties be of when an image is
-    built, and that a container be told what templates read directly). A property that may
-    be given when a container is started is marked, `@Runtime` say, and the others are of
-    when the image is built and are refused when it is started. So what an image takes is
-    one list, with each one's type and what is said of it.
-  - **To be given one is not to apply.** The Treefiles the image was built from are
-    evaluated again with what is given, and of what they then say only what the tree is
-    told, and what the properties came to, is taken: and the tree is configured.
-    - **Where anything else would change,** the packages or the repositories, it is
-      refused, and what would change is said. So that a property that is marked changes
-      only what templates read is held to, and is not only meant.
-    - The same is looked for when the image is built, so that a Treefile that marks a
-      property the packages follow from is found then.
-  - **A container is given them as what follows the image's name, and no other way** (the
-    user's decision, 2026-12-30): `docker run image --port 8443`, and `args` in Kubernetes.
-    A property is an option already, so its name is the one it has, and `--help` there
-    says what the image takes.
-    - **What was looked at and is not taken:** a file that is mounted, a directory of
-      them, and the environment, each of which was thought of the same day; standard input,
-      which nothing that runs containers gives when one is started; and what is asked of
-      the network, which configuring is not to do. What a container is held to, and what it
-      is named, are `sys` already.
-    - **What follows from it:** a property that is given so is a string, a number or a
-      Boolean, since those are what an option is. And it is seen by whoever lists what is
-      running, so a secret is not given so: one that is marked both to be given when a
-      container starts and as sensitive is to be refused, until there is a way for a
-      secret.
-  - **One command configures and then runs a program in its place,** so that the program
-    is what the container runs.
-  - **What fits already:** `sys` is the container's when it is started, its limits among
-    it, and configuring reads no repository.
-  - **To be refined:**
-    - a Treefile that imports files beside it, which is not evaluated again from the tree:
-      whether what it imports is kept with it, or it takes nothing when it is started;
-    - a secret, which waits on credentials;
-    - a tree that is read-only, and a user that is not root: where what is written, and
-      the record of it, go;
-    - what evaluating costs each time a container is started.
+- **Container integration review (2026-12-30).** Designing how Treefile-built containers are
+  configured at startup and assembled with `ooci`:
+  - **Containers configure at startup; they do not run `apply`** (decided 2026-12-30).
+  - **Runtime settings are passed as `@Runtime` Treefile properties** (decided 2026-12-30).
+    Non-runtime properties belong to build time and are rejected at startup.
+  - **Re-evaluating with `@Runtime` properties updates only settings and templates:** any
+    property change that would alter packages or repositories is rejected (both at build time
+    and at configure time).
+  - **Properties are passed as standard CLI args after the image name** (decided 2026-12-30):
+    `docker run image --port 8443` (or `args` in Kubernetes), with `--help` listing accepted
+    flags. Mounted config files, env vars, stdin, and network calls were intentionally
+    excluded; container limits and host facts are already exposed via `sys`. Because CLI args
+    are visible in process lists, marking a property both `@Runtime` and `@Sensitive` is
+    refused until secret handling is designed.
+  - **One entrypoint command** should run `configure` and then `exec` the target binary.
+  - **Open runtime details:** Treefiles that import sibling files, secrets (waiting on
+    credentials), read-only rootfs and non-root containers (where rendered files and state
+    live), and startup evaluation latency.
   - **Building an OCI image from a Treefile with `ooci`** (open questions, 2026-12-31):
     - **Merging `/etc/passwd` and `/etc/group`:** `ooci` reads `/etc/passwd` and `/etc/group`
       via `Owners` (`Layout::read_file` + `Owners::new`) and stays out of user synthesis.
@@ -2242,7 +2204,7 @@ through it, and each says only what its file may read.
       package needs them (e.g., `CAP_NET_BIND_SERVICE` via PAX `SCHILY.xattr.*`). Container
       runtimes mount `/dev/*` themselves, and `.opkg` manifests currently have neither.
     - **Container tree layout and layering:**
-      - Whether the Orbital tree inside a container lives under a tree prefix (e.g.
+      - Whether the Orbital tree inside a container lives under a tree prefix (e.g.,
         `/opt/pel`, preserving `.ops/` so `ops configure` with `@Runtime` properties works
         at startup and avoiding distro `/bin`/`/lib` collisions), is rooted at `/` (using
         `ooci::Paths` to resolve base-image symlinks like `lib -> usr/lib`), or is
@@ -2251,152 +2213,80 @@ through it, and each says only what its file may read.
         templates and tree metadata (maximizing blob reuse and `PublishOptions::copy_from`
         across images), collapsing overflow layers only if a tree approaches Linux
         overlayfs's ~127-layer ceiling.
-- **Saying that what a template wrote is stale** (put off by the user, 2026-12-30). Looking
-  at a tree holds what a template wrote to what was recorded when it was written: so a file
-  whose template, or what the tree was told, has changed since is not found, since it is as
-  it was written. `ops plan configure` says it would change. To have it found without
-  evaluating anything, a digest of each template's text and of what it read would be
-  recorded beside the digest of what it wrote, and the three compared.
-  - With it goes this: putting a tree right configures a package again, with what it is
-    told now. So where one file a template wrote is damaged and what the tree was told has
-    changed, the package's other files are written anew too, and none is put back as it
-    was.
-- **The `configure` phase and templates** (decided 2026-12-22). A package would carry
-  templates, and configuring would write files from them and what the tree is told. The Go
-  orbital has the phase and the place for them, and neither does anything. **Designed on
-  2026-12-30:** see "Templates and the configure phase". Not built.
-- **Actions that depend on the system,** such as a service, and with them choosing the provider
-  of an action by what the system has, which zps did and the Go orbital only notes. It is worth
-  nothing until there is such an action.
-- **A `replaces` method,** version ranges, and the `ops://` client: each is under its layer.
-- **A list of a publisher's issuers in DNS, in opki** (noted 2026-12-22, to look at again).
-  opki publishes a publisher's roots under its name, and each other certificate under its
-  key, so an issuer is found only from a signer's certificate, and a signer only from a
-  signature. With the issuers listed beside the roots, everything but the signers would be
-  had from the publisher's name. It is a change to opki and to its records.
-- **Becoming root by something other than `sudo`** (put off 2026-12-22): a setting for the
-  program that is run, for a system that has `doas` or `run0` and no `sudo`. To change a tree
-  that root owns with no terminal to ask in, from a desktop program or an agent, would take a
-  service that runs as root and is asked to do the work, which is a design of its own.
-  What is run again is told not to print its banner by a variable that is set on `sudo`'s
-  command line, before the program: `doas` does not take one there (issue 3, 2026-12-23).
 
-- **Saying each file as a package is extracted** (asked for 2026-12-23). What listens to a
-  tree is told of packages and operations, and not of the files of one. It is to be told of
-  each file as it is put in the tree and as it is taken out, so that `ops` can show them. The
-  events can have more kinds added without breaking what listens.
+- **Stale template detection (deferred 2026-12-30).** `ops tree verify` currently compares
+  rendered files only against the digest written at last `configure`, so changing a template
+  or tree setting without re-running `ops configure` isn't flagged as stale (`ops plan
+  configure` shows pending changes). Recording input digests alongside output digests would
+  enable offline staleness detection, and `tree repair` would need to decide whether to
+  re-render using current settings or restore previous output.
+- **Templates and the `configure` phase.** Decided 2026-12-22, designed 2026-12-30, and
+  **built in `v0.16.0`** (see "Templates and the configure phase" above).
+- **System-dependent actions** (such as OS services and provider selection, as in `zps`):
+  deferred until Orbital has a system-specific action type.
+- **`replaces`, version ranges, and the `ops://` client:** tracked under their respective
+  layers above.
+- **Issuer list in DNS in `opki` (noted 2026-12-22).** Publishing issuers alongside roots in
+  DNS would let callers fetch everything except leaf signers from the publisher domain alone.
+  Requires an `opki` schema/record change.
+- **Privilege escalation beyond `sudo` (deferred 2026-12-22):** configurable escalation helper
+  for `doas` or `run0` (note that `doas` does not accept leading environment variable
+  assignments on the command line the way `sudo` does), and potentially a root daemon for
+  non-interactive desktop/agent workflows.
+- **Per-file extraction progress events (requested 2026-12-23):** emit additive events for
+  each file installed or removed so `ops` can display finer-grained progress.
+- **Calling Orbital from async Rust runtimes (deferred 2026-12-23).** `Online` and cloud
+  stores currently drive internal tokio runtimes, which panic if called directly from an
+  async task thread (callers must use `spawn_blocking`). If an async Rust consumer needs
+  direct support later, move network/store I/O onto a dedicated worker thread, stream bucket
+  reads in chunks, and check `Send` bounds on `Orbital`.
+- **Package URLs with query strings (to revisit, 2026-12-23):** signed download URLs contain
+  query parameters that are currently refused because filenames are taken from the URL tail.
+  Supporting them requires redacting query strings in logs/errors and inferring filenames
+  separately.
+- **Secondary index on package channels in repository metadata (2026-12-23):** channel lookup
+  by package currently scans rows because the primary index is `(channel, package)`. Add a
+  secondary index on the next metadata schema bump so Rust and Go migrate together.
+- **Migrating the default repository to a future `ops://` server (2026-12-23).** Since
+  `v0.18.0`, new trees and `setup.sh` add `platform.engineering/pel` by DNS-resolved short
+  name, so existing trees will follow address changes automatically once the server is built.
+  Any older trees with pinned URLs would still need a migration path, and the static bucket
+  should stay read-only while older `ops` releases remain in use.
+- **Generated per-Treefile installers (2026-12-29 / 2026-12-30).** Passing Treefile
+  properties via `setup.sh` (`--` passthrough) and `setup-orbital` (`name=value` input) was
+  implemented on 2026-12-30. The remaining open idea is having `ops` generate a standalone
+  `sh`/Ion installer tailored to a specific Treefile with its properties exposed as native
+  options and help text.
+- **Unifying `ops tree init` and `setup.sh` (to revisit, 2027-01-02).** Today `ops tree init`
+  adds `platform.engineering/pel` and installs `ops` directly (recording no intent), while
+  `setup.sh` applies a default Treefile (recording it as intent). Decided to keep them
+  separate for now; revisit whether `ops tree init` should apply the same Treefile so
+  `setup.sh` can delegate to it.
 
-- **Reaching outside a tree from a program that is asynchronous** (issue 2, put off
-  2026-12-23). What looks a publisher's trust up, and each store in a bucket, drives a tokio
-  runtime of its own, and tokio panics where one is driven from a thread that is running
-  asynchronous tasks. Until this is done, such a program calls Orbital from a thread for what
-  blocks, which the documentation of both says. Nothing that is built or planned is such a
-  program: `ops` is not, and a Go program uses orbital-go. To do, when one is:
-  - One thread, with one runtime, that what reaches outside owns and its stores in buckets
-    share. What is asked is sent to it and waited for, so nothing is driven from the thread
-    that asks.
-  - Reading from a bucket gives what it reads back in parts, since what it writes to cannot
-    be handed to another thread. That path is to be tried against a real bucket.
-  - Whether Orbital on a tree can be handed from one thread to another, which it is believed
-    it cannot, is looked at with it: a program that is asynchronous has to make it on the
-    thread it is used on otherwise.
+## Still to decide (historical)
 
-- **A package given by a URL that has a query** (issue 3, to look at again, 2026-12-23). A
-  URL to a package is taken to end in the file's name, so one with a query or a fragment is
-  refused: a download link that is signed, from a bucket or from a server in front of one,
-  cannot be installed from. To take one, the query is a secret that has to be kept out of
-  what is said of the URL, in errors and in what is logged, and the name of the file is no
-  longer the end of the URL. Whether it is wanted is to be decided first.
+All items originally tracked here have been decided and are kept for reference:
 
-- **An index of a package's channels** (issue 3, 2026-12-23). A repository's metadata keys
-  the channels a package is in by the channel and then the package, so finding the channels
-  of one package looks at every row. It is another index in the file, which is a change to
-  what both implementations write, and is made with the next change to the metadata's
-  format and not on its own.
-
-- **Moving from the first default repository to one behind the repository server** (asked for
-  2026-12-23). The repository a new tree is given, and that `setup.sh` installs `ops` from,
-  is a temporary one to begin with: a store, in a bucket or on a web server. Once the
-  repository server is rewritten and `ops://` is built, the default is to be a repository
-  behind it. To do then:
-  - what `setup.sh` and a new tree are given is the new address;
-  - trees that have the temporary one are moved to the new one, by `ops` and not by hand,
-    with the packages they have installed left as they are;
-  - the temporary one is kept, read-only, for as long as an `ops` that knows only it may
-    still be in use, and then taken down.
-- **A Treefile's properties, given to the setup script and to the setup-orbital action**
-  (put off 2026-12-29, the user's decision). `ops apply` takes each property as an option of
-  its name. `setup.sh` and the action take none, so a tree that either makes is made with the
-  Treefile's defaults, and is given other values afterwards, with `ops apply` and the
-  options, or `ops cfg set properties.<name>`. To look at again:
-  - **The script passing on what it does not know** to `ops apply`, as options by their
-    names. It has options of its own, `--channel` among them, which a property may well be
-    named: it would have to learn the Treefile's properties to refuse one that is, as `ops`
-    does, and `ops` has no command that lists them for a program yet.
-  - **The action** has to declare its inputs, so it would take the properties as lines of
-    `name=value` in one input.
-  - **Or `ops` writing an installer for a Treefile** (the user's thought): a script, for
-    `sh` or for the Ion shell, that is made for one Treefile and so has its properties as its
-    own options, with what the Treefile says of each as its help. That would take the place
-    of teaching one script every Treefile. Not designed.
-- **`ops tree init` and the setup script as one path** (to look at again, 2027-01-02, the
-  user's decision to leave them apart for now). Both make a tree with the default repository
-  and `ops` in it, and they do it two ways. `ops tree init` adds the repository and installs
-  the package, as `ops repo add` and `ops install` would, and records no intent. `setup.sh`
-  applies a Treefile that says the same repository and package, and the tree keeps it as its
-  intent. To look at again:
-  - **Whether `ops tree init` should make a tree exactly as the script does,** by applying
-    the same Treefile and recording its intent, so that the script could call
-    `ops tree init` and the two are one path.
-  - **What differs today as a result:** `ops apply` with no Treefile, on a tree the script
-    made, replays its Treefile; on a tree `ops tree init` made it says there is no intent.
-
-## Still to decide
-
-- **How orbital-go evaluates Pkl.** This is decided, on 2026-12-22, and is kept here as it
-  was written: what holds now is under "Pkl in one place". Checked on 2026-12-22 against
-  `pkl-go` 0.15.0 and Pkl's documentation:
-  - `pkl-go` binds libpkl when it is built with the tag `libpkl` (or `libpkl_static`). That needs
-    cgo, which the choice of `modernc.org/sqlite` otherwise avoids, and finds the library with
-    `pkg-config`. Without the tag it runs the `pkl` binary, as before.
-  - libpkl is not published. It is built from Pkl's source with Gradle and Java 21, cannot be
-    cross-compiled, and is about 100 MB. Nobody here has built it.
-  - So "no `pkl` binary" costs little in Rust and much in Go: whoever builds orbital-go that way
-    needs cgo and a libpkl we build and host for each platform.
-  - **Decided 2026-12-22: orbital-go evaluates Pkl with `pkl-go` built against libpkl, linked
-    statically.** A program then has Pkl in itself and needs no `pkl` and no library at run
-    time, at the cost of about 100 MB.
-    - Pkl is in a package of its own, `orbital-go/opkgfile` (and the same for `tree.pkl` in
-      layer 6), so the rest of orbital-go is Go alone. Without the tags `libpkl` and
-      `libpkl_static` the package runs the `pkl` command; `opkgfile.InProcess` says which a
-      program was built with. Superseded the same day, under "Pkl in one place": the package
-      is `schema`, it is built with libpkl and no other way, and there is no `InProcess`.
-    - **libpkl is built by us,** from Pkl's source, for `darwin-arm64`, `linux-arm64` and
-      `linux-x8664`, which are the three targets Pkl's build has that we support. It took 4
-      minutes on a Mac. orbital-go's CI builds it on a runner of each kind and keeps it in the
-      cache. For a release it has to be kept somewhere that lasts, which is not done.
-    - **Checked on `darwin-arm64`:** the 61 Opkgfile vectors pass with the library linked in,
-      and the test program runs with nothing on its `PATH` and depends on no library but the
-      system's. The two Linux builds are checked by CI and not otherwise.
-    - **The versions go together.** `pkl-go` 0.15.0 is tested against libpkl 0.33.1, which is
-      what is built. Against 0.33.2 it does not compile as it is: the C header changed.
-    - Homebrew has a libpkl for `darwin-arm64`, as a shared library alone, which is no use for
-      a static link.
-- **The open questions in Solver.md,** which belong to layer 4.
+- **How `orbital-go` evaluates Pkl (decided 2026-12-22; refined 2026-12-24 under "Pkl in one
+  place").** `orbital-go` links `libpkl` statically via `pkl-go` (`-tags libpkl,libpkl_static`)
+  only in the Pkl-evaluating packages (`schema`, `opkgfile`, `treefile`, `template`), leaving
+  the core packages pure Go (`CGO_ENABLED=0`). CI builds and caches `libpkl` for
+  `darwin-arm64`, `linux-arm64`, and `linux-x8664`. Hosting prebuilt `libpkl` artifacts
+  outside the CI cache remains a future convenience item.
+- **Open questions in [Solver.md](Solver.md):** decided on 2026-12-22 under layer 4.
 
 ## Risks
 
-- **Coupled releases.** Nothing is published to crates.io; consumers use git dependencies. Once
-  opki depends on pelz, a pelz tag has to exist before opki can pin it, and each Go port's changelog
-  has to say which pelz-go it follows.
-- **opki is on the critical path twice:** once to adopt pelz and once for the two new records.
-- **Consumers of the Go orbital.** formae and others import it today, and nineteen formae plugins
-  carry it as an indirect dependency. They stay on v2 until layer 7 is done in Go. It is
-  done, and orbital-go is released as v0.4.0. They have not moved: what they install is
-  published only in the old format, and moving it is layer 10.
-- **Two SQLite implementations.** Turso in Rust and a SQLite driver in Go must agree on every file.
-  Cross-read vectors are the check. Turso is the younger of the two and is not SQLite's own code.
-  Superseded 2026-12-22: Rust uses `rusqlite` with SQLite built in, and not Turso, so the two
-  are SQLite's own code in Rust and `modernc.org/sqlite` in Go. The cross-read vectors stay.
-- **The existing behaviour is untested.** The Go orbital has four unit tests and runs none in CI.
-  The vectors for every layer are written from scratch.
+- **Coupled releases.** Crates are consumed via git tags rather than crates.io, so upstream
+  tags (`pelz`, `opki`, `ostore`, `osat`) must be cut before downstream repos can pin them,
+  and Go ports must stay aligned with their Rust counterparts.
+- **Migrating existing Go orbital consumers.** `formae`, `formae-internal`, `hangar`, and
+  `pel-manager` directly depend on v2 `orbital`, and 25 `formae-plugin-*` repos carry it
+  indirectly via `formae/pkg/plugin-conformance-tests`. `orbital-go` is now at `v0.20.0`, and
+  migrating these consumers (plus re-publishing packages in the v3 format) is the next major
+  milestone.
+- **Cross-language SQLite compatibility.** Rust uses `rusqlite` (bundled SQLite) and Go uses
+  `modernc.org/sqlite` (original Turso evaluation was superseded on 2026-12-22). Cross-read
+  interop tests and shared vectors guard against format drift.
+- **Untested v2 baseline.** The legacy Go `orbital` had minimal unit test coverage; behavior
+  for every layer has been specified and verified from scratch with shared Rust/Go vectors.
